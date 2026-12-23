@@ -328,7 +328,7 @@ async function checkPermissions(call, project) {
     const permit = async (slot, projects, extra = {}) =>
       change("approve", { id: (await read()).approvals.find(r => r.slot === slot).id, role: "full", projects, ...extra });
     await permit(manualSlot, "workspace", { folder: sourceDir, library: true, posting: true });
-    assert.equal((await tools(manual)).length, 56);
+    assert.equal((await tools(manual)).length, 61);
     await permit("cli", "workspace", { library: true, posting: true });
     assert.deepEqual(JSON.parse((await cli("discover")).stdout).tools.sort(), (await tools(manual)).sort());
     for (const name of await tools(manual)) {
@@ -383,6 +383,66 @@ async function checkPermissions(call, project) {
     } finally {
       await Promise.all(crew.map(c => c.close()));
     }
+    const assetId = imported.project.assets.find(a => a.name === "sample.mp4").id;
+    const picture = (await run(manual, "editor_state")).project.clips.filter(c => c.assetId === assetId);
+    const ids = picture.sort((a, b) => a.start - b.start).map(c => c.id);
+    assert.equal(ids.length, 2);
+    await run(manual, "editor_quality", { revision });
+    await run(manual, "editor_reference", { revision, assetId });
+    await run(manual, "editor_visual_check", { revision, clipIds: ids });
+    await run(manual, "editor_transcribe", { action: "status" });
+    const editPicture = async (command, refused = false) => {
+      const reply = await run(manual, "editor_edit", { revision, command }, refused);
+      if (!refused) revision = reply.project.revision;
+      return reply;
+    };
+    await editPicture({ type: "gradeCopy", sourceProjectId: "unshared" }, true);
+    await editPicture({ type: "gradeSave", name: "Outside", cubePath: "unshared.cube" }, true);
+    const job = await run(manual, "editor_process_audio", { action: "denoise", revision, assetId, reductionDb: 6 });
+    let report = job;
+    const deadline = Date.now() + 16000;
+    while (["queued", "running"].includes(report.state) && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 200));
+      report = await run(manual, "editor_process_audio", { action: "status", jobId: job.id });
+    }
+    assert.equal(report.state, "ready", JSON.stringify(report));
+    revision = (await run(manual, "editor_state")).project.revision;
+    await editPicture({ type: "audioApply", clipIds: ids, voiceId: report.voiceId });
+    await editPicture({ type: "pictureFix", clipIds: ids, colour: false, denoise: 0.1 });
+    await editPicture({ type: "cutTransition", leftId: ids[0], rightId: ids[1], style: "flash", duration: 100000 });
+    await editPicture({ type: "gradeSave", name: "Daylight", params: { temperature: 0.15 } });
+    const detail = async client => (await run(client, "editor_state", {
+      detail: { revision, clipIds: ids, gradeOffset: 0, captionOffset: 0 }
+    })).project.detail;
+    const settings = await detail(manual);
+    assert.ok(settings.captions.items[0].id);
+    assert.ok(settings.clips.every(c => c.linkedAudio.some(a => a.assetId === report.voiceId)));
+    const gradeId = settings.grades.items[0].id;
+    const looks = await run(manual, "editor_reference", { revision, saved: true });
+    assert.equal(looks.looks[0].gradeId, gradeId);
+    assert.ok(!("copy" in looks.looks[0]));
+    await editPicture({ type: "gradeApply", gradeId, clipIds: ids, strength: 0.7 });
+    const second = await connect("Colour", setup);
+    try {
+      await run(second, "editor_open", { id: film.id });
+      const before = await detail(second);
+      const effect = before.clips[1].effects.find(e => e.gradeId === gradeId);
+      assert.equal(effect.params.strength, 0.7);
+      assert.ok(!("code" in effect));
+      const update = await run(second, "editor_edit", { revision, command: {
+        type: "effectUpdate", id: effect.id, value: { params: { strength: 0.3 } }
+      } });
+      revision = update.project.revision;
+      const after = await detail(second);
+      assert.deepEqual(after.clips[0], before.clips[0]);
+      assert.equal(after.clips[1].effects.find(e => e.id === effect.id).params.strength, 0.3);
+      await run(second, "editor_history", { action: "undo", changeIds: [update.changeId] });
+      revision = (await run(second, "editor_state")).project.revision;
+      assert.deepEqual(await detail(second), before);
+    } finally {
+      await second.close();
+    }
+    console.log("Paired production verified with linked voice, picture correction, transition and second-session grade undo");
     const sized = await run(manual, "editor_edit", { revision,
       command: { type: "canvas", value: { width: 320, height: 180 } } });
     const output = await run(manual, "editor_export", { projectId: film.id, revision: sized.project.revision,
@@ -390,6 +450,11 @@ async function checkPermissions(call, project) {
     assert.equal(path.basename(output.file), output.file);
     const receipt = (await call("exportList")).find(job => job.id === output.jobId);
     assert.equal(path.basename(receipt.result.file), output.file);
+    assert.ok(output.exportId);
+    assert.equal(output.exportId, receipt.result.exportId);
+    const checkExport = { revision: sized.project.revision, exportId: output.exportId, times: [200000, 800000] };
+    const comparison = await run(manual, "editor_visual_check", checkExport);
+    assert.equal(comparison.samples.length, 2);
     const streams = JSON.parse(execFileSync(ffprobe, ["-v", "error", "-show_streams", "-of", "json", receipt.result.file])).streams;
     assert.ok(streams.some(s => s.codec_type === "video") && streams.some(s => s.codec_type === "audio"));
     assert.equal((await run(manual, "editor_export_list")).length, 1);
@@ -397,6 +462,8 @@ async function checkPermissions(call, project) {
     assert.deepEqual(await named("C", "editor_export_list"), []);
     await assert.rejects(named("C", "editor_export_status", { jobId: output.jobId }));
     assert.equal((await named("C", "editor_open", { id: film.id })).project.assets.filter(asset => asset.name === "sample.mp4").length, 1);
+    await assert.rejects(named("C", "editor_visual_check", checkExport));
+    await assert.rejects(named("C", "editor_process_audio", { action: "cancel", jobId: job.id }));
     assert.equal((await call("state")).project.id, project.id);
     const pending = await run(manual, "editor_export_submit", { projectId: film.id, revision: sized.project.revision,
       options: { kind: "video", size: "original" } });
@@ -408,7 +475,7 @@ async function checkPermissions(call, project) {
     await run(manual, "editor_export_status", { jobId: pending.id }, true);
     assert.equal((await tools(manual)).length, 9);
     await run(manual, "editor_export_status", { jobId: output.jobId }, true);
-    console.log("Full access: 56 matching MCP and CLI schemas, lead + four helpers, split, captions, Page, title, video + audio export, isolated jobs and downgrade cancellation verified");
+    console.log("Full access: 61 matching MCP and CLI schemas, lead + four helpers, split, captions, Page, title, video + audio export, isolated jobs and downgrade cancellation verified");
 
     const folder = path.join(profile, "agent-permissions");
     const records = fs.readdirSync(folder);

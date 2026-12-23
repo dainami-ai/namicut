@@ -2,6 +2,7 @@ import type { Project } from "./index";
 
 export type OutputOptions = {
   kind: "video" | "audio" | "subtitles" | "text";
+  originalPicture?: boolean;
   preset?: "fast" | "balanced" | "best" | "custom";
   size?: "original" | "720" | "1080" | "2160" | "custom";
   width?: number;
@@ -14,6 +15,11 @@ export type OutputOptions = {
 export function resolveOutput(p: Project, options: OutputOptions) {
   if (!["video", "audio", "subtitles", "text"].includes(options.kind))
     throw new Error("Choose an output type");
+  if (options.originalPicture !== undefined && typeof options.originalPicture !== "boolean")
+    throw Error("originalPicture must be boolean");
+  if (options.originalPicture && (options.kind !== "video" || options.format || options.preset ||
+      options.quality || options.width !== undefined || options.fps !== undefined || (options.size && options.size !== "original")))
+    throw Error("Use {kind:'video',originalPicture:true} without encoding, size or frame rate overrides");
   const preset = options.preset || "balanced";
   if (!["fast", "balanced", "best", "custom"].includes(preset))
     throw new Error("Invalid export preset");
@@ -54,7 +60,7 @@ export function resolveOutput(p: Project, options: OutputOptions) {
     throw new Error("Invalid compression quality");
   const format =
     options.kind === "video"
-      ? "mp4"
+      ? (options.originalPicture ? "mov" : "mp4")
       : options.kind === "audio"
         ? options.format || "wav"
         : options.kind === "subtitles"
@@ -64,7 +70,7 @@ export function resolveOutput(p: Project, options: OutputOptions) {
     throw new Error("Choose WAV or M4A audio");
   const channels = options.channels ?? 2;
   if (channels !== 1 && channels !== 2)
-    throw new Error("Choose mono or stereo");
+    throw new Error("Choose channels 1 for mono or 2 for stereo");
   return {
     ...options,
     preset,

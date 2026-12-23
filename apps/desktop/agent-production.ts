@@ -1,5 +1,6 @@
 import path from "node:path";
 import { promises as fs } from "node:fs";
+import type { Project } from "../../packages/project-core/index";
 import type { ExportJob } from "../../packages/export/types";
 import type { AssetRoot } from "../../packages/project-core/asset-roots";
 import type { Approval } from "./agent-pairing";
@@ -43,6 +44,7 @@ export function jobReceipt(job: ExportJob) {
   return { id, projectId, revision, stage, completed, total,
     ...(job.result && stage === "completed" ? { result: {
       file: path.basename(job.result.file), bytes: job.result.bytes,
+      ...(job.result.exportId && { exportId: job.result.exportId }),
     } } : {}) };
 }
 
@@ -55,4 +57,50 @@ export function projectResult(value: unknown) {
     if (typeof v === "string" && path.isAbsolute(v) && !["text","source","caption"].includes(key)) return undefined;
     return v;
   }));
+}
+
+export function ownsExport(jobs: readonly ExportJob[], approvalId: string, projectId: string, id: unknown) {
+  return typeof id === "string" && !!id && jobs.some(job => job.approvalId === approvalId &&
+    job.projectId === projectId && job.stage === "completed" && job.result?.exportId === id);
+}
+
+// Build a projection from scratch. Project records may contain custom code, paths and private notes.
+export function editDetails(p: Project, query: {
+  revision: number; clipIds?: string[]; gradeOffset?: number; captionOffset?: number;
+}) {
+  if (!query || query.revision !== p.revision) throw Error("Refresh the project revision before reading details");
+  const ids = query.clipIds ?? [];
+  if (query.clipIds !== undefined && (!Array.isArray(query.clipIds) || !ids.length || ids.length > 8 ||
+      ids.some(id => typeof id !== "string") || new Set(ids).size !== ids.length))
+    throw Error("Select one to eight different clips");
+  const page = <T>(items: T[], offset: number) => {
+    if (!Number.isSafeInteger(offset) || offset < 0) throw Error("Choose a nonnegative page offset");
+    return { items: items.slice(offset, offset + 50), next: offset + 50 < items.length ? offset + 50 : null };
+  };
+  const clips = ids.map(id => {
+    const c = p.clips.find(clip => clip.id === id);
+    if (!c) throw Error("Select clips in the current project");
+    const linked = c.linkId ? p.clips.filter(other => other.id !== id && other.linkId === c.linkId &&
+      p.tracks.some(t => t.id === other.trackId && t.kind === "audio")) : [];
+    return {
+      id, assetId: c.assetId, in: c.in, start: c.start, duration: c.duration, speed: c.speed ?? 1,
+      muted: !!c.muted, linkId: c.linkId, linkedAudio: linked.map(({ id, assetId }) => ({ id, assetId })),
+      effects: c.effects?.map(({ id, type, from, to, gradeId, params, masks }) => ({
+        id, type, from, to, gradeId,
+        masks: masks?.map(({ id, mode, softness, grow }) => ({ id, mode, softness, grow })),
+        params: Object.fromEntries(Object.entries(params ?? {}).filter(([, value]) => Number.isFinite(value))),
+      })),
+      masks: c.masks?.map(({ id, mode, softness, grow }) => ({ id, mode, softness, grow })),
+      zooms: p.zooms?.filter(z => z.assetId === c.assetId && z.start < c.in + c.duration * (c.speed ?? 1) && z.end > c.in)
+        .map(({ id, start, end, level, origin }) => ({ id, start, end, level, origin })),
+    };
+  });
+  const captions = query.captionOffset === undefined ? undefined : page(p.captions ?? [], query.captionOffset);
+  const grades = query.gradeOffset === undefined ? undefined : page(p.grades ?? [], query.gradeOffset);
+  const result = { clips,
+    ...(captions && { captions: { next: captions.next, items: captions.items.map(({ id, text, start, duration }) => ({ id, text, start, duration })) } }),
+    ...(grades && { grades: { next: grades.next, items: grades.items.map(({ id, name }) => ({ id, name })) } }),
+  };
+  if (Buffer.byteLength(JSON.stringify(result)) > 128 * 1024) throw Error("Request fewer clip details at once");
+  return result;
 }

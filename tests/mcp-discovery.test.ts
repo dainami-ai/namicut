@@ -131,3 +131,10 @@ test("a lost write response never repeats the edit and structured conflict data 
   const blockers = [{ changeId: "item" }];
   assert.deepEqual(failure(refusal({ code: "blocked", error: "Undo", blockers })).blockers, blockers);
 });
+
+test("creation reports misplaced canvas options and missing revisions are input errors",()=>{
+  assert.throws(()=>validateRequest("editor_create",{name:"Ad",width:960,height:540,fps:24}),/canvas/);
+  for(const tool of ["editor_edit","editor_import","editor_quality"])
+    assert.throws(()=>validateRequest(tool,{}),{code:"invalid_input",message:/revision/});
+  validateRequest("editor_import",{revision:0,files:["take.mov"]});
+});

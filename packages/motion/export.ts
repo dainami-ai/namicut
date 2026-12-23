@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { isolateMotionFrames, motionConnections } from "./isolation";
 import {pipeVideo} from '../export/video-pipe';
 import { renderHyperframesMotion } from "./hyperframes-export";
@@ -7,7 +8,7 @@ import { withCompositionAudio } from "../project-core/composition-media";
 import { shadeAdjustItems, shadeCustomClips } from "./shader-export";
 import { createWriteStream } from "node:fs";
 import { finished } from "node:stream/promises";
-import { alphaInputOptions } from "./alpha-input";
+import { alphaInputOptions, videoInput } from "./alpha-input";
 import { packageAsset } from "./source-package";
 import { mediaResponse } from "../project-core/media-response";
 import { backgroundAsset } from "../project-core/backgrounds";
@@ -38,7 +39,7 @@ import {createHash} from "node:crypto";
 import { Project, Clip, duration, seconds, stackOrder, uid } from "../project-core/index";
 import { binary, confined, confinedMedia, run } from "../project-core/store";
 import { frameDocument } from "./index";
-import { exportFrameCount, frameTime, SOURCE_FRAME_SLACK } from "../project-core/frames";
+import { blockCutFrame, exportFrameCount, frameTime, SOURCE_FRAME_SLACK } from "../project-core/frames";
 // A clip shows, at every moment, the newest source frame that has already started: the frame
 // the preview's <video> shows at the same source time. FFmpeg's seek instead starts at the first
 // frame at or after the seek point, so read the real frame times and start on the showing frame.
@@ -100,13 +101,30 @@ async function exactSeek(file: string, time: number, signal?: AbortSignal) {
 }
 /** Start time (s) of the source frame showing at `time`: the preview's rule, slack included (SOURCE_FRAME_SLACK). */
 function showingFrame(starts: number[], time: number) {
+  return starts[showingIndex(starts, time)];
+}
+function showingIndex(starts: number[], time: number) {
   let lo = 0, hi = starts.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
     if (starts[mid] <= time + SOURCE_FRAME_SLACK / 1e6) lo = mid + 1;
     else hi = mid;
   }
-  return lo ? starts[lo - 1] : undefined;
+  return lo - 1;
+}
+
+/** Discard extra pictures before scaling only when the packet times prove a
+ * constant stride across this entire block. Keep the original timestamps so
+ * zoom, fades and masks still see exactly the same clock. */
+function earlySelection(starts: number[], from: number, fps: number, frames: number) {
+  if (frames < 2) return "";
+  const first = showingIndex(starts, from);
+  const stride = showingIndex(starts, from + 1 / fps) - first;
+  if (first < 0 || stride < 2) return "";
+  for (let n = 2; n < frames; n++) {
+    if (showingIndex(starts, from + n / fps) !== first + n * stride) return "";
+  }
+  return `,select='not(mod(n,${stride}))'`;
 }
 // Seek to the cached frame containing the requested time, not the next frame.
 // Stay just below its timestamp so FFmpeg's microsecond rounding cannot discard it.
@@ -226,14 +244,18 @@ export async function exportProject(
     losslessVideoOnly?: boolean;
     videoStream?: import("node:stream").Writable;
     videoFrames?: number;
+    frameGrid?: { origin: number; blockFrame: number };
     preparedMotion?: Record<string,string>;
     motionOffsets?: Record<string,number>;
     /** null means the prepared range has no visible caption. */
     preparedCaptions?: string | null;
     /** Timeline microseconds corresponding to PTS 0 of the prepared captions. */
     captionOrigin?: number;
+    captionTop?: number;
     /** Frame times of source videos, shared by the blocks of one export. */
     sourceFrames?: SourceFrameIndex;
+    /** Shared by one export, including its recursive layout sections. */
+    deliveryDecoder?: { enabled: boolean };
     width?: number;
     height?: number;
     fps?: number;
@@ -249,7 +271,7 @@ export async function exportProject(
     onDetail?: (progress: import("../export/types").ExportProgress)=>void;
     /** Compose the whole range in one FFmpeg run (set for the per-section runs below). */
     oneRun?: boolean;
-    /** Decode source videos on the Mac's media engine (agent previews only; FFmpeg falls back to software). */
+    /** Decode source videos on the Mac media engine for previews. */
     hardwareDecode?: boolean;
   } = {},
 ): Promise<string> {
@@ -259,8 +281,10 @@ export async function exportProject(
   if (options.videoStream && options.losslessVideoOnly && options.range && !options.oneRun) {
     const rate = options.fps ?? p.canvas.fps, range = options.range,
       count = options.videoFrames ?? exportFrameCount(range, rate),
+      { origin, blockFrame } = options.frameGrid ?? { origin: range.start, blockFrame: 0 },
+      at = (index: number) => frameTime({ start: origin, end: range.end }, rate, blockFrame + index),
       cuts = [...new Set(layoutBoundaries(p, range.start, range.end).slice(1, -1)
-        .map((t) => Math.ceil(((t - range.start) * rate) / 1e6 - 1e-6)))].filter((k) => k > 0 && k < count);
+        .map((t) => blockCutFrame(t, origin, blockFrame, rate)))].filter((k) => k > 0 && k < count);
     if (cuts.length) {
       let from = 0;
       for (const to of [...cuts, count]) {
@@ -268,7 +292,7 @@ export async function exportProject(
           ...options,
           oneRun: true,
           videoFrames: to - from,
-          range: { start: frameTime(range, rate, from), end: to === count ? range.end : frameTime(range, rate, to) },
+          range: { start: at(from), end: to === count ? range.end : at(to) },
         });
         from = to;
       }
@@ -295,12 +319,13 @@ export async function exportProject(
   // Frames this run must deliver, by the shared frame rule; the base layer always covers them.
   const frames=options.videoFrames??exportFrameCount({start:rangeStart,end:rangeEnd},fps);
   const baseSeconds=Math.max(total-seconds(offset),(frames+0.5)/fps+(options.range&&!options.losslessVideoOnly?seconds(rangeStart):0));
+  const acceleratedInputs = new Set<number>();
   const args = [
       "-hide_banner",
       "-loglevel",
       "error",
       "-y",
-      ...(options.videoStream ? ["-filter_complex_threads", "4"] : []),
+      ...(options.videoStream ? ["-filter_complex_threads", String(Math.min(8, Math.max(2, availableParallelism() - 2)))] : []),
       "-f",
       "lavfi",
       "-i",
@@ -451,6 +476,7 @@ export async function exportProject(
        * decode ahead to the latest piece and hold every frame in between for the earlier ones.
        */
       const shade = visible && shaded.get(original.id);
+      const info = !shade && !original.motionId && asset?.kind === "video" ? await videoInput(file) : undefined;
       const openSource = async (readOffset: number, span?: { start: number; end: number }, soundOnly = false) => {
         const v = input++;
         let videoSeek: number | undefined,
@@ -488,15 +514,20 @@ export async function exportProject(
             videoRead = sourceAt(span.end) - seek + 0.001;
             videoTiming = (start, end) => {
               const at = sourceAt(start), shown = showingFrame(starts, at) ?? at;
+              const selection = info?.h264 && options.videoStream && speed === 1 &&
+                start === offset && end === rangeEnd && !screenSource && !clipMaskFile(original)
+                ? earlySelection(starts, at, fps, frames) : "";
               // Keep frames from the one showing at the piece start; place each where the preview first shows it,
               // SOURCE_FRAME_SLACK before its exact time (a cut a hair before a frame line still shows that frame).
-              return `trim=start=${Math.max(0, shown - seek - 0.00025)}:end=${sourceAt(end) - seek},settb=1/1000000,setpts='max(0,(T-${at - seek + SOURCE_FRAME_SLACK / 1e6})/${speed})/TB'`;
+              return `trim=start=${Math.max(0, shown - seek - 0.00025)}:end=${sourceAt(end) - seek}${selection},settb=1/1000000,setpts='max(0,(T-${at - seek + SOURCE_FRAME_SLACK / 1e6})/${speed})/TB'`;
             };
           }
-          const alpha = asset!.kind === "video" ? await alphaInputOptions(file) : [];
+          const alpha = info?.alpha ?? [];
+          if (info?.uhd && options.deliveryDecoder?.enabled && !options.hardwareDecode)
+            acceleratedInputs.add(args.length);
           args.push(
             ...alpha,
-            ...(options.hardwareDecode && asset!.kind === "video" && !alpha.length && process.platform === "darwin" ? ["-hwaccel", "videotoolbox"] : []),
+            ...(options.hardwareDecode && info && !alpha.length && process.platform === "darwin" ? ["-hwaccel", "videotoolbox"] : []),
             ...(options.videoStream ? ["-threads", "2"] : []),
             "-ss",
             String(videoSeek ?? seconds(original.in+Math.round(readOffset*(original.speed??1)))),
@@ -599,11 +630,14 @@ export async function exportProject(
               const alpha = channel.channel === "alpha" || (channel.channel !== "luma" && await fileHasAlpha(file));
               const mv = input++, speed = original.speed ?? 1;
               args.push(...await alphaInputOptions(file), "-ss", String(seconds(original.in + Math.round((start - original.start) * speed))), "-t", String(seconds(end - start) * speed + 0.1), "-i", file);
+              // WebM rounds timestamps to milliseconds. Hold the last matte through
+              // frame sync at EOF. The picture clip still controls the end of the composite.
               const outs = Array.from({ length: uses }, (_, k) => `mf${tag}_${k}`);
-              filters.push(`[${mv}:v]setpts=(PTS-STARTPTS)/${speed},${crop}${fit}${zoomFilter(original,g.width,g.height,elapsed)},pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1,${alpha ? "format=rgba,alphaextract" : "format=gray"},split=${uses}${outs.map((o) => `[${o}]`).join("")}`);
+              filters.push(`[${mv}:v]setpts=(PTS-STARTPTS)/${speed},${crop}${fit}${zoomFilter(original,g.width,g.height,elapsed)},pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1,${alpha ? "format=rgba,alphaextract" : "format=gray"},tpad=stop_mode=clone:stop=2,split=${uses}${outs.map((o) => `[${o}]`).join("")}`);
               maskLabels.push(...outs);
             }
-            boxed = await pictureEffects({ args, filters, nextInput: () => input++, cache, maskFile: async () => maskLabels.shift()! }, original, boxed, rw, rh, h, elapsed, `fx${tag}`);
+            const opaque = info?.h264 && !zoomPlan && c.fit === "cover" && g.width === rw && g.height === rh;
+            boxed = await pictureEffects({ opaque, args, filters, nextInput: () => input++, cache, maskFile: async () => maskLabels.shift()! }, original, boxed, rw, rh, h, elapsed, `fx${tag}`);
           }
           // The shape is one still multiplied into the alpha (its single frame stays for every frame).
           const shape = await shapeMaskFile(c, rw, rh, cache);
@@ -660,7 +694,7 @@ export async function exportProject(
       args.push(...(seek ? ["-ss", String(seek)] : []), "-i",
         options.preparedCaptions ?? await renderCaptions(p, cache, options.signal));
       filters.push(
-        `[${layer}][${input++}:v]overlay=eof_action=pass:repeatlast=0[captioned]`,
+        `[${layer}][${input++}:v]overlay=y=${options.captionTop ?? 0}:eof_action=pass:repeatlast=0[captioned]`,
       );
       layer = "captioned";
     }
@@ -694,7 +728,14 @@ export async function exportProject(
       output,
     );
     onProgress("Encoding the timeline…");
-    if(options.videoStream)await pipeVideo(args,options.videoStream,options.signal);
+    if (options.videoStream) {
+      const decoder = options.deliveryDecoder;
+      const fast = decoder?.enabled && acceleratedInputs.size ? {
+        args: args.flatMap((arg, index) => acceleratedInputs.has(index) ? ["-hwaccel", "videotoolbox", arg] : [arg]),
+        disable: () => { decoder.enabled = false; },
+      } : undefined;
+      await pipeVideo(args, options.videoStream, options.signal, fast);
+    }
     else await run(binary("ffmpeg"), args, {
       signal: options.signal,
       onProgress: options.onPercent,

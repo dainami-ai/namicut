@@ -17,6 +17,8 @@ const W = 32, H = 16;
 const sources: [string, string, string[]][] = [
   ["29.97", "30000/1001", []],
   ["25", "25", []],
+  ["60", "60", []],
+  ["59.94", "60000/1001", []],
   // Phone-like jitter (0/4/8 ms) and a 0.4 s freeze, like a screen recording.
   ["uneven", "30", ["-vf", "settb=1/90000,setpts='N*3000+mod(N,3)*360+if(gt(N,40),36000,0)'", "-fps_mode", "passthrough", "-enc_time_base", "1/90000", "-video_track_timescale", "90000"]],
 ];

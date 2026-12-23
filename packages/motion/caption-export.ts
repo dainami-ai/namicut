@@ -2,7 +2,7 @@ import { rasterSVG } from "./export-visuals";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { Project, duration, seconds } from "../project-core/index";
-import { activeCaption, captionSVG, captionSegments } from "../project-core/captions";
+import { activeCaption, captionTop, captionSVG, captionSegments } from "../project-core/captions";
 import { run, binary } from "../project-core/store";
 import { exportFrameCount, frameTime, type FrameRange } from "../project-core/frames";
 
@@ -16,6 +16,11 @@ export async function renderCaptionFrame(p: Project, time: number, cache: string
 export function renderCaptions(p: Project, cache: string, signal?: AbortSignal): Promise<string>;
 export function renderCaptions(p: Project, cache: string, signal: AbortSignal | undefined, range: FrameRange): Promise<string | null>;
 export async function renderCaptions(p: Project, cache: string, signal?: AbortSignal, range?: FrameRange) {
+  return (await prepareCaptions(p, cache, signal, range))?.file ?? null;
+}
+
+/** Crop only after resolving overlapping and transcript-linked cues. */
+export async function prepareCaptions(p: Project, cache: string, signal?: AbortSignal, range?: FrameRange, crop = false) {
   const { width, height, fps } = p.canvas;
   const end = duration(p), segments = captionSegments(p);
   const count = range ? exportFrameCount(range, fps) : 0;
@@ -34,13 +39,15 @@ export async function renderCaptions(p: Project, cache: string, signal?: AbortSi
     for (const time of times) samples.push({ offset: time, text: activeCaption(p, time, segments)?.text || "" });
   }
   const stop = range ? Math.floor(count * 1e6 / fps) : end;
+  const top = crop ? samples.reduce((y, { text }) =>
+    text ? Math.min(y, captionTop(text, width, height)) : y, height) : 0;
   const images = new Map<string, string>();
   const entries: string[] = [];
   for (const [index, { offset, text }] of samples.entries()) {
     signal?.throwIfAborted();
     let file = images.get(text);
     if (!file) {
-      file = path.basename(await rasterSVG(captionSVG(text, width, height), width, height, cache));
+      file = path.basename(await rasterSVG(captionSVG(text, width, height, top), width, height - top, cache));
       images.set(text, file);
     }
     // Use a microsecond time base so PNG's default 25 Hz cannot shift a caption boundary.
@@ -52,9 +59,9 @@ export async function renderCaptions(p: Project, cache: string, signal?: AbortSi
   const out = path.join(cache, "captions.mov");
   await run(binary("ffmpeg"), [
     "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", list,
-    "-vf", `scale=${width}:${height},fps=${fps}:round=up`,
+    "-vf", `scale=${width}:${height - top},fps=${fps}:round=up`,
     ...(range ? ["-frames:v", String(count)] : ["-t", String(seconds(end))]),
     "-c:v", "qtrle", "-pix_fmt", "argb", out,
   ], { signal });
-  return out;
+  return { file: out, top };
 }

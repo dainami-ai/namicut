@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { frameIndexAt, frameTime, stepFrame } from "../packages/project-core/frames";
+import { exportFrameCount, blockCutFrame, frameIndexAt, frameTime, stepFrame } from "../packages/project-core/frames";
 
 // Arrow keys move the playhead by whole frames on the project's grid: frame n sits at round(n × 1e6 / fps),
 // the same time the export renders frame n at. Adding a rounded frame length per press drifts (30 fps: 1/3 µs
 // early per press), so the preview showed the previous frame while the time label looked right.
 const grid = { start: 0, end: Number.MAX_SAFE_INTEGER };
-for (const fps of [24, 25, 30, 50, 60])
+for (const fps of [24000 / 1001, 24, 25, 30000 / 1001, 30, 50, 60])
   test(`Arrow steps land exactly on frame n after 1, 100 and 1000 presses (${fps} fps)`, () => {
     let t = 0;
     for (let n = 1; n <= 1000; n++) {
@@ -62,4 +62,16 @@ test("Every fast press counts, even when the editor redraws far less often than 
   clamp.step(30, 1, 1_000_000);
   clamp.step(30, 1, 1_000_000);
   assert.equal(last, 1_000_000, "never past the end");
+});
+
+test("a range ending on a rounded frame line excludes that frame on every delivery grid", () => {
+  const start = 1_000_017;
+  for (const fps of [23.976, 24000 / 1001, 24, 25, 29.97, 30000 / 1001, 30, 50, 60]) {
+    for (const n of [1, 2, 13, 29, 60, 121, 18007]) {
+      const end = frameTime({ start, end: Infinity }, fps, n);
+      assert.equal(exportFrameCount({ start, end }, fps), n, `${fps} fps, ${n} frames`);
+      assert.equal(exportFrameCount({ start, end: end + 1 }, fps), n + 1);
+      assert.equal(blockCutFrame(end, start, n - 1, fps), 1);
+    }
+  }
 });

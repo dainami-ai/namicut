@@ -10,14 +10,15 @@ import { customCodeProblem, customParams } from "./custom-effect";
  */
 export type EffectParams = Record<string, number | string | boolean>;
 export type ClipEffect = {
+  gradeId?: string;
   id: string;
   type: string;
   /** Source µs of the clip's file, end exclusive. */
   from: number;
   to: number;
   params: EffectParams;
-  /** Keyframes at source µs: numeric params between keys are linear. */
-  keys?: { at: number; params: Record<string, number> }[];
+  /** Keyframes at source µs: easing on each key controls the next segment. */
+  keys?: { at: number; ease?: "linear" | "smooth" | "hold" | "power3.out"; params: Record<string, number> }[];
   masks?: Mask[];
   /** Custom effects only: GLSL defining vec4 effect(vec2 uv) (custom-effect.ts). */
   code?: string;
@@ -100,7 +101,8 @@ export function paramAt(e: ClipEffect, k: string, s: number): number {
   for (let i = 1; i < keys.length; i++)
     if (s < keys[i].at) {
       const a = keys[i - 1], b = keys[i], t = (s - a.at) / (b.at - a.at);
-      return a.params[k] + (b.params[k] - a.params[k]) * t;
+      const f=a.ease==="hold"?0:a.ease==="smooth"?t*t*(3-2*t):a.ease==="power3.out"?ease["power3.out"].js(t):t;
+      return a.params[k] + (b.params[k] - a.params[k]) * f;
     }
   return keys[keys.length - 1].params[k];
 }
@@ -203,7 +205,10 @@ export function paramExpr(e: ClipEffect, k: string, src: string): string {
   let expr = String(keys[keys.length - 1].params[k]);
   for (let i = keys.length - 1; i >= 1; i--) {
     const a = keys[i - 1], b = keys[i];
-    expr = `if(lt(${src},${sec(b.at)}),${a.params[k]}+(${b.params[k] - a.params[k]})*(${src}-${sec(a.at)})/${sec(b.at - a.at)},${expr})`;
+    if (a.at===b.at) continue;
+    const t=`((${src}-${sec(a.at)})/${sec(b.at-a.at)})`;
+    const f=a.ease==="hold"?"0":a.ease==="smooth"?`(${t}*${t}*(3-2*${t}))`:a.ease==="power3.out"?ease["power3.out"].expr(t):t;
+    expr = `if(lt(${src},${sec(b.at)}),${a.params[k]}+(${b.params[k] - a.params[k]})*${f},${expr})`;
   }
   return `if(lt(${src},${sec(keys[0].at)}),${keys[0].params[k]},${expr})`;
 }
@@ -243,7 +248,7 @@ export function checkEffects(p: Project, c: Clip, fail: (m: string) => never) {
     if (!time(e.from) || !time(e.to) || e.to <= e.from) fail("Effect from/to are source microseconds, to after from");
     if (!e.params || typeof e.params !== "object" || Array.isArray(e.params)) fail("Effect params is an object");
     checkMasks(e.masks, fail, isFile);
-    if (e.keys !== undefined && (!Array.isArray(e.keys) || e.keys.length > 200 || !e.keys.every((k) => time(k?.at) && k.params && typeof k.params === "object")))
+    if (e.keys !== undefined && (!Array.isArray(e.keys) || e.keys.length > 200 || !e.keys.every((k) => time(k?.at) && (k.ease===undefined || ["linear","smooth","hold","power3.out"].includes(k.ease)) && k.params && typeof k.params === "object")))
       fail("Effect keys are [{at: source µs, params}]");
     if (c.adjust && e.type !== "custom") fail("Adjust items take custom effects");
     if (e.type === "custom") {
@@ -263,7 +268,7 @@ export function checkEffects(p: Project, c: Clip, fail: (m: string) => never) {
     for (const key of e.keys ?? [])
       for (const [k, v] of Object.entries(key.params)) {
         const range = spec[k];
-        if (!range || typeof v !== "number" || v < range.min || v > range.max) fail(`Key ${k} of ${e.type} must be ${range ? `${range.min}..${range.max}` : "one of its params"}`);
+        if (!range || !Number.isFinite(v) || typeof v !== "number" || v < range.min || v > range.max) fail(`Key ${k} of ${e.type} must be ${range ? `${range.min}..${range.max}` : "one of its params"}`);
       }
     if (num(e, "rampIn") + num(e, "rampOut") > e.to - e.from) fail("rampIn + rampOut must fit inside the effect");
     if (e.masks?.length && e.type === "custom") fail("Custom effects take no masks yet");
@@ -405,7 +410,7 @@ export function effectsGuide() {
   const types = EFFECT_TYPES.map((t) => `${t} {${Object.entries(EFFECTS[t] as Record<string, Range>).map(([k, v]) => `${k}:${v.min}..${v.max}=${v.default}`).join(",")}}`).join("; ");
   return "Add effects; never split or copy a clip to animate it. Every picture clip has one Effects list: effectAdd {clipId,effect:{type,from,to,params,keys?,masks?}} " +
     "(from/to = the clip's SOURCE µs, so cuts and trims carry it); effectUpdate {id,value:{from?,to?,params?,keys?,masks?}}; effectRemove {id}. " +
-    `Types: ${types}. Every type also takes rampIn, rampOut (µs) and easing (linear|power3.out). keys [{at: source µs, params}] animate numbers. ` +
+    `Types: ${types}. Every type also takes rampIn, rampOut (µs) and easing (linear|power3.out). keys [{at: source µs, params, ease?:linear|smooth|hold|power3.out}] animate numbers. ` +
     "Two effects of the same type on one clip never overlap. Masks (\"only here\"): maskAdd {target: clipId (what shows) or effectId (where a blur/colour applies), " +
     "mask:{mode:keep|cut,softness:0..1,grow:-0.5..0.5,source:{kind:shape,shape:rect|rounded|circle|path,box:{x,y,width,height} 0..1 of the clip box,radius?,path?:[[x,y]…]}|{kind:file,assetId,channel?:alpha|luma}}}; " +
     "maskUpdate {id,value}; maskRemove {id}. What shows = everything kept minus everything cut; no Keep mask = all kept. One mask file per clip. " +

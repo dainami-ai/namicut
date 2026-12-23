@@ -1,5 +1,15 @@
+import { trackMask } from "./track-mask";
+import { cutTransition } from "../../packages/project-core/cut-transition";
+import { readCube } from "../../packages/project-core/colour-tables";
+import { MediaSlots } from "./media-slots";
+import {quality} from "./quality";
+import {reference} from "./reference";
+import {copyGrade} from "../../packages/project-core/grade";
+import { visualCheck, pictureFix, subjectBackground } from "./visual-check";
+import { matchShots } from "./colour-match";
+import { inspectPicture, originalPicture } from "../../packages/export/original-picture";
 import { operationScope } from "../../packages/project-core/operation-scope";
-import { inputRoots, sourceFolder, jobReceipt, projectResult } from "./agent-production";
+import { inputRoots, sourceFolder, jobReceipt, projectResult, editDetails, ownsExport } from "./agent-production";
 import { permitsMethod } from "../../packages/mcp/roles";
 import { FileDrags, stageFile, type DragSource } from "./file-drag";
 import { fetchCommunityArchive, decodeCommunityArchive, installCommunity, installedCommunity, communityPreview, type CommunityEntry } from "../../packages/motion/community";
@@ -20,6 +30,7 @@ import { totalmem } from "node:os";
 import {motionSourceKey} from "../../packages/project-core/index";
 import { effectsGuide } from "../../packages/project-core/effects";
 import { looksGuide } from "../../packages/project-core/looks";
+import { AudioProcessing } from "./process-audio";
 import { CutoutService } from "./cutout-service";
 import { parseHTML } from "linkedom";
 import { linkedReference, resolveAssetFile } from "../../packages/project-core/linked-media";
@@ -219,6 +230,7 @@ import {
 import { checkConnector, verifyMcp } from "../../scripts/mcp-verify";
 import { verify } from "../../scripts/verify";
 
+import { audioLineage, transcriptBindings } from "../../packages/project-core/speech";
 import { speechLanguages, speechSources, type SpeechPreferences } from "../../packages/project-core/speech-policy";
 import { waveform, waveformWindow } from "../../packages/project-core/waveform";
 import {
@@ -227,7 +239,7 @@ import {
 } from "./transcription-queue";
 import { PreviewCopies, heavyAssets } from "../../packages/project-core/preview-copies";
 import { homeThumbnail } from "../../packages/project-core/home-thumbnail";
-import { speechMatch } from "../../packages/project-core/replace-media";
+import { replacementVoices, speechMatch } from "../../packages/project-core/replace-media";
 import { makePreview, listPreviews, previewFile } from "./preview-service";
 // Development/review profiles can be isolated from the user's normal app.
 // Preserve the existing profile and model cache across the product rename.
@@ -333,10 +345,13 @@ const indexer = new SourceIndexer({
     const model = await installedModel(prefs.model,prefs.language);
     if (!model) throw new Error("no transcription model installed (download one in the editor's Transcript panel)");
     const state = await speechState(projectId);
-    if (state.excluded.includes(asset.id) || state.errors[asset.id]) throw Error("Speech skipped for this source");
+    const project = (await viewFor(projectId)).project;
+    const skipped = () => !project || audioLineage(project,asset.id,true).some(id => state.excluded.includes(id));
+    if (skipped() || state.errors[asset.id]) throw Error("Speech skipped for this source");
     // Linked media can live outside the project. Always cache in the project.
     const cache = path.join(directory, ".cache");
     const result = await transcribeLocal(file, model, cache, (m) => { const pct = /(\d+)%/.exec(m); if (pct) notify(Number(pct[1])); }, {language:prefs.language,signal,cpu:exportJobs.hasActive()});
+    if (skipped()) throw Error("Speech skipped for this source");
     return { words: result.words.map((w: any) => ({ start: ticks(w.start), end: ticks(w.end), text: String(w.text).trim() })).filter((w: any) => w.text) };
   },
 });
@@ -396,6 +411,7 @@ function saveSpeechState(id:string,state:SpeechState) {
   return journalTail;
 }
 const transcriptionQueue = new TranscriptionQueue({
+  speechState,
   viewFor,
   resolveModel: async preferred => {
     const prefs = await readTranscriptionPrefs();
@@ -409,7 +425,7 @@ const transcriptionQueue = new TranscriptionQueue({
     emit(e);
     if (!e.projectId) return;
     void speechState(e.projectId).then(state=>{
-      const q = e.queue as ReturnType<TranscriptionQueue["status"]>;
+      const q = transcriptionQueue.status(e.projectId, null);
       const pending = [...(q.active ? [q.active.assetId] : []),...q.queued.map(x=>x.assetId)];
       if (JSON.stringify([pending,q.errors]) === JSON.stringify([state.pending,state.errors])) return;
       Object.assign(state,{pending,errors:q.errors});
@@ -436,13 +452,14 @@ async function maybeAutoTranscribe(projectId: string, assetIds: string[]) {
 async function transcribeAsset(view: ProjectStore, assetId: string, modelId: string | undefined, notify: (message: string) => void, strict = false) {
   if (!view.project) throw new Error("Open a project");
   const id = view.project.id;
+  const sourceId = transcriptBindings(view.project).get(assetId) ?? assetId;
   const prefs = await readTranscriptionPrefs();
   const state = await speechState(id);
   if (!strict && (!prefs.autoTranscribe || state.excluded.includes(assetId) || state.errors[assetId])) return;
   await transcriptionQueue.enqueue(id,[assetId],{
     modelId:modelId ?? prefs.model, language:prefs.language, onlyMissing:!strict,
   });
-  await transcriptionQueue.waitFor(id,assetId,notify);
+  await transcriptionQueue.waitFor(id,sourceId,notify);
 }
 const materials = new MaterialsService({
   viewFor,
@@ -562,7 +579,7 @@ async function backgroundFrame(target: ProjectStore, time: number, revision: num
   return writeCapture(directory, p, time, png, "composed");
 }
 // Projects being recorded or worked on by an agent stay loaded even when not on screen.
-store.keep = (s) => (capturing && s.id === captureProject) || agents.pinnedProjects().has(s.id);
+store.keep = (s) => (capturing && s.id === captureProject) || agents.pinnedProjects().has(s.id) || audioProcessing.active(s.id);
 /** The store that follows the screen. Inside dispatch, `store` may instead be bound to one project. */
 const ui = store;
 let win: BrowserWindow;
@@ -573,11 +590,19 @@ let capturing = false,
   captureProject = "";
 // Two exports at once on Macs with 24 GiB or more. Not free memory: macOS keeps most of it as
 // file cache, so that test almost always said 1. Two cold exports together peak at ~5.5 GiB.
+const capacity = totalmem() >= 24*1024**3 ? 2 : 1;
+const slots = new MediaSlots(capacity, active => {
+  indexer.pause(active, "processing");
+  previews.pause("processing", active);
+});
+const audioProcessing = new AudioProcessing(slots);
 /** Make cut-out jobs (person model → see-through file), one at a time in a worker process. */
-const cutouts = new CutoutService({ executable: process.execPath, workerPath: path.join(__dirname, "cutout-worker.cjs"),
+const cutouts = new CutoutService({ slots, executable: process.execPath, workerPath: path.join(__dirname, "cutout-worker.cjs"),
   modelDir: path.join(app.getPath("userData"), "models"), scratch: path.join(app.getPath("temp"), "namicut-cutouts"),
   onChange: () => emit({ type: "cutouts", jobs: cutouts.list() }) });
-const exportJobs=new ExportJobs(path.join(app.getPath("userData"),"export-jobs"),desktopExportRunner(process.execPath,path.join(__dirname,"export-worker.cjs"),resources),()=>totalmem()>=24*1024**3 ? 2 : 1);
+const runExport = desktopExportRunner(process.execPath,path.join(__dirname,"export-worker.cjs"),resources);
+const exportJobs = new ExportJobs(path.join(app.getPath("userData"),"export-jobs"),
+  (request,signal,report) => slots.run(() => runExport(request,signal,report),signal), () => capacity);
 const drags = new FileDrags(path.join(app.getPath("userData"), "temporary-drags"));
 
 async function prepareDrag(key: string, source: DragSource) {
@@ -622,6 +647,9 @@ let sharedCalls = 0;
 let changingAccess = false;
 const pairedSession = (id: string, raw: string) => "paired-" + id + "-" + createHash("sha256").update(raw).digest("hex").slice(0, 24);
 function closePaired(id: string) {
+  audioProcessing.revoke(id);
+  transcriptionQueue.detach(id);
+  cutouts.detach(id);
   for (const review of queue.waiting()) if (review.approvalId === id) {
     review.status = "skipped";
     reviewChanged(review);
@@ -1691,6 +1719,35 @@ async function deliveryDestination(store: ProjectStore, file: string) {
       );
   return target;
 }
+type EditRequest = Command
+  | ({ type: "trackMask" } & Parameters<typeof trackMask>[2])
+  | ({ type: "pictureFix" } & Parameters<typeof pictureFix>[2])
+  | ({ type: "gradeMatch" } & Parameters<typeof matchShots>[2])
+  | ({ type: "subjectBackground" } & Parameters<typeof subjectBackground>[1])
+  | { type: "cutTransition"; leftId: string; rightId: string; style: Parameters<typeof cutTransition>[3]; duration: number };
+
+// Resolve source-dependent edits against one view. Ordinary edits retain the session's rebase rules.
+async function prepareEdit(view: ProjectStore, revision: number, request: EditRequest): Promise<Command> {
+  const project = view.project;
+  const current = () => {
+    if (!project || view.project?.id !== project.id || view.project.revision !== revision)
+      throw Error("Refresh the project before preparing this edit");
+    return project;
+  };
+  let command: Command;
+  switch (request?.type) {
+    case "trackMask": command = await slots.run(() => trackMask(view, revision, request)); break;
+    case "pictureFix": command = await slots.run(() => pictureFix(view, revision, request)); break;
+    case "gradeMatch": command = await slots.run(() => matchShots(view, revision, request)); break;
+    case "cutTransition": return cutTransition(current(), request.leftId, request.rightId, request.style, request.duration);
+    case "subjectBackground": return subjectBackground(current(), request);
+    case "zoomAuto": command = { ...request, candidates: await autoZoomFor(current(), view.directory) }; break;
+    default: return request;
+  }
+  current();
+  return command;
+}
+
 async function dispatch(
   method: string,
   a: any = {},
@@ -1983,10 +2040,32 @@ async function dispatch(
         throw new Error("files is a list of absolute paths");
       return materials.addNow(String(a.projectId || ""), a.files);
     }
+    case "agentTranscription": {
+      const p = store.project;
+      if (!agent || !p) throw Error("Open a project first");
+      await speechState(p.id);
+      if (a.action === "status") return transcriptionQueue.status(p.id, ctx.approvalId);
+      ensureIdle(store, true);
+      if (a.action !== "start" || !Array.isArray(a.assetIds) || !a.assetIds.length || a.assetIds.length>24 ||
+          !a.assetIds.every((id:unknown) => p.assets.some(asset => asset.id===id && asset.hasAudio)))
+        throw Error("Select 1–24 project sources with audio");
+      const prefs = await readTranscriptionPrefs();
+      if (store.project?.id !== p.id || store.project.revision !== a.revision || p.revision !== a.revision)
+        throw Error("Refresh the project revision before transcription");
+      return transcriptionQueue.enqueue(p.id,a.assetIds,{
+        owner:ctx.approvalId,
+        onlyMissing:true,modelId:prefs.model,language:prefs.language,
+      });
+    }
+    case "processAudio": {
+      if (!agent) throw Error("Use the connected agent tool");
+      if (a.action !== "status" && a.action !== "cancel") ensureIdle(store, true);
+      return audioProcessing.request(store, a, ctx.approvalId);
+    }
     case "cutout": {
       // Make cut-out: starts (or returns) the job for one video; agents and the app use the same job.
       if (!store.project) throw new Error("Open a project first");
-      const job = await cutouts.start(store, String(a.assetId || ""), a.fast === true);
+      const job = await cutouts.start(store, String(a.assetId || ""), a.fast === true, ctx.approvalId);
       const result = job.resultId ? store.snapshot()?.assets.find((x) => x.id === job.resultId) : undefined;
       return { job, ...(result ? { asset: { id: result.id, name: result.name } } : {}),
         hint: job.state === "ready" ? "Use it as a mask file: maskAdd {target: clipId, mask: {mode: keep, softness: 0, grow: 0, source: {kind: file, assetId}}}" : "Call editor_cutout again to read the progress" };
@@ -2754,11 +2833,12 @@ async function dispatch(
       const id = store.project.id;
       const prefs = await readTranscriptionPrefs();
       await speechState(id);
+      const sourceId = transcriptBindings(store.project).get(a.assetId) ?? a.assetId;
       const result = await transcriptionQueue.enqueue(id,[a.assetId],{
         repair:true,modelId:a.modelId ?? prefs.model,language:prefs.language,
       });
       if (!result.queued) throw Error("Finish transcription for this source first.");
-      await transcriptionQueue.waitFor(id,a.assetId,()=>{});
+      await transcriptionQueue.waitFor(id,sourceId,()=>{});
       return state(store);
     }
     case "models":
@@ -2796,7 +2876,8 @@ async function dispatch(
       if (agent) throw new Error("Cancel in the app");
       transcriptionQueue.cancel(
         typeof a?.projectId === "string" ? a.projectId : store.project?.id,
-        typeof a?.assetId === "string" ? a.assetId : undefined,
+        typeof a?.assetId === "string" && store.project && (!a.projectId || a.projectId === store.project.id)
+          ? transcriptBindings(store.project).get(a.assetId) ?? a.assetId : typeof a?.assetId === "string" ? a.assetId : undefined,
       );
       return transcriptionQueue.status(store.project?.id);
     case "transcriptionPrefs":
@@ -2805,7 +2886,11 @@ async function dispatch(
         const project = store.project;
         const status = await speechState(project.id);
         status.excluded = project.assets.filter(asset=>a.excluded.includes(asset.id)).map(asset=>asset.id);
-        for (const id of status.excluded) transcriptionQueue.cancel(project.id,id);
+        const bindings = transcriptBindings(project);
+        for (const source of project.assets) {
+          if (audioLineage(project,source.id,true).some(id => status.excluded.includes(id)))
+            transcriptionQueue.cancel(project.id,bindings.get(source.id) ?? source.id);
+        }
         await saveSpeechState(project.id,status);
         return true;
       }
@@ -3250,16 +3335,16 @@ async function dispatch(
         }
         const candidate=await store.readMedia(file,{trusted:!agent,mode:old.linked?"linked":"copy"},false);
         const uses=p.clips.filter(c=>c.assetId===old.id);
-        const needed=Math.max(0,...uses.map(c=>c.in+Math.round(c.duration*(c.speed??1))));
-        const problems:string[]=[];
+        const { linked, problems, words } = replacementVoices(p,old.id,candidate,r.keepVoice);
+        const affected = r.keepVoice ? uses : uses.concat(linked);
+        const needed=Math.max(0,...affected.map(c=>c.in+Math.round(c.duration*(c.speed??1))));
         if (candidate.kind!==old.kind) problems.push(`${candidate.name} is ${candidate.kind}, but ${old.name} is ${old.kind}`);
         if (!uses.length) problems.push(`${old.name} is not used on the timeline`);
         if (candidate.duration+Math.round(1e6/p.canvas.fps)<needed) problems.push(`${candidate.name} is ${(candidate.duration/1e6).toFixed(3)}s; the pieces need ${(needed/1e6).toFixed(3)}s`);
-        const words=p.transcript.some(w=>w.assetId===old.id);
-        const speech=words && old.hasAudio && candidate.hasAudio && !problems.length
-          ? speechMatch(await waveform(await store.assetPath(old.id),directory,old.duration),old.duration,await waveform(await fs.realpath(file),directory,candidate.duration),candidate.duration)
+        const speech=!r.keepVoice && words && old.hasAudio && candidate.hasAudio && !problems.length
+          ? speechMatch(await waveform(await store.assetPath(old.id),directory,old.duration),old.duration,await waveform(agent ? await approvedFile(await assetRoots(store.root),file) : await fs.realpath(file),directory,candidate.duration),candidate.duration)
           : undefined;
-        checks.push({assetId:old.id,name:old.name,path:file,newName:candidate.name,duration:candidate.duration,needed,pieces:uses.length,words,problems,speech});
+        checks.push({assetId:old.id,name:old.name,path:file,keepVoice:r.keepVoice,linkedVoices:linked.length,newName:candidate.name,duration:candidate.duration,needed,pieces:uses.length,words,problems,speech});
       }
       if (method==="replaceMediaCheck" || a.dryRun) return {checks};
       const problems=checks.flatMap(c=>c.problems);
@@ -3267,11 +3352,30 @@ async function dispatch(
       const mismatch=checks.some(c=>c.speech && !c.speech.same);
       if (mismatch && !a.transcript) return {needsChoice:true,checks};
       const replacements=[];
-      for (const c of checks) replacements.push({from:c.assetId,asset:await store.readMedia(c.path,{trusted:!agent,mode:p.assets.find(v=>v.id===c.assetId)!.linked?"linked":"copy"})});
+      for (const c of checks) replacements.push({from:c.assetId,keepVoice:c.keepVoice,asset:await store.readMedia(c.path,{trusted:!agent,mode:p.assets.find(v=>v.id===c.assetId)!.linked?"linked":"copy"})});
       await store.commit({type:"replaceMedia",replacements,transcript:a.transcript ?? "carry"},a.revision,{projectId:p.id,directory});
       // Same Materials card, same cuts: the entry now uses the new file; the old one is left for Clean up.
       await materials.swapped(store,replacements.map(r=>({from:r.from,to:r.asset.id}))).catch(e=>console.warn("[materials] swap",e));
       return state(store);
+    }
+    case "reference": {
+      ensureIdle(store,agent);
+      const id=store.project?.id;
+      if(!id)throw Error("Open a project first");
+      return slots.run(()=>reference(store,id,a));
+    }
+    case "quality":
+    case "visualCheck": {
+      ensureIdle(store,agent);
+      const projectId=store.project?.id;
+      return slots.run(async()=>{
+        if(!projectId||store.project?.id!==projectId) throw Error("Refresh before checking a new project");
+        const render=async (time:number)=>{
+          const result=await backgroundFrame(store,time,a.revision,ctx.owner);
+          return evidenceImage(store.directory,result.id,"clean");
+        };
+        return method==="quality"?quality(store,projectId,a,render):visualCheck(store,a,render);
+      });
     }
     case "inspectFrame": {
       ensureIdle(store, agent);
@@ -3488,8 +3592,22 @@ async function dispatch(
         }
         if(m?.package && a.command.source!==undefined) throw new Error("Edit the source file, then use editor_update_motion_source");
       }
-      if (a.command?.type === "zoomAuto" && store.project)
-        a.command = { ...a.command, candidates: await autoZoomFor(store.project, store.directory) };
+      if(a.command?.type==="gradeCopy"){
+        const key=a.command.sourceProjectId;
+        if(typeof key!=="string"||!key||key===context.projectId)throw Error("Choose a different source project in this workspace");
+        const source=(await store.load(key)).project;
+        if(!source||source.id!==key||context.projectId!==store.project?.id||store.project?.revision!==a.revision)
+          throw Error("Refresh both projects before copying this grade");
+        a.command=copyGrade(source,a.command);
+      }
+      if (a.command?.type === "gradeSave" && a.command.cubePath!==undefined) {
+        const file=await approvedFile(await assetRoots(store.root),a.command.cubePath);
+        if (path.extname(file).toLowerCase()!==".cube" || (await fs.stat(file)).size>12000000)
+          throw Error("Choose a .cube file up to 12 MB");
+        const {cubePath,...save}=a.command;
+        a.command={...save,cube:readCube(await fs.readFile(file,"utf8"))};
+      }
+      a.command = await prepareEdit(store, a.revision, a.command);
       const session = store.session!;
       const saved = await store.commit(a.command as Command, a.revision,context);
       if (a.command.type === "reviewDelete")
@@ -4126,6 +4244,16 @@ async function dispatch(
           snapshot = ["text", "subtitles"].includes(settings.kind)
             ? { project: structuredClone(p), files: [] }
             : await planSnapshot(p, d, roots, range);
+        if (settings.originalPicture) {
+          const asset = originalPicture(snapshot.project, range, settings.captions);
+          const source = snapshot.files.find(f => f.target === asset.path);
+          if (!source) throw Error("Missing original video");
+          const info = await inspectPicture(source.source, asset);
+          settings.width = settings.encodedWidth = asset.width!;
+          settings.height = settings.encodedHeight = asset.height!;
+          settings.fps = info.fps;
+          settings.size = "original";
+        }
         if (
           a.idempotencyKey !== undefined &&
           (typeof a.idempotencyKey !== "string" ||
@@ -4146,7 +4274,7 @@ async function dispatch(
               );
         if (
           name.length > 180 ||
-          !/^[-a-zA-Z0-9_]+\.(mp4|wav|m4a|srt|txt)$/.test(name) ||
+          !/^[-a-zA-Z0-9_]+\.(mp4|mov|wav|m4a|srt|txt)$/.test(name) ||
           path.extname(name) !== `.${settings.format}`
         )
           throw new Error("Invalid output filename");
@@ -4185,6 +4313,7 @@ async function dispatch(
       const completed = await exportJobs.wait(j.id, j.workspace);
       return {
         file: completed.result!.file,
+        exportId: completed.result!.exportId,
         delivery: completed.result!.delivery,
         projectId: j.projectId,
         state: state(store),
@@ -4894,7 +5023,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
     if (name === "editor_guide") return { guide: "Choose a video with editor_projects and editor_open. Read editor_state for the revision. Times are in microseconds. Use editor_discover for your permitted tools." +
       (grant.role !== "viewer" ? " " + teamGuide : "") +
       (grant.role === "full" ? " Use copy imports from media/ or, when shared, source/clip.mp4. Export to the project’s exports folder. Posting requires separate access and review." : "") +
-      " " + accessHelp(row).choices.join(" "), access };
+      " " + [...(accessHelp(row).production ?? []), ...accessHelp(row).choices].join(" "), access };
     if (name === "editor_projects") return (await ui.list()).filter(p => includesProject(grant, p.id))
       .map(({id, name}) => ({ id, name, pinned: id === session.projectId }));
     check();
@@ -4987,7 +5116,9 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
           return { ...agents.identity(member), lead: r.id === agents.team(team.code)?.lead,
             area: agents.area(member), state: member.state };
         }) : [];
-      return { project: snapshot(), access, team: team ?? null, onThisVideo };
+      const detail = name === "editor_state" && grant.role === "full" && a.detail !== undefined
+        ? editDetails(s.project, a.detail) : undefined;
+      return { project: { ...snapshot(), ...(detail && { detail }) }, access, team: team ?? null, onThisVideo };
     }
     if (name === "editor_transcript_range") return transcriptRange(s.project, a);
     if (name === "editor_frame" || name === "editor_preview") {
@@ -5027,6 +5158,11 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
             await confirm("Take over edits from " + label + " and stop that session?");
           }));
         }
+        if (["quality", "reference", "visualCheck"].includes(method)) {
+          for (const id of [args.exportId, args.compareExportId]) {
+            if (id !== undefined && !ownsExport(exportJobs.list(store.root), row.id, projectId, id)) return reject();
+          }
+        }
         if (method === "cutout") await confirm("Run local cut-out? This may download the model.");
         if (method === "stylePrefs" && a.add) await confirm("Update shared style preferences?");
         if (method === "export" || method === "exportSubmit") {
@@ -5035,7 +5171,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
           if (job.approvalId !== row.id) return reject();
           if (method === "exportSubmit") return jobReceipt(job);
           const done = jobReceipt(await exportJobs.wait(job.id, store.root));
-          return { jobId: done.id, projectId, file: done.result?.file };
+          return { jobId: done.id, projectId, file: done.result?.file, exportId: done.result?.exportId };
         }
         if (method === "publishRead" && !grant.posting) {
           const { pack } = await readPack(view.directory, (await readPage(view.directory)).madeFor);
@@ -5079,6 +5215,9 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         }
         const result = await operationScope.run({ check: verify, inputs }, () => dispatch(method, args, true, ctx));
         verify();
+        if (method === "reference" && args.saved) {
+          return projectResult({ revision: result.revision, looks: result.looks.map(({ copy, ...look }: { copy: unknown }) => look) });
+        }
         if (method === "publishRead") {
           const { accounts, ...rest } = result;
           return projectResult(rest);
@@ -5095,7 +5234,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         const receipt = ids.length ? { changeId: ids.at(-1), changeIds: ids, revision: s.project.revision } : {};
         if (["import","motion","motionRefresh","transcriptImport"].includes(method) && !result?.needsChoice)
           return { project: snapshot(), ...receipt };
-        if (method === "replaceMedia" && !a.dryRun) return { project: snapshot(), ...receipt };
+        if (method === "replaceMedia" && !a.dryRun && !result?.needsChoice) return { project: snapshot(), ...receipt };
         if (method === "motionSource") return { id: result.id, revision: result.revision, source: result.source, compiled: result.compiled, parameters: projectResult(result.parameters) };
         if (method === "pageWrite") return { projectId, version: result.version, ...receipt };
         if (result?.workspace || result?.exportJobs) return { project: snapshot(), ...receipt };
@@ -5129,7 +5268,15 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
       } else if (method === "partPlace") {
         result = await partsHelpers.place(view, a, a.revision, { version: a.partsVersion, check: verify });
       } else {
-        const project = await s.commit(a.command, a.revision, undefined, meta, verify);
+        const command = await prepareEdit(view, a.revision, a.command);
+        verify();
+        // A prepared command may contain measurements from multiple clips. Recheck inside
+        // the serialized commit, even if its generated edits could individually rebase.
+        const project = await s.commit(command, a.revision, undefined, meta, () => {
+          verify();
+          if (command !== a.command && s.project.revision !== a.revision)
+            throw Error("Refresh the project before preparing this edit");
+        });
         result = { project: { id: project.id, name: project.name, revision: project.revision } };
       }
       verify();
@@ -5298,7 +5445,7 @@ async function disableMcp() {
   await clearPairFiles();
 }
 app.on("before-quit", () => { stopPreview(); beside?.stop(); });
-app.on("will-quit", () => { drags.cancel(); frames.close(); indexer.stop(); previews.stop(); });
+app.on("will-quit", () => { audioProcessing.stop(); drags.cancel(); frames.close(); indexer.stop(); previews.stop(); });
 // A quit that skips will-quit (a signal, a crash in main) must not leave a copy job running on its own.
 process.on("exit", () => { indexer.stop(); previews.stop(); });
 let motionRuntime: string | undefined;

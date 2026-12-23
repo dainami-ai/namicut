@@ -1,3 +1,5 @@
+import { operationScope, checkOperation } from "../../packages/project-core/operation-scope";
+import { MediaSlots } from "./media-slots";
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -21,8 +23,17 @@ export type CutoutStore = {
  */
 export class CutoutService {
   private jobs = new Map<string, CutoutJob>();
+  // Only the computation is shared. Never hand a caller a live job or another approval's guard.
+  private pending = new Map<string, {
+    fast: boolean;
+    callers: Map<string | undefined, (() => void) | undefined>;
+    ready: Promise<CutoutJob>;
+  }>();
+  detach(owner: string) {
+    for (const task of this.pending.values()) task.callers.delete(owner);
+  }
   private queue: Promise<unknown> = Promise.resolve();
-  constructor(private o: { executable: string; workerPath: string; modelDir: string; scratch: string; onChange: () => void }) {}
+  constructor(private o: { slots?: MediaSlots; executable: string; workerPath: string; modelDir: string; scratch: string; onChange: () => void }) {}
   list(projectId?: string) {
     return [...this.jobs.values()].filter((j) => !projectId || j.projectId === projectId);
   }
@@ -31,19 +42,48 @@ export class CutoutService {
     this.o.onChange();
   }
   /** Starts (or returns) the cut-out of `assetId`. Resolves at once with the job; the work runs in the background. */
-  async start(store: CutoutStore, assetId: string, fast = false): Promise<CutoutJob> {
+  async start(store: CutoutStore, assetId: string, fast = false, owner?: string): Promise<CutoutJob> {
     const p = store.snapshot();
     if (!p) throw new Error("Open a project first");
     const asset = p.assets.find((a) => a.id === assetId);
     if (!asset || asset.kind !== "video") throw new Error("Choose a video to cut out");
     if (/ · cut-out\.webm$/.test(asset.name)) throw new Error("This file is a cut-out already");
-    const id = `${p.id}:${assetId}`, running = this.jobs.get(id);
-    if (running && (running.state === "queued" || running.state === "running")) {
-      if (!!running.fast !== fast) throw new Error("Wait for the current cut-out to finish");
-      return running;
+    const id = `${p.id}:${assetId}`, caller = operationScope.getStore()?.check;
+    caller?.();
+    const pending = this.pending.get(id);
+    if (pending) {
+      if (pending.fast !== fast) throw new Error("Wait for the current cut-out to finish");
+      pending.callers.set(owner, caller);
+      const result = await pending.ready;
+      if (!pending.callers.has(owner)) throw Error("Cut-out cancelled");
+      caller?.();
+      return { ...result };
     }
+    const callers = new Map([[owner, caller]]);
+    const check = () => {
+      for (const [key, verify] of callers) {
+        try { verify?.(); } catch { callers.delete(key); }
+      }
+      if (!callers.size) throw Error("Cut-out cancelled");
+    };
+    // Reserve the source before the first file lookup, including cache registration.
+    const ready = operationScope.run({ check }, () => this.prepare(store, p, asset, id, fast));
+    this.pending.set(id, { fast, callers, ready });
+    let job: CutoutJob | undefined;
+    try {
+      job = await ready;
+      if (!callers.has(owner)) throw Error("Cut-out cancelled");
+      caller?.();
+      return { ...job };
+    } finally {
+      if (!job || job.state === "ready" || job.state === "failed") this.pending.delete(id);
+    }
+  }
+  private async prepare(store: CutoutStore, p: Project, asset: Asset, id: string, fast: boolean) {
+    const assetId = asset.id;
     const file = await store.assetPath(assetId);
-    const key = (fast ? "fast-" : "") + sourceKey(asset, await fs.stat(file));
+    const key = (fast ? "fast-" : "edge4-") + sourceKey(asset, await fs.stat(file));
+    checkOperation();
     const cached = cachedCutout(p, asset, key);
     if (cached) return this.done(id, { projectId: p.id, assetId, progress: 1, state: "ready", resultId: cached.id });
     const output = path.join(store.directory, cutoutPath(asset, key));
@@ -52,7 +92,10 @@ export class CutoutService {
     const job: CutoutJob = { projectId: p.id, assetId, fast, progress: 0, state: "queued" };
     this.jobs.set(id, job);
     this.o.onChange();
-    this.queue = this.queue.then(() => this.run(store, job, asset, file, output)).catch(() => {});
+    const work = () => this.run(store, job, asset, file, output);
+    this.queue = this.queue.then(() => this.o.slots ? this.o.slots.run(work) : work())
+      .catch(e => this.set(job, { state: "failed", error: String(e) }))
+      .finally(() => this.pending.delete(id));
     return job;
   }
   private done(id: string, job: CutoutJob) {
@@ -63,6 +106,7 @@ export class CutoutService {
   private async register(store: CutoutStore, projectId: string, assetId: string, output: string): Promise<CutoutJob> {
     const p = store.snapshot();
     if (!p || p.id !== projectId) throw new Error("The project was closed: make the cut-out again to add it");
+    checkOperation();
     const made = await store.readMedia(output, { trusted: true, mode: "copy" });
     made.cutoutFor = assetId;
     await store.commit({ type: "import", assets: [made], insert: false }, p.revision, { projectId, directory: store.directory });
@@ -72,6 +116,7 @@ export class CutoutService {
     this.set(job, { state: "running" });
     const dir = path.join(this.o.scratch, `${job.projectId}-${job.assetId}`.replace(/[^\w.-]/g, "_"));
     try {
+      checkOperation();
       const probe = JSON.parse(await run(binary("ffprobe"), ["-v", "error", "-select_streams", "v:0", "-show_streams", "-of", "json", source]));
       const s = probe.streams?.[0] ?? {};
       const plan = framePlan(s, asset.duration), size = workingSize(s.width ?? asset.width, s.height ?? asset.height);

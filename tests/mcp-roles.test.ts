@@ -7,7 +7,8 @@ import { AgentGrants } from "../apps/desktop/agent-grants";
 import { PartsHelpersService } from "../apps/desktop/parts-helpers-service";
 import { ProjectStore } from "../packages/project-core/store";
 import { readParts } from "../packages/project-core/parts";
-import { inputRoots, sourceFolder } from "../apps/desktop/agent-production";
+import { createProject } from "../packages/project-core";
+import { editDetails, inputRoots, sourceFolder } from "../apps/desktop/agent-production";
 import { methodRoles, type AgentRole } from "../packages/mcp/roles";
 import { pairedExample, scopedTools } from "../packages/mcp/paired";
 import { reference } from "../packages/mcp/reference";
@@ -32,7 +33,7 @@ test("every MCP method has a role, a valid example, and a current reference", as
   const editor = connection("editor", ["project-id"]);
   const full = connection("full", ["project-id"]);
   const trusted = connection("full", "workspace", { library: true, posting: true });
-  assert.deepEqual([viewer, editor, full, trusted].map(c => c.tools.length), [9, 16, 46, 56]);
+  assert.deepEqual([viewer, editor, full, trusted].map(c => c.tools.length), [9, 16, 51, 61]);
   assert.deepEqual(trusted.tools, TOOLS.map(tool => tool.name));
   for (const { name } of TOOLS) {
     const example = pairedExample(name);
@@ -44,12 +45,45 @@ test("every MCP method has a role, a valid example, and a current reference", as
     if (trusted.call(name, example).target.scope === "project")
       assert.throws(() => full.call(name, { ...example, [name === "editor_open" ? "id" : "projectId"]: "other" }), /cannot perform/, name);
   }
+  for (const name of ["editor_transcribe", "editor_process_audio", "editor_reference", "editor_visual_check", "editor_quality"]) {
+    assert.ok(full.tools.includes(name) && !viewer.tools.includes(name) && !editor.tools.includes(name));
+  }
+  const detail = { revision: 1, clipIds: ["picture"], captionOffset: 0 };
+  for (const role of [viewer, editor]) assert.throws(() => role.call("editor_state", { detail }));
+  assert.doesNotThrow(() => full.call("editor_state", { detail }));
+  assert.throws(() => full.call("editor_state", { detail: { ...detail, includePaths: true } }));
   const effect = { type: "maskRemove", id: "mask" };
   const batch = (...commands: unknown[]) => ({ revision: 1, command: { type: "batch", commands } });
+  for (const type of ["gradeApply", "gradeRemove", "gradeSave", "speedRamp", "audioApply",
+    "pictureFix", "gradeMatch", "trackMask", "cutTransition", "subjectBackground", "zoomAuto"]) {
+    const args = { revision: 1, command: { type } };
+    assert.doesNotThrow(() => full.call("editor_edit", args));
+    assert.throws(() => editor.call("editor_edit", args));
+    assert.throws(() => full.call("editor_edit", batch(effect, { type })));
+  }
+  assert.doesNotThrow(() => full.call("editor_edit", batch({ type: "caption" })));
+  assert.throws(() => editor.call("editor_edit", batch({ type: "caption" })));
+  for (const command of [{ type: "gradeCopy" }, { type: "gradeSave", cubePath: "x" },
+    { type: "gradeMatch", commands: [] }, { type: "batch", commands: [{ type: "batch", commands: [effect] }] }])
+    assert.throws(() => full.call("editor_edit", { revision: 1, command }));
   assert.doesNotThrow(() => full.call("editor_edit", batch(effect)));
   assert.throws(() => editor.call("editor_edit", batch(effect)));
   assert.throws(() => full.call("editor_edit", batch(effect, { type: "import" })));
   assert.throws(() => full.call("editor_edit", { revision: 1, command: { type: "assetRelink" } }));
+});
+
+test("Full details page editable IDs without exposing private grade data or unrelated sources", () => {
+  const project = createProject();
+  const revision = project.revision;
+  project.captions = Array.from({ length: 51 }, (_, i) => ({ id: String(i), text: "Hi", start: i, duration: 1 }));
+  project.grades = [{ id: "grade", name: "Warm", version: 1, params: {}, cube: "private", direction: "private" }];
+  const result = editDetails(project, { revision, gradeOffset: 0, captionOffset: 0 });
+  assert.deepEqual(result.grades?.items, [{ id: "grade", name: "Warm" }]);
+  assert.equal(result.captions?.next, 50);
+  assert.equal(editDetails(project, { revision, captionOffset: 50 }).captions?.items[0].id, "50");
+  assert.throws(() => editDetails(project, { revision: revision + 1 }));
+  assert.throws(() => editDetails(project, { revision, clipIds: ["missing"] }));
+  assert.throws(() => editDetails(project, { revision, captionOffset: -1 }));
 });
 
 test("source aliases stay inside the approved project or folder and stop on revoke", async t => {

@@ -43,6 +43,7 @@ export type ExportJob = ExportProgress & {
   error?: string;
   result?: {
     file: string;
+    exportId?: string;
     bytes: number;
     delivery: unknown;
     copyError?: string;

@@ -1,7 +1,8 @@
+import { operationScope } from "../../packages/project-core/operation-scope";
 import { ticks, uid, type Project, type Take } from "../../packages/project-core/index";
 import { alignExistingWords, type AlignedWord } from "../../packages/project-core/word-alignment";
 import { noSpeech, speechFailure } from "../../packages/project-core/speech-policy";
-import type { SpeechAnalysis } from "../../packages/project-core/speech";
+import { audioLineage, transcriptBindings, type SpeechAnalysis } from "../../packages/project-core/speech";
 import type { ProjectStore } from "../../packages/project-core/store";
 
 export type TranscribedWord = AlignedWord;
@@ -23,6 +24,7 @@ export type TranscriptionQueueSnapshot = {
 };
 
 export type QueueDeps = {
+  speechState?: (projectId: string) => Promise<{ excluded: string[] }>;
   viewFor: (projectId: string) => Promise<ProjectStore>;
   resolveModel: (preferred: string | undefined, strict: boolean) => Promise<string | null>;
   transcribe: (
@@ -40,7 +42,9 @@ export type QueueDeps = {
   onCommit?: (projectId: string) => void;
 };
 
+type Subscriber = { owner: string | null; check?: () => void };
 type QueueItem = {
+  subscribers: Subscriber[];
   projectId: string;
   assetId: string;
   name: string;
@@ -52,6 +56,14 @@ type QueueItem = {
   originalWords: string;
   repair: boolean;
 };
+
+// The queue shares decoding, but each subscriber keeps its own live approval.
+function assertSubscriber(item: QueueItem) {
+  item.subscribers = item.subscribers.filter(({ check }) => {
+    try { check?.(); return true; } catch { return false; }
+  });
+  if (!item.subscribers.length) throw Error("Transcription cancelled");
+}
 
 function sourceKey(p: Project, assetId: string) {
   const a = p.assets.find(v=>v.id===assetId);
@@ -108,7 +120,10 @@ export function cameraImportSpeechAssets(
 export class TranscriptionQueue {
   private queue: QueueItem[] = [];
   private active: (QueueItem & { message: string; percent: number; aborted: boolean }) | null = null;
-  private errors = new Map<string, string>();
+  private errors = new Map<string, { text: string; owners: Set<string | null> }>();
+  private recordError(item: QueueItem, text: string) {
+    this.errors.set(this.errKey(item.projectId, item.assetId), { text, owners: new Set(item.subscribers.map(s => s.owner)) });
+  }
   /** Set while the speech tools are broken; jobs stopped by it are kept in `held`. */
   private problem?: string;
   private held = new Set<string>();
@@ -118,7 +133,7 @@ export class TranscriptionQueue {
     for (const [id, message] of Object.entries(errors)) {
       if (typeof message !== "string") continue;
       const failure = speechFailure(new Error(message));
-      if (!failure.app) this.errors.set(this.errKey(projectId,id),failure.text);
+      if (!failure.app) this.errors.set(this.errKey(projectId,id), { text: failure.text, owners: new Set([null]) });
     }
   }
 
@@ -128,16 +143,19 @@ export class TranscriptionQueue {
     return `${projectId}:${assetId}`;
   }
 
-  status(projectId?: string): TranscriptionQueueSnapshot {
+  // The desktop sees all jobs. Only desktop requests (null) can resume after a restart.
+  status(projectId?: string, owner?: string | null): TranscriptionQueueSnapshot {
+    const visible = (item: QueueItem) => (!projectId || item.projectId === projectId) &&
+      (owner === undefined || item.subscribers.some(s => s.owner === owner));
     const errors: Record<string, string> = {};
     for (const [k, v] of this.errors.entries()) {
       const idx = k.indexOf(":");
       const pid = k.slice(0, idx);
       const aid = k.slice(idx + 1);
-      if (!projectId || pid === projectId) errors[aid] = v;
+      if ((!projectId || pid === projectId) && (owner === undefined || v.owners.has(owner))) errors[aid] = v.text;
     }
     const active =
-      this.active && (!projectId || this.active.projectId === projectId)
+      this.active && visible(this.active)
         ? {
             projectId: this.active.projectId,
             assetId: this.active.assetId,
@@ -147,7 +165,7 @@ export class TranscriptionQueue {
           }
         : null;
     const queued = this.queue
-      .filter((item) => !projectId || item.projectId === projectId)
+      .filter(visible)
       .map(({ projectId: pid, assetId, name }) => ({ projectId: pid, assetId, name }));
     return { active, queued, errors, ...(this.problem ? { problem: this.problem } : {}) };
   }
@@ -183,32 +201,58 @@ export class TranscriptionQueue {
   async enqueue(
     projectId: string,
     assetIds: readonly string[],
-    opts: { modelId?: string; onlyMissing?: boolean; auto?: boolean; language?: string; repair?: boolean } = {},
+    opts: { owner?: string; modelId?: string; onlyMissing?: boolean; auto?: boolean; language?: string; repair?: boolean } = {},
   ): Promise<{ queued: number; skipped?: "no-model"; snapshot: TranscriptionQueueSnapshot }> {
     const view = await this.deps.viewFor(projectId);
     const project = view.project;
     if (!project) throw new Error("Open a project first");
 
-    const unique = [...new Set(assetIds.filter(Boolean))];
-    const transcribed = new Set(project.transcript.map((w) => w.assetId));
+    const subscriber = { owner: opts.owner ?? null, check: operationScope.getStore()?.check };
+    subscriber.check?.();
+    const state = await this.deps.speechState?.(projectId);
+    const ambiguous = new Set<string>();
+    const bindings = transcriptBindings(project, ambiguous);
+    const transcribed = new Set(project.transcript.map(w => w.assetId));
+    const excluded = (id: string) => audioLineage(project,id,true).some(parent => state?.excluded.includes(parent));
+    const allowed = () => {
+      const ids = new Set<string>();
+      for (const id of assetIds) {
+        if (!id) continue;
+        const source = bindings.get(id) ?? id;
+        if (excluded(id) || excluded(source)) {
+          if (opts.auto) continue;
+          throw Error("This source is excluded from transcription in the editor");
+        }
+        if (ambiguous.has(id)) {
+          if (opts.auto) continue;
+          throw Error("Multiple cleaned copies have different transcripts. Choose a specific voice.");
+        }
+        ids.add(source);
+      }
+      return ids;
+    };
+    const unique = [...allowed()];
     const eligible = unique
       .map((id) => project.assets.find((a) => a.id === id))
       .filter((a): a is NonNullable<typeof a> => !!a && !!a.hasAudio)
       .filter((a) => (!opts.onlyMissing || (!transcribed.has(a.id) && !noSpeech(a))));
 
     if (!eligible.length || (opts.auto && this.problem)) {
-      return { queued: 0, snapshot: this.status(projectId) };
+      return { queued: 0, snapshot: this.status(projectId, opts.owner) };
     }
 
     const strict = !!opts.modelId && opts.modelId !== "auto";
     const model = await this.deps.resolveModel(opts.modelId, strict);
     if (!model) {
       if (opts.auto) {
-        return { queued: 0, skipped: "no-model", snapshot: this.status(projectId) };
+        return { queued: 0, skipped: "no-model", snapshot: this.status(projectId, opts.owner) };
       }
       throw new Error("Download a local transcription model first");
     }
 
+    subscriber.check?.();
+    // The user can skip a source while the model is being resolved.
+    const stillAllowed = allowed();
     let added = 0;
     if (this.problem) {
       this.problem = undefined;
@@ -216,14 +260,16 @@ export class TranscriptionQueue {
       this.broadcast(projectId);
     }
     for (const asset of eligible) {
+      if (!stillAllowed.has(asset.id)) continue;
       this.errors.delete(this.errKey(projectId, asset.id));
-      const alreadyActive =
-        this.active?.projectId === projectId && this.active?.assetId === asset.id;
-      const alreadyQueued = this.queue.some(
-        (q) => q.projectId === projectId && q.assetId === asset.id,
-      );
-      if (alreadyActive || alreadyQueued) continue;
-      const item = {
+      const existing = this.active?.projectId === projectId && this.active.assetId === asset.id
+        ? this.active : this.queue.find(q => q.projectId === projectId && q.assetId === asset.id);
+      if (existing && !("aborted" in existing && existing.aborted)) {
+        existing.subscribers.push(subscriber);
+        continue;
+      }
+      const item: QueueItem = {
+        subscribers: [subscriber],
         projectId,
         assetId: asset.id,
         name: asset.name,
@@ -240,11 +286,30 @@ export class TranscriptionQueue {
       added++;
     }
 
-    if (added > 0) {
-      this.broadcast(projectId);
-      void this.pump();
+    // Do not run later jobs under the first caller's AsyncLocalStorage context.
+    this.broadcast(projectId);
+    if (added > 0) operationScope.exit(() => void this.pump());
+    return { queued: added, snapshot: this.status(projectId, opts.owner) };
+  }
+
+  detach(owner: string) {
+    const affected = new Set<string>();
+    const keep = (item: QueueItem) => {
+      if (!item.subscribers.some(s => s.owner === owner)) return true;
+      affected.add(item.projectId);
+      item.subscribers = item.subscribers.filter(s => s.owner !== owner);
+      return item.subscribers.length > 0;
+    };
+    this.queue = this.queue.filter(keep);
+    if (this.active && !keep(this.active)) {
+      this.active.aborted = true;
+      this.controller?.abort();
+      this.deps.cancelCurrent?.();
     }
-    return { queued: added, snapshot: this.status(projectId) };
+    for (const [key, error] of this.errors) {
+      if (error.owners.delete(owner) && !error.owners.size) this.errors.delete(key);
+    }
+    for (const id of affected) this.broadcast(id);
   }
 
   cancel(projectId?: string, assetId?: string) {
@@ -252,7 +317,7 @@ export class TranscriptionQueue {
       (!projectId || item.projectId === projectId) &&
       (!assetId || item.assetId === assetId);
     const cancelled = [...this.queue, ...(this.active ? [this.active] : [])].filter(matches);
-    for (const item of cancelled) this.errors.set(this.errKey(item.projectId,item.assetId),"Cancelled");
+    for (const item of cancelled) this.recordError(item, "Cancelled");
     this.queue = this.queue.filter((item) => !matches(item));
     if (this.active && matches(this.active)) {
       this.active.aborted = true;
@@ -279,6 +344,11 @@ export class TranscriptionQueue {
             await new Promise(r=>setTimeout(r,500));
           }
           if (current.aborted) continue;
+          const check = () => {
+            if (current.aborted) throw Error("Transcription cancelled");
+            assertSubscriber(current);
+          };
+          check();
           const view = await this.deps.viewFor(current.projectId);
           if (!view.project || view.project.id !== current.projectId) {
             throw new Error("Project is no longer open");
@@ -339,15 +409,17 @@ export class TranscriptionQueue {
                 wordKey(view.project,current.assetId) !== current.originalWords)
               throw Error("The audio or transcript changed. Your edits were kept.");
             try {
-              await view.commit(
+              check();
+              const revision = view.project.revision;
+              await operationScope.run({ check }, () => view.commit(
                 {
                   type: "transcript",
                   assetId: current.assetId,
                   analysis: entries.analysis,
                   words,
                 },
-                view.project.revision,
-              );
+                revision,
+              ));
               this.deps.onCommit?.(current.projectId);
               break;
             } catch (err) {
@@ -366,7 +438,7 @@ export class TranscriptionQueue {
               const stopped = new Set(this.queue.map((item) => item.projectId));
               this.queue = [];
               for (const id of stopped) if (id !== current.projectId) this.broadcast(id);
-            } else this.errors.set(this.errKey(current.projectId, current.assetId), failure.text);
+            } else this.recordError(current, failure.text);
           }
         } finally {
           const finishedProjectId = current.projectId;

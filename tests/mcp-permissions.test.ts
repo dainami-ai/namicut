@@ -25,7 +25,7 @@ test("each advertised tool has an explicit permission rule and known default rol
     "transcriptRange", "sourceFrames", "sourceSearch", "firstCut", "history", "motionSource", "inspectFrame",
     "agentPreview", "reviewImage", "pageRead", "partsRead"]);
   const edits = new Set(["edit", "reviewPacket", "reviewResult", "reviewReport", "pageWrite", "partsWrite", "partPlace", "team", "focus"]);
-  const blocked = new Set(["show", "showBeside", "cutout", "takeover"]);
+  const blocked = new Set(["show", "showBeside", "cutout", "takeover", "agentTranscription", "processAudio", "visualCheck", "quality", "reference"]);
   for (const { name } of TOOLS) {
     const { example } = describeTool(name);
     const method = TOOL_METHODS[name];

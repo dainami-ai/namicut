@@ -45,6 +45,11 @@ const operations: Record<string, Operation> = {
   transcriptImport: op("sources", ["edit"], "updated transcript", { assetId, revision, path: "approved/words.json" }),
   replaceMedia: op("sources", ["read","edit"], "replacement checks or updated media", { revision, dryRun: true, replacements: [{ assetId, path: files[0] }] },
     { dryRun: ["read"], replace: ["edit"] }),
+  agentTranscription: op("sources", ["render","edit"], "local transcription queue or status", { action:"status" }, { start:["render","edit"],status:["read"] }),
+  processAudio: op("sources", ["render","edit"], "local audio job, comparison or status", { action:"auto",revision,assetId }, { status:["read"] }),
+  reference: op("sources", ["read","render"], "creative reference, comparison or saved direction", {revision,assetId:"asset-id"}),
+  quality: op("sources", ["read","render"], "timeline and export quality review", {revision}),
+  visualCheck: op("sources", ["read","render"], "source statistics or sampled export comparison", { revision,clipIds:["clip-id"] }),
   cutout: op("sources", ["render","edit"], "local job progress and optional asset", { assetId }),
   firstCut: op("timeline", ["read","edit"], "plan {assetId,revision,softBoundaries,judgementCalls,reviewNote} or apply {revision,cutsApplied,undoSteps,reportWritten,reviewStop}", { action: "plan" },
     { plan: ["read"], apply: ["edit"] }),
@@ -91,7 +96,7 @@ export const CONTRACT_VERSION = 1;
 // A tool may have a read path even when the write path supports receipts.
 export function recordsEdit(method: string, args: Record<string, unknown>) {
   if (method === "firstCut") return args.action === "apply";
-  if (method === "history") return args.action !== "status";
+  if (["history","agentTranscription","processAudio"].includes(method)) return args.action !== "status";
   if (method === "replaceMedia") return !args.dryRun;
   return WRITE_METHODS.has(method);
 }

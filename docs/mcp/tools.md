@@ -1,7 +1,7 @@
 # Local MCP tools
 
 Generated with `npm run docs:mcp`. See [access and usage](README.md) before using these examples.
-The 56 entries show the minimum role for each tool. Arguments can require more permission.
+The 61 entries show the minimum role for each tool. Arguments can require more permission.
 Use `editor_discover` for the current schema and replace sample IDs, files and revisions with live values.
 
 ### `editor_guide`
@@ -143,7 +143,7 @@ Record the current composed result for a saved review note, drawn in the backgro
 
 **Viewer** · projects
 
-Read the approved project's revision, canvas, tracks and clip timing.
+Read the current timeline. For editable IDs and safe settings, send detail with the current revision and clipIds or zero-based captionOffset and gradeOffset. Each page has up to 50 entries.
 
 ```json
 {}
@@ -163,7 +163,7 @@ List only the projects approved for this connection.
 
 **Full access + all projects** · projects
 
-Create a new video project and pin this session to it. Does not change the user's screen.
+Create a new video project with name only and pin this session to it. Set width, height and fps afterwards with the canvas command. Does not change the user's screen.
 
 ```json
 {
@@ -217,7 +217,7 @@ Add files to the project's Materials (the list the user sees on the Page and in 
 
 **Editor** · timeline
 
-Edit the approved project with its current revision. Use editor_discover for supported single and batch commands.
+Edit the approved project with its current revision. See editor_discover for commands. Try {type:pictureFix,clipIds:[id],referenceAssetId:id} or {type:gradeApply,gradeId:id,clipIds:[id],strength:0.7}. Save grades within this project only.
 
 ```json
 {
@@ -301,7 +301,7 @@ Re-pin a file-backed source after an intentional source-file edit. Reads the fil
 
 **Full access** · sources
 
-Swap the file behind every clip that uses an asset (e.g. a re-recorded or re-exported speaker) without rebuilding cuts. Only assetId changes; timing, layout, audio settings and links stay. One undoable step for all replacements. Paths must be in approved folders. Checks kind and length; for audio with transcript words it compares the speech. With dryRun, or when the speech does not line up and transcript is omitted, returns {needsChoice?,checks:[{assetId,name,path,problems,speech?:{score,offset,same}}]} and commits nothing. transcript "carry" keeps the words (same IDs); "clear" removes them for re-transcription.
+Swap the file behind every clip that uses an asset (e.g. a re-recorded or re-exported speaker) without rebuilding cuts. Timing, layout, audio settings and links stay. Linked cleaned voices switch to the new audio. Reprocess it if needed. Set keepVoice:true on a replacement to deliberately retain the old linked voice and words on muted video pieces. One undoable step for all replacements. Paths must be in approved folders. Checks kind and length; for audio with transcript words it compares the speech. With dryRun, or when the speech does not line up and transcript is omitted, returns {needsChoice?,checks:[{assetId,name,path,problems,speech?:{score,offset,same}}]} and commits nothing. transcript "carry" keeps the words (same IDs); "clear" removes them for re-transcription.
 
 ```json
 {
@@ -535,6 +535,72 @@ Team lead only. Place saved project picks or a layout using revision and partsVe
   "partId": "part-id",
   "revision": 1,
   "partsVersion": 1
+}
+```
+
+### `editor_transcribe`
+
+**Full access** · sources
+
+Queue missing word timings for sources in this project using an installed local model. Send {action:start,assetIds,revision}, then poll {action:status}. Read state again for transcript and revision before captions. Skips existing words and never downloads a model.
+
+```json
+{
+  "action": "status"
+}
+```
+
+### `editor_reference`
+
+**Full access** · sources
+
+Read local creative references. Inspect imported image, video or audio assetId or current exportId. Compare against compareAssetId or exportId. Source microseconds, first 15 seconds by default, maximum 60. Omit times for images. Or saved:true for reusable directions. See creative-direction guide.
+
+```json
+{
+  "revision": 1,
+  "assetId": "asset-id"
+}
+```
+
+### `editor_quality`
+
+**Full access** · sources
+
+Review a timeline before delivery. Read-only. Start with {revision} for speech, caption, audio placement, cutaway and mask findings. Add exportId for stream, colour, stillness, levels and sync evidence, optional compareExportId for an earlier alternative. Timeline start/end in microseconds, maximum 12 seconds per encoded window. Optional region (normalized x,y,width,height) for motion. Optional times (1–6 timeline microseconds) compare actual frames with preview. Read guide topic quality.
+
+```json
+{
+  "revision": 1
+}
+```
+
+### `editor_visual_check`
+
+**Full access** · sources
+
+Read-only. Supply revision and clipIds (1–8) for original SDR shot brightness, clipping, noise, colour, suggested fill crop and correction. Optional referenceAssetId (image or video), strength and protection 0–1. Or supply revision and exportId to compare a registered video with composed previews at 1–6 export-relative times in microseconds. Sampling cannot certify the entire video.
+
+```json
+{
+  "revision": 1,
+  "clipIds": [
+    "clip-id"
+  ]
+}
+```
+
+### `editor_process_audio`
+
+**Full access** · sources
+
+Process a full project source locally. Send {action:auto|denoise|level|separate|normalize|enhance|deecho,assetId,revision}. Auto compares local speech treatments. policy balanced (default), preserve (no stem separation) or isolate (requires Demucs). Optional compareOnly, methods list, sampleStartsUs (1–3). Read report.selected and trials. No voiceId means no edit. Manual actions override selection. Optional targetLufs -30..-10 on voice (normalize defaults to -16), limited by -1.5 dBTP. Level smooths uneven speech volume. Enhance combines denoise, speech EQ, compression and leveling. Deecho suppresses one strong delayed repeat (auto or echo:{delayMs,gain}). Denoise reduces steady hiss (reductionDb 1..30, default 14), optionally humHz 50,60,100,120. Separate needs configured offline Demucs and returns voice and music. Poll {action:status,jobId:id} or cancel by id. On ready check placement.state. An unplaced result is only in Materials. To use it, read the new revision and editor_edit {type:audioApply,clipIds,voiceId}. This links the voice, mutes originals and preserves timing. Check sound and sync.
+
+```json
+{
+  "action": "auto",
+  "revision": 1,
+  "assetId": "asset-id"
 }
 ```
 

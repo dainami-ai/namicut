@@ -1,3 +1,4 @@
+import { copyPicture } from "../../packages/export/original-picture";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import {
@@ -66,7 +67,10 @@ void (async () => {
     const root = await materializeSnapshot(request, report, controller.signal);
     const output = path.join(request.directory, "result.partial"),
       { settings, range } = request.job;
-    if (settings.kind === "video")
+    if (settings.originalPicture) {
+      report({stage:"assembling",message:"Copying original picture and mixing PCM sound",completed:0,total:1,unit:"seconds"});
+      await copyPicture(request, root, output, controller.signal);
+    } else if (settings.kind === "video")
       await renderVideo(
         request,
         root,

@@ -3,12 +3,14 @@ import { TOOL_METHODS } from "../../packages/mcp/tools";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { ToolFailure } from "../../packages/mcp/failures";
-import { pairedTools } from "../../packages/mcp/paired";
+import { scopedTools } from "../../packages/mcp/paired";
 import { authorizeTool, type AgentGrant, type JobOwner } from "../../packages/mcp/permissions";
 import { validateRequest } from "./agent-discovery";
 
 const validator = new AjvJsonSchemaValidator();
-const schemas = new Map(pairedTools.map(t => [t.name, () => validator.getValidator(t.inputSchema)]));
+// Validate the complete paired catalogue. authorizeTool restricts per-role fields before validation.
+const catalogue = scopedTools({ role: "full", projects: "workspace", library: true, posting: true });
+const schemas = new Map(catalogue.map(t => [t.name, () => validator.getValidator(t.inputSchema)]));
 const checks = new Map<string, ReturnType<typeof validator.getValidator>>();
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 function denied(): never {

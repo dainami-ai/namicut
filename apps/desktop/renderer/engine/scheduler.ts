@@ -1,6 +1,12 @@
 import type { VideoRun } from "./contract";
 import { SOURCE_FRAME_SLACK } from "../../../../packages/project-core/frames";
 
+/** Copies have short keyframe gaps. Refine a few display frames after the
+ * pointer rests, but avoid resetting a busy original decoder during a drag. */
+export function scrubRestMs(active: string[], sources: readonly { id: string; stillUrl?: string }[]) {
+  return active.length && active.every(id => sources.some(s => s.id === id && s.stillUrl)) ? 45 : 120;
+}
+
 /** Source µs a frame may sit after the asked time and still count as "at" it (rounding of µs timestamps). */
 export const PICK_SLACK = SOURCE_FRAME_SLACK;
 

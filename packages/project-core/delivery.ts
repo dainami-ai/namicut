@@ -73,7 +73,7 @@ function validate(manifest: DeliveryManifest) {
           !Number.isInteger(item.height) ||
           item.height < 16 ||
           item.height > 7680 ||
-          !Number.isInteger(item.fps) ||
+          (item.format === "mov" ? !Number.isFinite(item.fps) : !Number.isInteger(item.fps)) ||
           item.fps < 1 ||
           item.fps > 60)) ||
       (item.contentHash !== undefined &&

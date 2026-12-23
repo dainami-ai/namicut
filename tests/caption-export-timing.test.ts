@@ -43,3 +43,32 @@ for (const edited of [false, true]) for (const fps of [30, 60]) test(`${edited ?
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test("cropped captions include overlapping cues and change on the first range frame", async () => {
+  const { prepareCaptions } = await import("../packages/motion/caption-export");
+  const p = createProject("Caption band");
+  p.canvas = { ...p.canvas, width: 320, height: 180, fps: 30 };
+  p.captionsEnabled = true;
+  const start = 1_000_017;
+  p.captions = [
+    { id: "one", text: "First line", start, duration: 500000 },
+    { id: "two", text: "Second line\nThird line", start: start + 320000, duration: 180000 },
+  ];
+  const dir = await mkdtemp(path.join(tmpdir(), "nami-caption-band-"));
+  try {
+    const range = { start, end: start + 500000 };
+    const read = (file: string) => execFileSync(binary("ffmpeg"), ["-v", "error", "-i", file,
+      "-vf", "alphaextract", "-f", "rawvideo", "-"]);
+    const full = read((await renderCaptions(p, dir, undefined, range))!);
+    const band = await prepareCaptions(p, dir, undefined, range, true);
+    assert.ok(band && band.top > 0 && band.top % 2 === 0);
+    const strip = read(band.file), size = 320 * (180 - band.top);
+    assert.equal(strip.length, 15 * size);
+    for (let i = 0; i < 15; i++) {
+      const frame = full.subarray(i * 320 * 180, (i + 1) * 320 * 180);
+      assert.ok(!frame.subarray(0, band.top * 320).some(Boolean));
+      assert.ok(frame.subarray(band.top * 320).equals(strip.subarray(i * size, (i + 1) * size)));
+      assert.equal(frame.subarray(0, 130 * 320).some(Boolean), i >= 10);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

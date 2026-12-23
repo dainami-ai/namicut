@@ -49,7 +49,7 @@ export class SourceIndexer {
   private get paused() { return this.pauses.size > 0; }
   private child?: ReturnType<typeof backgroundProcess>;
   private generations = new Map<string, number>();
-  pause(on: boolean, reason: "playing" | "preview" | "export" = "playing") {
+  pause(on: boolean, reason: "playing" | "preview" | "export" | "processing" = "playing") {
     const before = this.paused;
     if (on) this.pauses.add(reason);
     else this.pauses.delete(reason);

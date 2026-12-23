@@ -72,3 +72,65 @@ export const CUTOUT_ENCODE = [
   "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
   "-metadata:s:v:0", "alpha_mode=1",
 ];
+
+/** Joint bilateral upsampling. Use actual edge colours to steer uncertain alpha toward
+ * the matching side of the small model mask. Keep confident interiors and holes. */
+export function refineMatte(alpha: Uint8Array, rgb: Uint8Array, w: number, h: number,
+  matte: Uint8Array, guide: Uint8Array, side: number) {
+  for (let y = 0; y < h; y++) {
+    const v = (y + 0.5) * side / h - 0.5;
+    const cy = Math.round(v);
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x, a = alpha[i];
+      if (a < 8 || a > 247) continue;
+      const u = (x + 0.5) * side / w - 0.5;
+      const cx = Math.round(u);
+      let sum = 0, weights = 0;
+      for (let yy = Math.max(cy-1,0); yy <= Math.min(cy+1,side-1); yy++) {
+        for (let xx = Math.max(cx-1,0); xx <= Math.min(cx+1,side-1); xx++) {
+          const j = yy * side + xx;
+          const dr = rgb[3*i] - guide[3*j], dg = rgb[3*i+1] - guide[3*j+1], db = rgb[3*i+2] - guide[3*j+2];
+          const distance = (dr*dr + dg*dg + db*db) / 1200;
+          const weight = 1 / ((1 + distance) ** 2 * (1 + (u-xx)**2 + (v-yy)**2));
+          sum += weight * matte[j];
+          weights += weight;
+        }
+      }
+      alpha[i] = Math.round((a + sum / weights) / 2);
+    }
+  }
+}
+
+/** Damp small changes in the matte on still pixels only. Run in output order. */
+export function stabilizeMatte(rgba:Uint8Array,previous:Uint8Array) {
+  if(previous.length!==rgba.length) return;
+  for(let i=3;i<rgba.length;i+=4) {
+    const delta=Math.abs(rgba[i]-previous[i]);
+    if(delta<2||delta>72) continue;
+    const change=Math.max(Math.abs(rgba[i-1]-previous[i-1]),Math.abs(rgba[i-2]-previous[i-2]),Math.abs(rgba[i-3]-previous[i-3]));
+    if(change<12) rgba[i]=Math.round(rgba[i]+(previous[i]-rgba[i])*.6*(1-change/12));
+  }
+}
+
+/** A second view is useful on ambiguous edges or a sudden change in silhouette.
+ * Compare successive frames in decode order, even when model calls overlap. */
+export function matteQuality(mask:Uint8Array,previous?:number) {
+  let sum=0,uncertain=0;
+  for(const a of mask){sum+=a;if(a>40&&a<215) uncertain++;}
+  const share=sum/(255*mask.length),soft=uncertain/mask.length;
+  const jump=previous===undefined?0:Math.abs(share-previous);
+  const extreme=share<.008||share>.985;
+  return {share,retry:extreme||soft>.025||jump>.035,score:soft+jump+(extreme?1:0)};
+}
+
+export function combineMattes(first:Uint8Array,second:Uint8Array,previous?:number){
+  const a=matteQuality(first,previous),b=matteQuality(second,previous);
+  if(b.score>a.score+.08) return;
+  if(a.score>b.score+.08){first.set(second);return;}
+  // Avoid a double outline where the predictions strongly disagree.
+  for(let i=0;i<first.length;i++){
+    const x=first[i],y=second[i];
+    if(Math.abs(x-y)<128) first[i]=Math.round(.5*(x+y));
+    else if(b.score<a.score) first[i]=y;
+  }
+}

@@ -1,3 +1,5 @@
+import { staticGrade } from "./static-grade";
+import { tableData, uploadTable } from "../project-core/colour-tables";
 import { once } from "node:events";
 import { alphaInputOptions } from "./alpha-input";
 import { spawn } from "node:child_process";
@@ -19,7 +21,8 @@ const sec = (us: number) => us / 1e6;
 /** The hidden page: one WebGL2 canvas; setup() compiles, shade() runs one RGBA frame (rows top first). */
 const PAGE = `<!doctype html><canvas></canvas><script>
 let gl,W,H;const programs=[],targets=[];
-window.setup=(vs,fs,names,w,h)=>{
+const uploadTable=${uploadTable.toString()};
+window.setup=(vs,fs,names,w,h,table)=>{
 if(!gl){
   W=w;H=h;const c=document.querySelector('canvas');c.width=w;c.height=h;
   gl=c.getContext('webgl2',{premultipliedAlpha:false,antialias:false});if(!gl)return'WebGL2 is not available';
@@ -37,12 +40,15 @@ const sh=(t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShade
 try{prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,vs));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,fs));gl.bindAttribLocation(prog,0,'p');gl.linkProgram(prog);
 if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(prog)||'')}catch(e){return String(e.message||e)||'Shader did not compile'}
 gl.useProgram(prog);const u=Object.fromEntries(names.map(n=>[n,gl.getUniformLocation(prog,n)]));
-gl.uniform1i(u.image,0);gl.uniform2f(u.resolution,w,h);programs.push({prog,u});return''};
+gl.uniform1i(u.image,0);gl.uniform2f(u.resolution,w,h);const cube=table?uploadTable(gl,table):null;
+if(cube)gl.uniform1i(gl.getUniformLocation(prog,'namiCube'),7);
+programs.push({prog,u,cube});return''};
 window.shade=(b64,passes)=>{
 gl.bindTexture(gl.TEXTURE_2D,targets[0].tex);
 gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,Uint8Array.fromBase64(b64));
 passes.forEach(({idx,time,weight,values},i)=>{
-  const {prog,u}=programs[idx];gl.useProgram(prog);
+  const {prog,u,cube}=programs[idx];gl.useProgram(prog);
+  if(cube){gl.activeTexture(gl.TEXTURE7);gl.bindTexture(gl.TEXTURE_3D,cube);gl.activeTexture(gl.TEXTURE0)}
   gl.bindTexture(gl.TEXTURE_2D,targets[i%2].tex);gl.bindFramebuffer(gl.FRAMEBUFFER,targets[1-i%2].fbo);
   gl.uniform1f(u.time,time);gl.uniform1f(u.weight,weight);
   values.forEach(([n,v])=>gl.uniform1f(u[n],v));gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
@@ -73,7 +79,7 @@ async function openShader(codes: string[], w: number, h: number): Promise<Shader
     for (const code of codes) {
       const names = ["image", "resolution", "time", "weight", ...customParams(code).map(p => p.name)];
       const error = await page.evaluate((...args) => (window as any).setup(...args) as string,
-        CUSTOM_VERTEX, customShaderSource(code), names, w, h);
+        CUSTOM_VERTEX, customShaderSource(code), names, w, h, tableData(code) ?? null);
       if (error) throw new Error("Shader error: " + error.split("\n").map(l => l.trim()).find(Boolean)?.replace(/^ERROR:\s*/, ""));
     }
     return {
@@ -112,7 +118,7 @@ async function* rawFrames(stream: NodeJS.ReadableStream, size: number) {
 
 /** Run one bounded piece, keeping a single shader browser alive as the playhead changes effects. */
 async function renderShader(clip: Clip, start: number, w: number, h: number, fps: number,
-  out: string, input: string[], signal?: AbortSignal) {
+  out: string, input: string[], signal?: AbortSignal, lookup?: ReturnType<typeof staticGrade>) {
   signal?.throwIfAborted();
   const effects = customOf(clip);
   const codes = [...new Set(effects.map(e => e.code!))];
@@ -136,7 +142,9 @@ async function renderShader(clip: Clip, start: number, w: number, h: number, fps
         const values = customParams(e.code).map((q): [string, number] => [q.name, paramAt(e, q.name, s)]);
         passes.push({ idx: codes.indexOf(e.code), time: Math.max(0, s - e.from) / 1e6, weight: effectWeight(e, s), values });
       }
-      if (passes.length) {
+      if (lookup && passes.length) {
+        lookup(raw);
+      } else if (passes.length) {
         shader ??= await openShader(codes, w, h);
         frame = await shader.shade(frame, passes);
       }
@@ -144,7 +152,10 @@ async function renderShader(clip: Clip, start: number, w: number, h: number, fps
       frames++;
     }
     encode.stdin!.end();
-    if ((await done).some(([status]) => status !== 0) || !frames) throw new Error("Custom effect export failed");
+    const [read, write] = await done;
+    if (read[0] !== 0) throw Error("Could not decode the custom effect source");
+    if (!frames) throw Error("No source frame available for the custom effect");
+    if (write[0] !== 0) throw Error("Could not encode the custom effect");
     return frames;
   } catch (e) {
     encode.stdin!.destroy();
@@ -172,11 +183,16 @@ export async function shadeCustomClips(p: Project, root: string, cache: string, 
     const count = Math.ceil((b - a) * fps / 1e6 - 1e-6);
     const file = await confinedMedia(root, asset.path), out = path.join(cache, `shaded-${uid()}.mov`);
     await fs.mkdir(cache, { recursive: true });
+    // Seeking inside the final frame can discard the only picture that tpad could clone.
+    // Decode a short lead-in at the tail, pad before trimming, then start the effect clock.
+    const seek = sourceAt(clip, a);
+    const lead = asset.kind === "video" && asset.duration - seek < 1e6 ? Math.min(seek, 1e6) : 0;
+    const trim = lead ? `tpad=stop_mode=clone:stop_duration=1,trim=start=${sec(lead)},` : "";
     const input = asset.kind === "image" ? ["-loop", "1", "-framerate", String(fps)] :
-      [...await alphaInputOptions(file), "-ss", String(sec(sourceAt(clip, a)))];
+      [...await alphaInputOptions(file), "-ss", String(sec(seek - lead))];
     await renderShader(clip, a, w, h, fps, out, [...input, "-i", file,
-      "-vf", `setpts=(PTS-STARTPTS)/${speed},fps=${fps}:start_time=0:round=near,scale=${w}:${h},tpad=stop_mode=clone:stop_duration=1`,
-      "-frames:v", String(count)], signal);
+      "-vf", `${trim}setpts=(PTS-STARTPTS)/${speed},fps=${fps}:start_time=0:round=near,scale=${w}:${h},tpad=stop_mode=clone:stop_duration=1`,
+      "-frames:v", String(count)], signal, staticGrade(clip,p.grades));
     outputs.set(clip.id, { file: out, start: a });
   }
   return outputs;

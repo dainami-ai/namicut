@@ -1,3 +1,5 @@
+import { replacementVoices } from "./replace-media";
+import { retime, type Ramp } from "./retime";
 import { changeRecordingLayout, placeRecordingLayout, type RecordingStyle, type RecordingTemplate, type RecordingCommand } from "./recording-layout";
 import { validateLibraryContext, type LibraryContext, type GuidancePin } from "./library-context";
 import type { MotionBinding } from "./motion-bindings";
@@ -5,7 +7,7 @@ import { applyReview, remapReviews, validateReview, type ReviewNote, type Review
 import type { Gradient, WallpaperSelection } from "./backgrounds";
 import {
   type SpeechAnalysis,
-  clipQuiet,
+  clipQuiet, transcriptBindings, wordPieces,
 } from "./speech";
 import { cutLayouts, validateLayouts, layoutGaps } from "./layouts";
 import { inferSceneLinks, cleanTakeEdits, useTakeInPlace, insertTakeAt, moveScene, nextRecordingName, sceneSpan, syncScenes, type SceneBoard } from "./scenes";
@@ -20,6 +22,7 @@ export type { CursorStyle } from "./cursor-data";
 import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, rippleInsert, validateRemovedMedia, type RemovedMedia, type PinnedRestore } from "./removed-media";
 import { pinnedClip, cutPinnedClip, cutPinnedLayout, followFootage, trimPinnedTails, tagNeedsSync, mainFootageTrack } from "./pinned";
 import { joinPairs } from "./seams";
+import { editGrade, validateGrades, type GradeCommand, type Grade } from "./grade";
 import { applyBackground, lookApply, lookSave, type BackgroundStyle, type Look } from "./looks";
 import { applyEffectCommand, checkEffects, EFFECT_COMMANDS, type ClipEffect, type EffectCommand } from "./effects";
 import type { Mask } from "./masks";
@@ -27,6 +30,8 @@ export const SECOND = 1_000_000;
 export type Rect = { x: number; y: number; width: number; height: number };
 export type Asset = {
   cutoutFor?: string;
+  hdr?: boolean;
+  processed?: { automatic?: {key:string;report:import("./speech-quality").SpeechReport}; sourceId: string; action: "denoise" | "separate" | "normalize" | "deecho" | "level" | "enhance"; echo?:{delayMs:number;gain:number}; detected?:{delayMs:number;gain:number}; targetLufs?: number; reductionDb?: number; humHz: number; stem: "voice" | "music"; run: string; fingerprint: string };
   recordingLayoutId?: string;
   id: string;
   name: string;
@@ -245,6 +250,7 @@ export type Project = {
   }[];
   /** Saved looks (looks.ts). */
   looks?: Look[];
+  grades?: Grade[];
   assets: Asset[];
   takes: Take[];
   scenes?: Scene[];
@@ -302,9 +308,11 @@ const ROLE_NAMES: Record<LaneRole, string> = { voice: "Voice", music: "Music", s
 /** A sound lane's role; picture and graphics lanes have none. */
 export const laneRole = (t: Pick<Project["tracks"][number], "kind" | "role">): LaneRole | undefined => t.kind === "audio" ? t.role ?? "voice" : undefined;
 export type Command =
+  | Ramp
+  | GradeCommand
   | EffectCommand
   /** Background tile for one picture clip (looks.ts); one undo step. */
-  | { type: "background"; clipId: string; style: BackgroundStyle; amount?: number; mediaId?: string; cutoutId?: string }
+  | { type: "background"; clipId: string; style: BackgroundStyle; grow?: number; softness?: number; amount?: number; mediaId?: string; cutoutId?: string }
   | { type: "lookSave"; clipId: string; name: string }
   | { type: "lookApply"; name: string; clipIds?: string[]; speakers?: boolean }
   | { type: "guidanceSelect"; style?: GuidancePin | null; instructions?: GuidancePin[] }
@@ -351,6 +359,7 @@ export type Command =
   | { type: "scenesSync"; board: SceneBoard }
   | { type: "teleprompter"; on?: boolean; wpm?: number; text?: string; source?: string }
   | { type: "moveTake"; takeId: string; direction: "earlier" | "later" }
+  | { type: "audioApply"; clipIds: string[]; voiceId: string }
   | { type: "separateAudio"; id: string; sourceId: string }
   | { type: "link"; ids: string[]; linked: boolean }
   | {
@@ -413,9 +422,11 @@ export type Command =
     }
   | { type: "assetRelink"; id:string; linked:NonNullable<Asset["linked"]> }
   /** Point every clip of each old asset at a new file. Only assetId changes; words move ("carry") or are removed ("clear"). */
-  | { type: "replaceMedia"; replacements:{ from:string; asset:Asset }[]; transcript:"carry"|"clear" }
+  | { type: "replaceMedia"; replacements:{ from:string; asset:Asset; keepVoice?:boolean }[]; transcript:"carry"|"clear" }
   | {
       type: "insert"; assetId: string; start?: number; asOverlay?: boolean;
+      /** Select a source span in microseconds before looking for a free spot. */
+      in?: number; duration?: number;
       /** Sound: land on this role's lane (made when missing). */
       role?: LaneRole;
       /** Lane to land on (drag to timeline). Must fit the file: audio on an audio lane, pictures on a video or overlay lane. */
@@ -494,7 +505,7 @@ export type Command =
     };
 export type BatchableCommand = Extract<
   Command,
-  { type: "cutRange" | "cutWords" | "wordText" | "layoutAdd" | "layoutUpdate" | "restoreMedia" | "patch" | EffectCommand["type"] }
+  { type: "cutRange" | "cutWords" | "wordText" | "layoutAdd" | "layoutUpdate" | "restoreMedia" | "patch" | "caption" | EffectCommand["type"] }
 >;
 const BATCHABLE_COMMANDS = new Set<string>([
   "cutRange",
@@ -504,6 +515,7 @@ const BATCHABLE_COMMANDS = new Set<string>([
   "layoutUpdate",
   "restoreMedia",
   "patch",
+  "caption",
   ...EFFECT_COMMANDS,
 ]);
 export const uid = () => globalThis.crypto.randomUUID();
@@ -675,13 +687,13 @@ function audioTrack(p: Project, a: Asset, role?: LaneRole) {
     });
   return id;
 }
-export function timelineWords(p: Project, assetId: string) {
+export function timelineWords(p: Project, assetId: string, bindings = transcriptBindings(p)) {
+  const words = p.transcript.filter(w => w.assetId === assetId);
+  if (!words.length) return [];
   return p.clips
-    .filter((c) => c.assetId === assetId && c.sourceStream !== "picture")
+    .filter((c) => c.sourceStream !== "picture" && c.assetId && (bindings.get(c.assetId) ?? c.assetId) === assetId)
     .flatMap((c) =>
-      p.transcript
-        .filter((w) => w.assetId === assetId)
-        .flatMap((w) => {
+      words.flatMap((w) => {
           const rate = c.speed ?? 1,
             start = Math.max(w.start, c.in),
             end = Math.min(w.end, c.in + c.duration * rate);
@@ -703,7 +715,9 @@ export function timelineWords(p: Project, assetId: string) {
 }
 /** The transcript follows audible timeline occurrences, across recording sources. */
 export function timelineTranscript(p: Project, assetIds?: string[]) {
-  const ids = assetIds || p.assets.filter((a) => a.hasAudio).map((a) => a.id);
+  const bindings = transcriptBindings(p);
+  const ids = new Set((assetIds ?? p.assets.filter(a => a.hasAudio).map(a => a.id))
+    .map(id => bindings.get(id) ?? id));
   const audible = new Set(
     p.clips
       .filter(
@@ -711,8 +725,8 @@ export function timelineTranscript(p: Project, assetIds?: string[]) {
       )
       .map((c) => c.id),
   );
-  return ids
-    .flatMap((id) => timelineWords(p, id))
+  return [...ids]
+    .flatMap((id) => timelineWords(p, id, bindings))
     .filter((w) => audible.has(w.clipId))
     .sort((a, b) => a.start - b.start || a.end - b.end);
 }
@@ -725,7 +739,20 @@ function time(n: number) {
 function unique(rows: { id: string }[]) {
   return new Set(rows.map((x) => x.id)).size === rows.length;
 }
+function validateCaption(c: Caption) {
+  assert(
+    time(c.start) &&
+      time(c.duration) &&
+      c.duration > 0 &&
+      typeof c.text === "string" &&
+      c.text.length <= 2000 &&
+      (c.wordIds === undefined || (Array.isArray(c.wordIds) && c.wordIds.length > 0 && c.wordIds.length <= 12 &&
+        c.wordIds.every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(id)))),
+    "Invalid caption",
+  );
+}
 export function validate(p: Project): void {
+  validateGrades(p.grades);
   validateLibraryContext(p.library);
   validateLayouts(p);
   validateZooms(p);
@@ -796,17 +823,7 @@ export function validate(p: Project): void {
   }
   const assetIds = p.assets.map((a) => a.id);
   for (const t of p.takes) if (t.capture !== undefined) validateTakeCapture(t.capture, assetIds);
-  for (const c of p.captions || [])
-    assert(
-      time(c.start) &&
-        time(c.duration) &&
-        c.duration > 0 &&
-        typeof c.text === "string" &&
-        c.text.length <= 2000 &&
-        (c.wordIds === undefined || (Array.isArray(c.wordIds) && c.wordIds.length > 0 && c.wordIds.length <= 12 &&
-          c.wordIds.every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(id)))),
-      "Invalid caption",
-    );
+  for (const c of p.captions || []) validateCaption(c);
   for (const scene of p.scenes || []) {
     assert(
       typeof scene.name === "string" && scene.name.trim().length > 0,
@@ -1072,9 +1089,10 @@ function remapSourceCaptions(
   before: Clip[],
   lineage: Map<string, string[]>,
 ) {
+  const bindings = transcriptBindings(p);
   p.captions = (p.captions || []).flatMap((caption) => {
     const old = before.find((c) => c.id === caption.clipId);
-    if (!old || old.assetId !== caption.assetId) return [caption];
+    if (!old?.assetId || (bindings.get(old.assetId) ?? old.assetId) !== caption.assetId) return [caption];
     const ids = lineage.get(old.id) || [old.id];
     const next = ids.flatMap((id) => p.clips.filter((c) => c.id === id));
     if (
@@ -1195,6 +1213,7 @@ function rippleTrim(p: Project, c: Clip, group: Clip[], edge: "start" | "end", d
 }
 function cut(p: Project, start: number, end: number, ripple: boolean) {
   assert(time(start) && time(end) && end > start, "Invalid cut range");
+  assert(typeof ripple === "boolean", "cutRange requires ripple. Use true to close the gap or false to leave it open.");
   // Graphics/overlays (and, in a ripple cut, layout sections) are pinned to their words: kept whole or shrunk to one
   // piece, never sliced. Bring back restores the ones a cut moved or shrank.
   const plans = new Map<string, Clip[]>();
@@ -1293,13 +1312,15 @@ export function wordRanges(
   p: Project,
   ids: string[],
 ): { start: number; end: number }[] {
+  const bindings = transcriptBindings(p);
   const selected = new Set(ids),
     ranges: { start: number; end: number }[] = [];
   for (const c of p.clips) {
     if (c.sourceStream === "picture") continue;
     let run: { start: number; end: number } | undefined;
+    const source = c.assetId && (bindings.get(c.assetId) ?? c.assetId);
     const words = p.transcript
-      .filter((w) => w.assetId === c.assetId)
+      .filter((w) => w.assetId === source)
       .sort((a, b) => a.start - b.start);
     for (const w of words) {
       const start = Math.max(w.start, c.in),
@@ -1345,6 +1366,20 @@ export function wordCutRanges(p: Project, ids: string[]) {
   return joined;
 }
 function generateCaptions(p: Project, words: ReturnType<typeof timelineTranscript>, size: number): Caption[] {
+  // A cut can leave a few milliseconds of the adjacent word. Keep the
+  // transcript intact for editing, but don't flash that word as a new cue.
+  const sourceWords = new Map(p.transcript.map(w => [w.id, w]));
+  const clips = new Map(p.clips.map(c => [c.id, c]));
+  // Measure the whole contiguous source interval, then anchor the cue to its
+  // longest visible piece. Each piece stays independently editable.
+  words = wordPieces(clips, words).filter(parts => {
+    const source = sourceWords.get(parts[0].id);
+    const first = clips.get(parts[0].clipId), last = clips.get(parts.at(-1)!.clipId);
+    if (!source || !first || !last) return true;
+    const overlap = Math.min(source.end, last.in + last.duration * (last.speed ?? 1))
+      - Math.max(source.start, first.in);
+    return overlap >= 100000 || overlap * 2 >= source.end - source.start;
+  }).map(parts => parts.reduce((a, b) => b.end - b.start > a.end - a.start ? b : a));
   const captions: Caption[] = [];
   const quietByClip = new Map(p.clips.map(c => [c.id, clipQuiet(p, c)]));
   for (let i = 0; i < words.length; ) {
@@ -1375,6 +1410,20 @@ function generateCaptions(p: Project, words: ReturnType<typeof timelineTranscrip
   return captions;
 }
 
+type CaptionEdit = Extract<Command, { type: "caption" }>;
+function editCaption(p: Project, command: CaptionEdit) {
+  const c = p.captions!.find((c) => c.id === command.id);
+  assert(c, "Caption not found");
+  for (const k of Object.keys(command.value))
+    assert(
+      ["text", "start", "duration"].includes(k),
+      "Unsupported caption property",
+    );
+  Object.assign(c, command.value);
+  delete c.wordIds;
+  return c;
+}
+
 export function apply(
   project: Project,
   command: Command,
@@ -1389,11 +1438,24 @@ export function apply(
       Array.isArray(command.commands) && command.commands.length >= 1 && command.commands.length <= 200,
       "Batch needs 1–200 commands",
     );
+    // A transcript pass may change hundreds of cues. Copy the project once,
+    // validating each intermediate cue. Keep per-edit remapping for reviews
+    // and legacy captions whose source links can change as timing moves.
+    if (!project.reviews?.length &&
+        project.captions?.every(c => c.clipId && c.assetId) &&
+        command.commands.every((sub): sub is CaptionEdit => sub?.type === "caption")) {
+      const p = upgradeProject(project);
+      for (const sub of command.commands) validateCaption(editCaption(p, sub));
+      p.revision++;
+      p.updatedAt = new Date().toISOString();
+      validate(p);
+      return p;
+    }
     let cur = project;
     for (const sub of command.commands) {
       assert(
         sub && typeof sub === "object" && BATCHABLE_COMMANDS.has((sub as Command).type),
-        "Batch only supports cutRange, cutWords, wordText, layoutAdd, layoutUpdate, restoreMedia, patch and effect/mask commands",
+        "Batch only supports cutRange, cutWords, wordText, layoutAdd, layoutUpdate, restoreMedia, patch, caption and effect/mask commands. Send other commands individually with the returned revision.",
       );
       cur = apply(cur, sub, cur.revision);
     }
@@ -1404,7 +1466,7 @@ export function apply(
   }
   const p = upgradeProject(project);
   const beforeClips = copy(p.clips);
-  const followsFootage = ["patch", "speed", "moveTake", "split", "remove", "removeTrack", "join"].includes(command.type);
+  const followsFootage = ["patch", "speed", "speedRamp", "moveTake", "split", "remove", "removeTrack", "join"].includes(command.type);
   const beforePinned = followsFootage ? { clips: beforeClips, captions: copy(p.captions), layouts: copy(p.layouts) } : undefined;
   const captionLineage = new Map<string, string[]>();
   /** A ripple trim already moved captions, graphics and layouts (like a cut); the follow-up passes must not again. */
@@ -1421,6 +1483,11 @@ export function apply(
       break;
     case "background":
       applyBackground(p, command.clipId, command.style, command, uid, (m) => assert(false, m) as never);
+      break;
+    case "gradeSave":
+    case "gradeApply":
+    case "gradeRemove":
+      editGrade(p, command, uid);
       break;
     case "lookSave":
       lookSave(p, command.clipId, command.name, (m) => assert(false, m) as never);
@@ -1671,6 +1738,28 @@ export function apply(
       }
       break;
     }
+    case "audioApply": {
+      const voice = p.assets.find(a => a.id === command.voiceId);
+      assert(voice?.kind === "audio" && voice.processed?.stem === "voice", "Choose a processed voice asset");
+      assert(Array.isArray(command.clipIds) && command.clipIds.length, "Choose clips to clean");
+      const selected = new Set(command.clipIds);
+      const lane = { id: uid(), kind: "audio" as const, name: "Voice", role: "voice" as const };
+      for (const id of selected) {
+        const c = p.clips.find(v => v.id === id);
+        assert(c && c.assetId === voice.processed.sourceId && c.sourceStream !== "picture", "Voice belongs to another source");
+        assert(!c.muted && !p.tracks.find(t => t.id === c.trackId)?.muted, "Original is muted. Check for an existing voice first.");
+        const audio = assetClip(p, voice.id, c.start);
+        c.linkId ??= uid();
+        Object.assign(audio, {trackId:lane.id, in:c.in, duration:c.duration, speed:c.speed, linkId:c.linkId,
+          instanceId:c.instanceId, volume:c.volume, fadeIn:c.fadeIn, fadeOut:c.fadeOut});
+        c.muted = true;
+        // Captions follow the audible occurrence while keeping their original word IDs.
+        for (const cue of p.captions ?? []) if (cue.clipId === c.id) cue.clipId = audio.id;
+        p.clips.push(audio);
+      }
+      p.tracks.push(lane);
+      break;
+    }
     case "separateAudio": {
       const picture = p.clips.find(c => c.id === command.id);
       const source = p.clips.find(c => c.id === command.sourceId);
@@ -1792,7 +1881,9 @@ export function apply(
         "Use 1 to 12 words per caption",
       );
       const captions = generateCaptions(p, words, size);
-      const scope = command.assetIds ?? (command.assetId ? [command.assetId] : undefined);
+      assert(captions.length, "Only short word fragments remain. Extend the cut to include speech.");
+      const bindings = transcriptBindings(p);
+      const scope = (command.assetIds ?? (command.assetId ? [command.assetId] : undefined))?.map(id => bindings.get(id) ?? id);
       const kept = (p.captions || []).filter(c =>
         (scope && c.assetId && !scope.includes(c.assetId)) || (command.preserveManual && !c.wordIds));
       const manual = kept.filter(c => !c.wordIds);
@@ -1801,18 +1892,9 @@ export function apply(
       p.captionsEnabled = true;
       break;
     }
-    case "caption": {
-      const c = p.captions!.find((c) => c.id === command.id);
-      assert(c, "Caption not found");
-      for (const k of Object.keys(command.value))
-        assert(
-          ["text", "start", "duration"].includes(k),
-          "Unsupported caption property",
-        );
-      Object.assign(c, command.value);
-      delete c.wordIds;
+    case "caption":
+      editCaption(p, command);
       break;
-    }
     case "removeCaption":
       p.captions = p.captions!.filter((c) => c.id !== command.id);
       break;
@@ -1832,6 +1914,7 @@ export function apply(
       break;
     }
     case "layoutAdd": {
+      assert(command.layout && typeof command.layout === "object" && !Array.isArray(command.layout), "Use layoutAdd with layout containing start, duration and kind");
       const layout = {
         ...copy(command.layout),
         id: command.layout.id || uid(),
@@ -1923,6 +2006,7 @@ export function apply(
       break;
     }
     case "layoutStyle": {
+      assert(command.value && typeof command.value === "object" && !Array.isArray(command.value), "Use layoutStyle with value containing style settings such as padding");
       const value = copy(command.value);
       // Padding is a number now; `padded` (older builds, agents) is still accepted. Writing padding also
       // writes padded so older builds show roughly the right look; writing only padded clears padding.
@@ -1981,6 +2065,7 @@ export function apply(
       p.layouts = p.layouts!.filter((l) => l.id !== command.id);
       break;
     case "canvas":
+      assert(command.value && typeof command.value === "object" && !Array.isArray(command.value), "Use canvas with value containing width, height or fps");
       p.canvas = { ...p.canvas, ...command.value };
       break;
     case "layout":
@@ -1999,6 +2084,12 @@ export function apply(
           if (appearance) c.appearance = copy(appearance);
         }
       break;
+    case "speedRamp": {
+      const clip=p.clips.find(c=>c.id===command.id);
+      assert(clip,"Clip not found");
+      retime(p,linkedClips(p,clip),command,uid,captionLineage);
+      break;
+    }
     case "speed": {
       const c = p.clips.find((c) => c.id === command.id);
       assert(c, "Clip not found");
@@ -2054,13 +2145,16 @@ export function apply(
       assert(Array.isArray(command.replacements) && command.replacements.length>0 && command.replacements.length<=10,"Choose 1 to 10 files to replace");
       assert(["carry","clear"].includes(command.transcript),"Transcript must be carry or clear");
       assert(new Set(command.replacements.map(r=>r.from)).size===command.replacements.length,"Each file can only be replaced once");
-      for(const {from,asset} of command.replacements) {
+      for(const {from,asset,keepVoice} of command.replacements) {
         const old=p.assets.find(a=>a.id===from);
         assert(old,"Media to replace not found");
         assert(asset && asset.id!==from && !p.assets.some(a=>a.id===asset.id),"Replacement needs a new media record");
         assert(asset.kind===old.kind,`${asset.name} is ${asset.kind}; ${old.name} is ${old.kind}`);
+        const { voices, linked, problems, speechIds } = replacementVoices(p,from,asset,keepVoice);
+        assert(!problems.length, problems.join(" "));
         const clips=p.clips.filter(c=>c.assetId===from);
         assert(clips.length>0,`${old.name} is not used on the timeline`);
+        if (!keepVoice) clips.push(...linked);
         // Re-exports often differ by under a frame; pieces that run into that sliver end it early, with their linked pieces.
         const frame=Math.round(1e6/p.canvas.fps), end=(c:Clip)=>c.in+Math.round(c.duration*(c.speed??1));
         const short=clips.filter(c=>end(c)>asset.duration+frame);
@@ -2070,21 +2164,47 @@ export function apply(
           for(const piece of c.linkId?p.clips.filter(v=>v.linkId===c.linkId&&v.start+v.duration===c.start+c.duration):[c])piece.duration-=cut;
         }
         p.assets.push({...copy(asset),takeId:old.takeId,offset:old.offset,speech:undefined});
-        for(const c of clips)c.assetId=asset.id;
+        const swap = (c: Clip) => {
+          if (!keepVoice && c.assetId && voices.has(c.assetId)) {
+            c.name = asset.name;
+            if (asset.kind === "video") c.sourceStream = "audio";
+          } else if (c.assetId !== from) return;
+          c.assetId = asset.id;
+        };
+        for (const c of clips) swap(c);
+        const clear = command.transcript === "clear";
+        const sourceWords = new Set(p.transcript.filter(w => speechIds.has(w.assetId)).map(w => w.id));
+        const updateCues = (cues: Caption[]) => {
+          if (keepVoice) return cues;
+          return cues.filter(c => {
+            if (!(c.assetId && speechIds.has(c.assetId)) && !c.wordIds?.some(id => sourceWords.has(id))) return true;
+            if (!clear) c.assetId = asset.id;
+            else {
+              if ((linked.length || speechIds.size > 1) && c.wordIds) return false;
+              delete c.wordIds;
+              delete c.assetId;
+            }
+            return true;
+          });
+        };
         // Removed pieces restore with the new file when it covers them.
-        for(const r of p.removedMedia||[])for(const c of r.clips)if(c.assetId===from&&c.in+Math.round(c.duration*(c.speed??1))<=asset.duration+1)c.assetId=asset.id;
-        for(const t of p.takes){t.assetIds=t.assetIds.map(id=>id===from?asset.id:id);for(const s of t.capture?.sources||[])if(s.assetId===from)s.assetId=asset.id;
-          // A spare take's saved cuts follow the new file, and are dropped where it is too short.
-          if(t.edit){for(const c of t.edit.clips)if(c.assetId===from)c.assetId=asset.id;for(const c of t.edit.captions)if(c.assetId===from)c.assetId=asset.id;
-            if(t.edit.clips.some(c=>c.assetId===asset.id&&c.in+Math.round(c.duration*(c.speed??1))>asset.duration+1))delete t.edit;}}
-        if(command.transcript==="carry") {
-          for(const w of p.transcript)if(w.assetId===from)w.assetId=asset.id;
-          for(const c of p.captions||[])if(c.assetId===from)c.assetId=asset.id;
-        } else {
-          const removed=new Set(p.transcript.filter(w=>w.assetId===from).map(w=>w.id));
-          p.transcript=p.transcript.filter(w=>w.assetId!==from);
-          for(const c of p.captions||[])if(c.assetId===from||c.wordIds?.some(id=>removed.has(id))){delete c.wordIds;if(c.assetId===from)delete c.assetId;}
+        for (const r of p.removedMedia ?? []) {
+          for (const c of r.clips) if (end(c) <= asset.duration + 1) swap(c);
+          r.captions = updateCues(r.captions);
         }
+        for (const t of p.takes) {
+          t.assetIds = t.assetIds.map(id => id === from ? asset.id : id);
+          for (const s of t.capture?.sources ?? []) if (s.assetId === from) s.assetId = asset.id;
+          if (t.edit) {
+            for (const c of t.edit.clips) swap(c);
+            t.edit.captions = updateCues(t.edit.captions);
+            if (t.edit.clips.some(c => c.assetId === asset.id && end(c) > asset.duration + 1)) delete t.edit;
+          }
+        }
+        if (keepVoice) continue;
+        if (p.captions) p.captions = updateCues(p.captions);
+        if (clear) p.transcript = p.transcript.filter(w => !speechIds.has(w.assetId));
+        else for (const w of p.transcript) if (speechIds.has(w.assetId)) w.assetId = asset.id;
       }
       break;
     }
@@ -2167,14 +2287,34 @@ export function apply(
         clip.fit = lane.id === "camera" ? "cover" : "contain";
       }
       const set = [clip];
-      const lead = p.assets.find(a => a.id === command.assetId)!.offset || 0;
+      const asset = p.assets.find(a => a.id === command.assetId)!;
+      const lead = asset.offset || 0;
+      const ranged = command.in !== undefined || command.duration !== undefined;
+      if (ranged) {
+        const from = command.in === undefined ? 0 : command.in;
+        assert(time(from) && (asset.kind === "image" ? from === 0 : from < asset.duration),
+          "Choose a source in point inside the file (zero for stills)");
+        const length = command.duration === undefined ? clip.duration - from : command.duration;
+        assert(time(length) && length > 0 && time(clip.start + length), "Use a positive duration in microseconds");
+        assert(asset.kind === "image" || length <= asset.duration - from, "Insert extends past the source");
+        clip.in = from;
+        clip.duration = length;
+      }
       for (const id of command.with ?? []) {
         assert(id !== command.assetId && p.assets.some(a => a.id === id), "A file of the set is missing");
         const a = p.assets.find(x => x.id === id)!;
         // Recorded sets keep each file's start on the shared clock (asset offsets), like a Record take.
         const member = assetClip(p, id, clip.start, a.kind === "video" && clip.trackId !== "camera" ? "camera" : undefined);
         const shift = (a.offset || 0) - lead;
-        if (shift >= 0) member.start += shift;
+        if (ranged) {
+          // Intersect the requested lead window with each recording on its shared clock.
+          const first = Math.max(clip.in, shift);
+          const end = Math.min(clip.in + clip.duration, shift + member.duration);
+          assert(end > first, "A linked file does not overlap this source range");
+          member.start += first - clip.in;
+          member.in = first - shift;
+          member.duration = end - first;
+        } else if (shift >= 0) member.start += shift;
         else { member.in = Math.min(-shift, Math.max(0, member.duration - 1)); member.duration -= member.in; }
         set.push(member);
       }
@@ -2244,6 +2384,7 @@ export function apply(
       break;
     }
     case "patch": {
+      assert(command.value && typeof command.value==="object" && !Array.isArray(command.value), "Use patch with a clip id and a value object, for example {type: \"patch\", id, value: {duration: 1000000}}");
       const c = p.clips.find((c) => c.id === command.id);
       assert(c, "Clip not found");
       const allowed = [
@@ -2447,6 +2588,9 @@ export function apply(
       break;
     }
     case "motionUpdate": {
+      if (command.source !== undefined)
+        assert(!/^\[\d+ characters; use editor_motion_source\]$/.test(command.source.trim()),
+          "Read the full composition with editor_motion_source before editing");
       let m = p.motions.find((m) => m.id === command.id);
       assert(m, "Composition not found");
       if (command.clipId) {
@@ -2623,6 +2767,7 @@ export function apply(
       "remove",
       "removeTrack",
       "speed",
+      "speedRamp",
       "split",
       "moveTake",
       "duplicate",
@@ -2630,7 +2775,7 @@ export function apply(
   )
     remapSourceCaptions(p, beforeClips, captionLineage);
   if (beforePinned && !rippled) followFootage(beforePinned, p, captionLineage);
-  if (["patch","speed","moveTake","split","remove","removeTrack"].includes(command.type) && !rippled)
+  if (["patch","speed","speedRamp","moveTake","split","remove","removeTrack"].includes(command.type) && !rippled)
     relocateDeletedJoins(p,beforeClips);
   remapReviews(project, p, captionLineage, command.type);
   p.revision++;

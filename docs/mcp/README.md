@@ -11,11 +11,27 @@ projects or create one. **Create project** selects only the new project.
 - **Viewer** has 9 tools to inspect a project, its words, frames and sound.
 - **Editor** has 16 tools including timeline edits, captions, teams, Page
   reads, Part proposals and undo of its own or its current team's work.
-- **Full access** has 46 tools on selected projects. It adds imports, source
+- **Full access** has 51 tools on selected projects. It adds imports, source
   search, graphics, Page writes, review, local drafts and exports. Giving this
   role access to all projects adds project creation. Sharing connected styles
   and instructions adds four tools. Allowing publishing requests adds five.
-  With all three options the catalogue contains 56 tools.
+  With all three options the catalogue contains 61 tools.
+
+Existing Full approvals gain local transcription, dialogue processing,
+reference analysis, visual checks and quality review within the approved
+projects. They also gain editable grades, voice replacement, tracking,
+picture corrections, transitions and speed ramps. Library, source folder
+and publishing choices stay independent. File LUT imports and copying a
+grade across projects are unavailable in paired sessions.
+
+For example, ask `editor_state` for the revision. Pass `detail` with
+`{"revision":7,"clipIds":["clip-id"],"gradeOffset":0,"captionOffset":0}`
+to inspect up to eight clips and page through grades or captions, 50 per
+page. Read `next` until it is null. Use a fresh revision for every edit.
+Use `editor_discover` to see which commands can be batched. Check a
+completed export with `editor_quality` using the returned `exportId`
+or the queued job's `result.exportId`. Only the initiating approval can
+inspect that export through production checks.
 
 **Sources and permissions** can share one source folder outside the workspace
 and app profile. Share only material the agent may read. Use a dedicated folder.

@@ -51,3 +51,17 @@ test("hidden motion documents become ready without waiting for a compositor pain
     assert.ok(!f.messages.some(m => m.kind === "nami:frame"));
   }
 });
+
+test("a standalone timeline without a composition root still seeks with the desktop runtime loaded", async () => {
+  const f = fixture(false, "window.__timelines={solo:window.__timelines.main};window.__playerReady=true;window.__player={seek(){}};");
+  await f.send({ kind: "nami:seek", time: .1, requestId: 10 });
+  assert.equal(f.context.pixels, .1);
+  assert.ok(f.messages.some(m => m.kind === "nami:frame" && m.requestId === 10));
+});
+
+test("a composition with a root still delegates to the runtime player", async () => {
+  const f = fixture(false, "document.querySelector=()=>({getAttribute(){return 'main'}});window.__playerReady=true;window.__player={seek(t){window.rendered=t}};");
+  await f.send({ kind: "nami:seek", time: .4, requestId: 11 });
+  assert.equal(f.context.rendered, .4);
+  assert.equal(f.context.pixels, undefined);
+});

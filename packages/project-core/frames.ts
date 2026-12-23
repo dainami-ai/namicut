@@ -9,12 +9,10 @@ export interface FrameRange {
   start: number;
   end: number;
 }
-const EPSILON = 1e-6;
 
 /** Frames in a range: ceil((end - start) × fps), tolerant of microsecond rounding. */
 export function exportFrameCount(range: FrameRange, fps: number): number {
-  const exact = ((range.end - range.start) * fps) / 1e6;
-  return Math.max(1, Math.ceil(exact - EPSILON));
+  return Math.max(1, blockCutFrame(range.end, range.start, 0, fps));
 }
 
 /** Timeline time (µs) of frame `index` of a range. */
@@ -28,6 +26,12 @@ export function frameIndexAt(time: number, fps: number): number {
   while (n > 0 && Math.round((n * 1e6) / fps) > time) n--;
   while (Math.round(((n + 1) * 1e6) / fps) <= time) n++;
   return n;
+}
+
+/** First output frame at or after a cut, relative to the start of this block.
+ * Use the full export grid. Subtracting two rounded times can shift a cut a frame. */
+export function blockCutFrame(cut: number, origin: number, blockFrame: number, fps: number): number {
+  return cut <= origin ? -blockFrame : frameIndexAt(cut - origin - 1, fps) + 1 - blockFrame;
 }
 
 /** Move `delta` whole frames on the grid (frame n at round(n × 1e6 / fps)), never by adding a rounded frame length,

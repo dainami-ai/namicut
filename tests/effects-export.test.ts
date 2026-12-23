@@ -32,7 +32,7 @@ async function frames(p: Project, root: string, end = ticks(1)) {
   const out = new Writable({ write(c, _e, next) { chunks.push(Buffer.from(c)); next(); } });
   await exportProject(p, root, () => {}, { output: path.join(root, "unused"), losslessVideoOnly: true, videoStream: out, range: { start: 0, end } });
   out.end();
-  const raw = Buffer.concat(chunks), size = W * H * 1.5, n = exportFrameCount({ start: 0, end }, FPS);
+  const raw = Buffer.concat(chunks), size = W * H * 1.5, n = exportFrameCount({ start: 0, end }, p.canvas.fps);
   assert.equal(raw.length, n * size);
   return Array.from({ length: n }, (_, i) => raw.subarray(i * size, i * size + W * H));
 }
@@ -158,4 +158,47 @@ test("masks: a missing mask file stops the export and says why", () => within("m
   const masks: Mask[] = [{ id: "person", mode: "keep", softness: 0, grow: 0, source: { kind: "file", assetId: "cut" } }];
   const p = scene(root, white(root), { masks }, [{ id: "cut", name: "Speaker · cut-out.webm", path: "gone.webm", kind: "video", hasAudio: false, duration: ticks(2), width: W, height: H } as any]);
   await assert.rejects(frames(p, root, ticks(1 / FPS)), /mask file of "Clip" is missing \(Speaker · cut-out\.webm\)/);
+}));
+
+test("a 24 fps file matte keeps the subject on the last canvas frame", () => within("matte-tail", async root => {
+  const source="color=c=white:s=96x54:r=24:d=3.625";
+  ff("-f","lavfi","-i",source,"-c:v","libx264","-pix_fmt","yuv420p",path.join(root,"source.mp4"));
+  ff("-f","lavfi","-i",source+",format=yuva420p","-c:v","libvpx-vp9","-auto-alt-ref","0",path.join(root,"alpha.webm"));
+  const duration=ticks(3.625);
+  const p=scene(root,"source.mp4",{duration,masks:[{id:"person",mode:"keep",softness:.05,grow:0,
+    source:{kind:"file",assetId:"alpha",channel:"alpha"}}]},[{id:"alpha",name:"matte",kind:"video",duration,
+    path:"alpha.webm",hasAudio:false,width:W,height:H}]);
+  p.assets[0].duration=duration;p.canvas.fps=24;
+  const out=await frames(p,root,duration);
+  assert.equal(out.length,87);
+  assert.ok(out.at(-1)![W*25+50]>200);
+}));
+
+test("speech trial samples include a short silent audio tail up to the video endpoint", () => within("audio-tail", async root => {
+  const {audition,autoOptions}=await import("../apps/desktop/speech-trial");
+  const src=path.join(root,"tone.wav");
+  ff("-f","lavfi","-i","sine=frequency=400:duration=1.4:sample_rate=48000",src);
+  const trial=await audition(async(...args)=>{
+    execFileSync(binary("ffmpeg"),["-v","error",...args],{cwd:root});return "";
+  },root,src,autoOptions({policy:"preserve"},1416667),undefined,async()=>{throw Error("comparison only");},new AbortController().signal);
+  assert.ok(Math.abs(trial.sample.length-11333)<=1);
+}));
+
+test("encoded peaks check both stereo channels even when the mono sum clips or cancels", () => within("stereo-peaks",async root=>{
+  const {mkdir}=await import("node:fs/promises");
+  const {quality}=await import("../apps/desktop/quality");
+  const {recordExport}=await import("../packages/project-core/delivery");
+  const p=createProject("Peaks"),store={project:p,directory:root} as import("../packages/project-core/store").ProjectStore;
+  await mkdir(path.join(root,"exports"));
+  for(const [name,left,right] of [["in-phase",.9,.9],["opposed",1,-1]] as const){
+    const file=path.join(root,"exports",name+".wav");
+    ff("-f","lavfi","-i",`aevalsrc=${left}*sin(2*PI*1000*t)|${right}*sin(2*PI*1000*t):s=48000:d=1`,"-c:a","pcm_s16le",file);
+    const record=await recordExport(root,{path:file,revision:p.revision,duration:ticks(1),width:0,height:0,fps:0,kind:"audio",format:"wav"});
+    const review=await quality(store,p.id,{revision:p.revision,exportId:record.exports.at(-1)!.id},async()=>{throw Error("unexpected frame");});
+    if(!("encoded" in review))throw Error("Expected an export review");
+    const sound=review.encoded.sound!;
+    assert.equal(sound.channels,2);
+    assert.equal(sound.peakDb,name==="in-phase"?-.9:0);
+    assert.equal(sound.clipping.samples>0,name==="opposed");
+  }
 }));

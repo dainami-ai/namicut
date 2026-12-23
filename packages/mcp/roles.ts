@@ -10,6 +10,7 @@ export const methodRoles = {
   transcriptRange: "viewer", inspectFrame: "viewer", agentPreview: "viewer", history: "viewer",
   edit: "editor", team: "editor", focus: "editor", pageRead: "editor", partsRead: "editor",
   partsWrite: "editor", partPlace: "editor",
+  agentTranscription: "full", processAudio: "full", reference: "full", quality: "full", visualCheck: "full",
   create: "workspace", import: "full", materialsImport: "full", transcriptImport: "full", replaceMedia: "full",
   libraryList: "library", libraryItem: "library", projectContext: "full", selectGuidance: "library", stylePrefs: "library",
   reviewPacket: "full", reviewImage: "full", reviewResult: "full", reviewReport: "full",

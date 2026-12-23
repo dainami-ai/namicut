@@ -195,7 +195,8 @@ export function desktopExportRunner(
           v.height !== job.settings.encodedHeight
         )
           throw new Error("Rendered video dimensions are incorrect");
-        if (Number(v.nb_frames) !== exportFrameCount(job.range, job.settings.fps))
+        // Remux checks the exact source frame count in copyPicture, including fractional rates.
+        if (!job.settings.originalPicture && Number(v.nb_frames) !== exportFrameCount(job.range, job.settings.fps))
           throw new Error(
             "Rendered frame count does not match the requested range",
           );
@@ -204,7 +205,7 @@ export function desktopExportRunner(
           (c) =>
             c.start < job.range.end &&
             c.start + c.duration > job.range.start &&
-            !c.muted &&
+            c.sourceStream !== "picture" && !c.muted &&
             c.volume > 0 &&
             !p.tracks.find((t) => t.id === c.trackId)?.muted &&
             p.assets.find((a) => a.id === c.assetId)?.hasAudio,
@@ -275,7 +276,7 @@ export function desktopExportRunner(
       copyPath,
       copyError,
     });
-    const result = { file, bytes, delivery, copyError };
+    const result = { file, bytes, delivery, exportId: delivery.exports.at(-1)!.id, copyError };
     await atomic(path.join(request.directory, "completed.json"), result);
     await fs.rm(output, { force: true });
     await fs

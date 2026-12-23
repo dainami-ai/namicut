@@ -47,15 +47,17 @@ const single = new Set<string>([
   "zoomAdd", "zoomUpdate", "zoomRemove", "zoomSplit", "zoomStyle", "cursorStyle",
 ] satisfies Command["type"][]);
 const productionBatch = new Set<string>([
-  "effectAdd", "adjustAdd", "effectUpdate", "effectRemove", "maskAdd", "maskUpdate", "maskRemove", "restoreMedia",
+  "caption", "effectAdd", "adjustAdd", "effectUpdate", "effectRemove", "maskAdd", "maskUpdate", "maskRemove", "restoreMedia",
 ] satisfies BatchableCommand["type"][]);
 const productionSingle = new Set<string>([
+  "gradeApply", "gradeRemove", "gradeSave", "speedRamp", "audioApply",
   "background", "lookSave", "lookApply", "layoutBackgroundReset", "layoutStyle", "layoutApplyAll",
-  "zoomApplyAll", "zoomAuto", "screenLook", "separateAudio", "link", "overlayTrack", "comment", "resolve",
+  "zoomApplyAll", "screenLook", "separateAudio", "link", "overlayTrack", "comment", "resolve",
   "scene", "moveScene", "sceneRemove", "useTake", "takeRename", "takeArchive", "moveTake", "takeEditReset",
 ] satisfies Command["type"][]);
+const preparedEdit = new Set<string>(["pictureFix", "gradeMatch", "trackMask", "cutTransition", "subjectBackground", "zoomAuto"]);
 export function editCommands(full: boolean) {
-  return { single: [...single, ...(full ? productionSingle : [])], batchable: [...batch, ...(full ? productionBatch : [])] };
+  return { single: [...single, ...(full ? [...productionSingle, ...preparedEdit] : [])], batchable: [...batch, ...(full ? productionBatch : [])] };
 }
 function checkCommand(value: unknown, full: boolean, nested = false): void {
   if (!object(value) || "media" in value || "package" in value || "source" in value) denied();
@@ -65,6 +67,8 @@ function checkCommand(value: unknown, full: boolean, nested = false): void {
     for (const child of value.commands) checkCommand(child, full, true);
     return;
   }
+  if (type === "gradeSave" && "cubePath" in value) denied();
+  if (full && !nested && preparedEdit.has(type) && !("commands" in value)) return;
   const allowed = batch.has(type) || (!nested && single.has(type)) ||
     (full && (productionBatch.has(type) || (!nested && productionSingle.has(type))));
   if ("commands" in value || !allowed) denied();
@@ -80,8 +84,13 @@ function checkOps(ops: unknown, allowed: string[]) {
 
 const rules: Record<string, Rule> = {
   discover: catalogue, guide: catalogue, projects: catalogue, open: view,
+  agentTranscription: (_, full) => full ? edit : denied(),
+  processAudio: (_, full) => full ? edit : denied(),
+  reference: (_, full) => full ? view : denied(),
+  quality: (_, full) => full ? view : denied(),
+  visualCheck: (_, full) => full ? view : denied(),
   create: need("workspace", "edit"),
-  state: view, pointer: view, show: denied, showBeside: denied,
+  state: (a, full) => full || a.detail === undefined ? view : denied(), pointer: view, show: denied, showBeside: denied,
   libraryList: need("workspace", "library"), libraryItem: need("workspace", "library"),
   projectContext: view, selectGuidance: need("project", "edit", "library"),
   stylePrefs(a) {

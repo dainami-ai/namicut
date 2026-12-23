@@ -1,13 +1,16 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, realpath } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Writable } from "node:stream";
-import { createProject } from "../packages/project-core/index";
-import { binary } from "../packages/project-core/store";
+import { apply, createProject } from "../packages/project-core/index";
+import { binary, type ProjectStore } from "../packages/project-core/store";
 import { exportFrameCount, frameTime, SOURCE_FRAME_SLACK } from "../packages/project-core/frames";
+import { recordExport } from "../packages/project-core/delivery";
+import { pictureFix, visualCheck } from "../apps/desktop/visual-check";
+import sharp from "sharp";
 import { exportProject } from "../packages/motion/export";
 
 // Cuts made at 30 fps store times in whole microseconds, so a clip's start or in-point sits a third of a microsecond
@@ -83,4 +86,39 @@ test("A single frame shows the right source frame in a file with B-frames", asyn
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+async function sampleVideo(t: TestContext) {
+  const directory = await realpath(await mkdtemp(path.join(tmpdir(), "picture-review-")));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = path.join(directory,"exports","shot.mp4");
+  await mkdir(path.dirname(file));
+  execFileSync(binary("ffmpeg"),["-v","error","-f","lavfi","-i","testsrc2=s=160x90:r=30:d=1","-threads","1",file]);
+  const project = apply(createProject(),{type:"import",assets:[
+    {id:"shot",kind:"video",name:"shot.mp4",path:"media/shot.mp4",duration:1000000,width:160,height:90,hasAudio:false},
+  ]},0);
+  const store = {project,directory,assetPath:async()=>file} as unknown as ProjectStore;
+  return {project,directory,file,store};
+}
+
+test("save the actual automatic colour correction and reuse its portrait settings", async t => {
+  const {project,store} = await sampleVideo(t);
+  const clipId = project.clips[0].id;
+  const fix = await pictureFix(store,project.revision,{clipIds:[clipId]});
+  const corrected = apply(project,fix,project.revision);
+  const saved = apply(corrected,{type:"gradeSave",name:"Portrait",clipId},corrected.revision);
+  const grade = saved.grades![0];
+  assert.equal(grade.params.saturation,1);
+  const next = apply(saved,{type:"insert",assetId:"shot",start:1000000},saved.revision);
+  const reused = apply(next,{type:"gradeApply",gradeId:grade.id,clipIds:[next.clips[1].id]},next.revision);
+  assert.deepEqual(reused.clips[1].effects![0].params,corrected.clips[0].effects![0].params);
+});
+
+test("visual review checks the displayed frame up to the last microsecond of an export", async t => {
+  const {project,directory,file,store} = await sampleVideo(t);
+  const revision = project.revision;
+  const {exports:[video]} = await recordExport(directory,{path:file,revision,duration:1000000,width:160,height:90,fps:30});
+  const preview = await sharp({create:{width:160,height:90,channels:3,background:"black"}}).png().toBuffer();
+  const result = await visualCheck(store,{revision,clipIds:[],exportId:video.id,times:[33332,33333,999999]},async()=>preview);
+  assert.deepEqual(result.samples!.map(s=>[s.frame,s.time]),[[0,0],[1,33333],[29,966667]]);
 });

@@ -12,7 +12,7 @@ const escape = (s: string) =>
         "'": "&apos;",
       })[c]!,
   );
-export function captionSVG(text: string, width: number, height: number) {
+function captionLayout(text: string, width: number, height: number) {
   const size = Math.round(Math.min(width * 0.055, height * 0.065));
   const max = Math.max(12, Math.floor((width * 0.82) / (size * 0.62)));
   const lines: string[] = [];
@@ -30,7 +30,18 @@ export function captionSVG(text: string, width: number, height: number) {
     }
   }
   const y = height * 0.86 - (lines.length - 1) * size * 1.25;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><g font-family="Arial, sans-serif" font-size="${size}" font-weight="700" text-anchor="middle" fill="white" stroke="#121212" stroke-width="${Math.max(2, size * 0.08)}" paint-order="stroke" stroke-linejoin="round">${lines.map((line, i) => `<text x="${width / 2}" y="${y + i * size * 1.25}">${escape(line)}</text>`).join("")}</g></svg>`;
+  return { lines, size, y };
+}
+
+/** Leave two ems for ascenders, accents and stroke. Keep the chroma grid aligned. */
+export function captionTop(text: string, width: number, height: number) {
+  const { size, y } = captionLayout(text, width, height);
+  return Math.max(0, 2 * Math.floor((y - 2 * size - 2) / 2));
+}
+
+export function captionSVG(text: string, width: number, height: number, top = 0) {
+  const { lines, size, y } = captionLayout(text, width, height);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height - top}" viewBox="0 ${top} ${width} ${height - top}"><g font-family="Arial, sans-serif" font-size="${size}" font-weight="700" text-anchor="middle" fill="white" stroke="#121212" stroke-width="${Math.max(2, size * 0.08)}" paint-order="stroke" stroke-linejoin="round">${lines.map((line, i) => `<text x="${width / 2}" y="${y + i * size * 1.25}">${escape(line)}</text>`).join("")}</g></svg>`;
 }
 /** Preview and export consume exactly the same resolved intervals. */
 export function captionSegments(p: Project): Caption[] {

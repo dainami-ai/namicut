@@ -180,7 +180,11 @@ export function frameDocument(m: Motion, runtime?: string): string {
       if(JSON.stringify(actual)!==JSON.stringify(expectedMedia))throw new Error('Component changed its media after preparation. Use declared media variables and update the clip before playback.');
     };
     const timeline=()=>window.__timelines?.main||Object.values(window.__timelines||{})[0];
-    const runtimeMode=${!!runtime || !!m.package};
+    // A plain agent composition can register a single timeline without a root.
+    // The runtime player then accepts seeks but has no bound timeline to update.
+    const standalone=${!!runtime && !m.package} && !document.querySelector?.('[data-composition-id]') &&
+      Object.keys(window.__timelines||{}).length===1 && typeof timeline()?.seek==='function';
+    const runtimeMode=${!!runtime || !!m.package} && !standalone;
     const paint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     const decoded=new WeakMap();
     const seek=async(time)=>{

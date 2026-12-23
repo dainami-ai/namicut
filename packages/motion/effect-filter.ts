@@ -67,6 +67,7 @@ async function shapePng(masks: Mask[], w: number, h: number, cache: string, comb
 
 /** What the effect chain needs from the export graph builder. */
 export type FxGraph = {
+  opaque?: boolean;
   args: string[];
   filters: string[];
   nextInput: () => number;
@@ -128,6 +129,14 @@ export async function pictureEffects(g: FxGraph, clip: Clip, input: string, rw: 
   for (const e of [...drawnOf(clip, "blur"), ...drawnOf(clip, "colour")]) {
     const t = `${tag}e${n++}`;
     const fx = e.type === "blur" ? `gblur=sigma=${Math.max(0.01, Number(paramExpr(e, "amount", "0")) * canvasH / 1080)}:steps=3` : colourFilter(e);
+    // A constant full-clip grade on an opaque picture needs no second RGBA
+    // copy or alpha blend. Retain the normal graph for transparency and ramps.
+    if (g.opaque && e.type === "colour" && !e.masks?.length && !e.params.rampIn && !e.params.rampOut &&
+        e.from <= clip.in && e.to >= clip.in + clip.duration * (clip.speed ?? 1)) {
+      g.filters.push(`[${cur}]${fx},format=rgba[${t}d]`);
+      cur = `${t}d`;
+      continue;
+    }
     g.filters.push(`[${cur}]split[${t}o][${t}f]`, `[${t}f]${fx},format=rgba[${t}c]`);
     let changed = `${t}c`;
     if (e.masks?.length) changed = multiplyAlpha(g, changed, await maskGray(g, e.masks, rw, rh, `${t}k`), `${t}k`);
