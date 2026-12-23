@@ -1,4 +1,4 @@
-import { audioLineage, speechOrigin } from "./speech";
+import { audioLineage, speechOrigin, transcriptBindings } from "./speech";
 import type { Asset, Project } from "./index";
 
 /** Shared by the probe and reducer. A linked clean voice occupies its own
@@ -11,10 +11,12 @@ export function replacementVoices(p: Project, from: string, asset: Asset, keepVo
   const linked = p.clips.filter(c => c.assetId && voices.has(c.assetId));
   // Resolve legacy transcripts before switching any clip IDs. Never combine
   // two independently transcribed sets of words into the new performance.
-  const speechIds = new Set([from, ...linked.flatMap(c => audioLineage(p,c.assetId!))]);
+  const ambiguous = new Set<string>();
+  const bindings = transcriptBindings(p, ambiguous);
+  const speechIds = new Set([from, bindings.get(from) ?? from, ...linked.flatMap(c => audioLineage(p,c.assetId!))]);
   const owners = new Set(p.transcript.filter(w => speechIds.has(w.assetId)).map(w => w.assetId));
   const problems: string[] = [];
-  if (!keepVoice && owners.size > 1)
+  if (!keepVoice && (ambiguous.has(from) || owners.size > 1))
     problems.push("Multiple transcripts are linked to this source. Resolve them before replacing it.");
   if (p.assets.find(a => a.id === from)?.processed?.stem === "voice")
     problems.push("Replace the original recording, then clean its new audio.");
@@ -49,6 +51,7 @@ export function replaceTargets(p: Project, clipId: string): ReplaceTarget[] {
   if (!clip?.assetId) return [];
   const group = clip.linkId ? p.clips.filter(c => c.linkId === clip.linkId) : [clip];
   const ids = [...new Set(group.map(c => c.assetId).filter((id): id is string => !!id))];
+  const bindings = transcriptBindings(p);
   const order: Record<Asset["kind"], number> = { video: 0, image: 1, audio: 2 };
   return ids.map(id => p.assets.find(a => a.id === id)).filter((a): a is Asset => !!a && a.kind !== "image")
     .sort((a, b) => order[a.kind] - order[b.kind])
@@ -57,7 +60,7 @@ export function replaceTargets(p: Project, clipId: string): ReplaceTarget[] {
       const trackId = group.find(c => c.assetId === a.id)!.trackId;
       return { assetId: a.id, name: a.name, kind: a.kind, track: p.tracks.find(t => t.id === trackId)?.name || trackId, pieces: uses.length,
         needed: Math.max(...uses.map(c => c.in + Math.round(c.duration * (c.speed ?? 1)))),
-        words: p.transcript.filter(w => w.assetId === a.id).length };
+        words: p.transcript.filter(w => w.assetId === (bindings.get(a.id) ?? a.id)).length };
     });
 }
 

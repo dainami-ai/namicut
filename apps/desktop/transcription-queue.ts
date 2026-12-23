@@ -2,7 +2,7 @@ import { operationScope } from "../../packages/project-core/operation-scope";
 import { ticks, uid, type Project, type Take } from "../../packages/project-core/index";
 import { alignExistingWords, type AlignedWord } from "../../packages/project-core/word-alignment";
 import { noSpeech, speechFailure } from "../../packages/project-core/speech-policy";
-import { audioLineage, speechOrigin, type SpeechAnalysis } from "../../packages/project-core/speech";
+import { audioLineage, transcriptBindings, type SpeechAnalysis } from "../../packages/project-core/speech";
 import type { ProjectStore } from "../../packages/project-core/store";
 
 export type TranscribedWord = AlignedWord;
@@ -210,16 +210,28 @@ export class TranscriptionQueue {
     const subscriber = { owner: opts.owner ?? null, check: operationScope.getStore()?.check };
     subscriber.check?.();
     const state = await this.deps.speechState?.(projectId);
+    const ambiguous = new Set<string>();
+    const bindings = transcriptBindings(project, ambiguous);
+    const transcribed = new Set(project.transcript.map(w => w.assetId));
     const excluded = (id: string) => audioLineage(project,id,true).some(parent => state?.excluded.includes(parent));
-    const requested = assetIds.filter(Boolean);
     const allowed = () => {
-      if (!opts.auto && requested.some(excluded)) throw Error("This source is excluded from transcription in the editor");
-      return new Set(requested.filter(id => !excluded(id)).map(id => speechOrigin(project,id)));
+      const ids = new Set<string>();
+      for (const id of assetIds) {
+        if (!id) continue;
+        const source = bindings.get(id) ?? id;
+        if (excluded(id) || excluded(source)) {
+          if (opts.auto) continue;
+          throw Error("This source is excluded from transcription in the editor");
+        }
+        if (ambiguous.has(id)) {
+          if (opts.auto) continue;
+          throw Error("Multiple cleaned copies have different transcripts. Choose a specific voice.");
+        }
+        ids.add(source);
+      }
+      return ids;
     };
     const unique = [...allowed()];
-    // Older projects may store word IDs on the processed asset alone.
-    const wordOwners = new Set(project.transcript.map(w => w.assetId));
-    const transcribed = new Set([...wordOwners].map(id => speechOrigin(project,id)));
     const eligible = unique
       .map((id) => project.assets.find((a) => a.id === id))
       .filter((a): a is NonNullable<typeof a> => !!a && !!a.hasAudio)

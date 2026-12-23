@@ -776,3 +776,76 @@ test("legacy replacement and undo preserve linked captions across a project save
     assert.deepEqual(restored.transcript,p.transcript);
   }
 });
+
+import { transcriptSources, laneTranscription, sourceStatus } from "../apps/desktop/renderer/transcript-status";
+import { replacementVoices } from "../packages/project-core/replace-media";
+
+function audibleOriginal() {
+  const p = legacyCleaned();
+  p.clips = p.clips.filter(c => c.assetId === "v");
+  p.clips[0].muted = false;
+  p.captions = [];
+  return p;
+}
+
+test("an audible original reads unplaced voice words once, without retranscription",async()=>{
+  const project = audibleOriginal();
+  const q = new TranscriptionQueue({viewFor:async()=>({project} as ProjectStore),emit(){},
+    resolveModel:async()=>assert.fail("already transcribed"),transcribe:async()=>assert.fail()});
+  assert.equal((await q.enqueue(project.id,["v"],{onlyMissing:true,owner:"agent"})).queued,0);
+  const words = transcriptRange(project,{start:0,end:ticks(4)}).words;
+  assert.deepEqual(words.map(w=>[w.key,w.text,w.start]),[["a-w","ten",ticks(.5)]]);
+  assert.equal(timelineTranscript(project,["v","voice"]).length,1);
+  assert.deepEqual(transcriptSources(project).map(s=>[s.id,s.transcribed,s.count]),[["v",true,1]]);
+  assert.deepEqual(laneTranscription(project,"video").todo,[]);
+  const row = transcriptSources(project)[0];
+  const queue = {active:null,queued:[{assetId:"voice",projectId:project.id,name:"Voice"}],errors:{}};
+  assert.equal(sourceStatus(row,queue,[],true),"queued");
+  const capped = edit(project,{type:"captions",assetId:"v"});
+  const recapped = edit(capped,{type:"captions",assetIds:["voice","v"]});
+  assert.deepEqual(captionSegments(recapped).map(c=>[c.clipId,c.text,c.start]),[["a","ten",ticks(.5)]]);
+  const moved = edit(recapped,{type:"patch",id:"a",value:{start:ticks(2)}});
+  assert.deepEqual(captionSegments(moved).map(c=>c.start),[ticks(2.5)]);
+  assert.equal(timelineTranscript(edit(capped,{type:"cutWords",ids:[words[0].key]})).length,0);
+  assert.deepEqual(project.transcript,capped.transcript);
+});
+
+test("a replacement finds legacy words even when the cleaned clip is unplaced",()=>{
+  const p = audibleOriginal(), asset = {...p.assets[0],id:"new",path:"media/new.mov"};
+  assert.equal(replacementVoices(p,"v",asset).words,true);
+  const capped = edit(p,{type:"captions",assetId:"v"});
+  const replacements = [{from:"v",asset}];
+  const kept = edit(capped,{type:"replaceMedia",replacements,transcript:"carry"});
+  assert.deepEqual(captionSegments(kept).map(c=>[c.assetId,c.text]),[["new","ten"]]);
+  const cleared = edit(capped,{type:"replaceMedia",replacements,transcript:"clear"});
+  assert.deepEqual(captionSegments(cleared),[]);
+  assert.deepEqual(timelineTranscript(cleared),[]);
+});
+
+test("a sibling cleanup shares the sole voice transcript, never a music stem",()=>{
+  const p = audibleOriginal(), voice = p.assets[1];
+  p.assets.push({...voice,id:"other",path:"media/other.wav"},
+    {...voice,id:"music",path:"media/music.wav",processed:{...voice.processed!,stem:"music"}});
+  p.transcript.push({...p.transcript[0],assetId:"music",id:"song",text:"song"});
+  const next = edit(p,{type:"audioApply",clipIds:["a"],voiceId:"other"});
+  assert.deepEqual(timelineTranscript(next).map(w=>w.text),["ten"]);
+  assert.deepEqual(timelineTranscript(next,["music"]),[]);
+});
+
+test("different unplaced voice transcripts require a choice, independent of asset order",async()=>{
+  const project = audibleOriginal();
+  project.assets.push({...project.assets[1],id:"other",path:"media/other.wav"});
+  project.transcript.push({...project.transcript[0],assetId:"other",id:"w2",text:"eleven"});
+  const queue = new TranscriptionQueue({viewFor:async()=>({project} as ProjectStore),emit(){},
+    resolveModel:async()=>assert.fail(),transcribe:async()=>assert.fail()});
+  const asset = {...project.assets[0],id:"new",path:"media/new.mov"};
+  for (const order of [project.assets,[...project.assets].reverse()]) {
+    project.assets = order;
+    await assert.rejects(queue.enqueue(project.id,["v"],{onlyMissing:true}),/different transcripts/);
+    assert.equal((await queue.enqueue(project.id,["v"],{onlyMissing:true,auto:true})).queued,0);
+    assert.deepEqual(timelineTranscript(project),[]);
+    const chosen = edit(project,{type:"audioApply",clipIds:["a"],voiceId:"other"});
+    assert.deepEqual(timelineTranscript(chosen).map(w=>w.text),["eleven"]);
+    assert.match(replacementVoices(project,"v",asset).problems[0],/Multiple transcripts/);
+  }
+});

@@ -230,7 +230,7 @@ import {
 import { checkConnector, verifyMcp } from "../../scripts/mcp-verify";
 import { verify } from "../../scripts/verify";
 
-import { audioLineage, speechOrigin } from "../../packages/project-core/speech";
+import { audioLineage, transcriptBindings } from "../../packages/project-core/speech";
 import { speechLanguages, speechSources, type SpeechPreferences } from "../../packages/project-core/speech-policy";
 import { waveform, waveformWindow } from "../../packages/project-core/waveform";
 import {
@@ -452,7 +452,7 @@ async function maybeAutoTranscribe(projectId: string, assetIds: string[]) {
 async function transcribeAsset(view: ProjectStore, assetId: string, modelId: string | undefined, notify: (message: string) => void, strict = false) {
   if (!view.project) throw new Error("Open a project");
   const id = view.project.id;
-  const sourceId = speechOrigin(view.project,assetId);
+  const sourceId = transcriptBindings(view.project).get(assetId) ?? assetId;
   const prefs = await readTranscriptionPrefs();
   const state = await speechState(id);
   if (!strict && (!prefs.autoTranscribe || state.excluded.includes(assetId) || state.errors[assetId])) return;
@@ -2833,7 +2833,7 @@ async function dispatch(
       const id = store.project.id;
       const prefs = await readTranscriptionPrefs();
       await speechState(id);
-      const sourceId = speechOrigin(store.project,a.assetId);
+      const sourceId = transcriptBindings(store.project).get(a.assetId) ?? a.assetId;
       const result = await transcriptionQueue.enqueue(id,[a.assetId],{
         repair:true,modelId:a.modelId ?? prefs.model,language:prefs.language,
       });
@@ -2877,7 +2877,7 @@ async function dispatch(
       transcriptionQueue.cancel(
         typeof a?.projectId === "string" ? a.projectId : store.project?.id,
         typeof a?.assetId === "string" && store.project && (!a.projectId || a.projectId === store.project.id)
-          ? speechOrigin(store.project,a.assetId) : typeof a?.assetId === "string" ? a.assetId : undefined,
+          ? transcriptBindings(store.project).get(a.assetId) ?? a.assetId : typeof a?.assetId === "string" ? a.assetId : undefined,
       );
       return transcriptionQueue.status(store.project?.id);
     case "transcriptionPrefs":
@@ -2886,9 +2886,10 @@ async function dispatch(
         const project = store.project;
         const status = await speechState(project.id);
         status.excluded = project.assets.filter(asset=>a.excluded.includes(asset.id)).map(asset=>asset.id);
+        const bindings = transcriptBindings(project);
         for (const source of project.assets) {
           if (audioLineage(project,source.id,true).some(id => status.excluded.includes(id)))
-            transcriptionQueue.cancel(project.id,speechOrigin(project,source.id));
+            transcriptionQueue.cancel(project.id,bindings.get(source.id) ?? source.id);
         }
         await saveSpeechState(project.id,status);
         return true;

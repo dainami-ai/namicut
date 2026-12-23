@@ -7,7 +7,7 @@ import { applyReview, remapReviews, validateReview, type ReviewNote, type Review
 import type { Gradient, WallpaperSelection } from "./backgrounds";
 import {
   type SpeechAnalysis,
-  clipQuiet, speechSource, transcriptBindings, wordPieces,
+  clipQuiet, transcriptBindings, wordPieces,
 } from "./speech";
 import { cutLayouts, validateLayouts, layoutGaps } from "./layouts";
 import { inferSceneLinks, cleanTakeEdits, useTakeInPlace, insertTakeAt, moveScene, nextRecordingName, sceneSpan, syncScenes, type SceneBoard } from "./scenes";
@@ -1089,9 +1089,10 @@ function remapSourceCaptions(
   before: Clip[],
   lineage: Map<string, string[]>,
 ) {
+  const bindings = transcriptBindings(p);
   p.captions = (p.captions || []).flatMap((caption) => {
     const old = before.find((c) => c.id === caption.clipId);
-    if (!old || speechSource(p, old) !== caption.assetId) return [caption];
+    if (!old?.assetId || (bindings.get(old.assetId) ?? old.assetId) !== caption.assetId) return [caption];
     const ids = lineage.get(old.id) || [old.id];
     const next = ids.flatMap((id) => p.clips.filter((c) => c.id === id));
     if (
@@ -2179,7 +2180,7 @@ export function apply(
             if (!(c.assetId && speechIds.has(c.assetId)) && !c.wordIds?.some(id => sourceWords.has(id))) return true;
             if (!clear) c.assetId = asset.id;
             else {
-              if (linked.length && c.wordIds) return false;
+              if ((linked.length || speechIds.size > 1) && c.wordIds) return false;
               delete c.wordIds;
               delete c.assetId;
             }

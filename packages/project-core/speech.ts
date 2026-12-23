@@ -114,17 +114,31 @@ export function speechOrigin(project: Project, id: string) {
   return ids.length > 1 && !project.assets.some(a => a.id === root) ? ids.at(-2)! : root;
 }
 
-/** Old projects can have words recorded against the cleaned copy alone.
- * Prefer the original when both have words and never play both transcripts. */
-export function transcriptBindings(project: Project) {
+/** All voice passes share one clock. Prefer the original words, then words
+ * on the requested branch. A sole legacy transcript can also serve the
+ * original or a sibling. Never pick between competing copies by asset order. */
+export function transcriptBindings(project: Project, ambiguous?: Set<string>) {
   const spoken = new Set(project.transcript.map(w => w.assetId));
-  const binding = new Map<string,string>();
-  for (const a of project.assets) {
-    if (a.processed?.stem !== "voice") continue;
-    const parent = audioLineage(project,a.id).reverse().find(id => spoken.has(id));
-    binding.set(a.id,parent ?? speechOrigin(project,a.id));
+  const owners = new Map<string, string | null>();
+  const bindings = new Map<string,string>();
+  const voices = project.assets.filter(a => a.processed?.stem === "voice");
+  for (const {id} of voices) {
+    if (!spoken.has(id)) continue;
+    const root = speechOrigin(project,id);
+    if (id === root || spoken.has(root)) continue;
+    owners.set(root, owners.has(root) ? null : id);
   }
-  return binding;
+  for (const [root, owner] of owners) {
+    if (owner) bindings.set(root, owner);
+    else ambiguous?.add(root);
+  }
+  for (const a of voices) {
+    const root = speechOrigin(project,a.id);
+    const ancestor = audioLineage(project,a.id).reverse().find(id => spoken.has(id));
+    if (!ancestor && owners.get(root) === null) ambiguous?.add(a.id);
+    bindings.set(a.id, ancestor ?? owners.get(root) ?? root);
+  }
+  return bindings;
 }
 
 export function speechSource(project: Project, clip: Clip) {

@@ -1,4 +1,5 @@
 import { laneRole, timelineTranscript, type Project } from "../../../packages/project-core/index";
+import { transcriptBindings } from "../../../packages/project-core/speech";
 import { speechSources, noSpeech } from "../../../packages/project-core/speech-policy";
 import type { TranscriptionQueueState } from "./transcription-ui";
 import { recordingAudio } from "./timeline-view";
@@ -6,8 +7,13 @@ import { recordingAudio } from "./timeline-view";
 export function transcriptSources(project: Project) {
   const dialogue = new Set(speechSources(project));
   const recorded = new Set(project.transcript.map((w) => w.assetId));
+  const bindings = transcriptBindings(project);
+  const placed = new Map(project.clips.map(c => [c.id,c.assetId]));
   const counts = new Map<string, number>();
-  for (const w of timelineTranscript(project)) counts.set(w.assetId, (counts.get(w.assetId) ?? 0) + 1);
+  for (const w of timelineTranscript(project)) {
+    const id = placed.get(w.clipId) ?? w.assetId;
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
   const starts = new Map<string, number>();
   const audible = new Set<string>();
   const muted = new Set(project.tracks.filter((t) => t.muted).map((t) => t.id));
@@ -21,11 +27,12 @@ export function transcriptSources(project: Project) {
     .filter((a) => a.hasAudio && (starts.has(a.id) || removed.has(a.id)))
     .map((a) => ({
       id: a.id,
+      transcriptId: bindings.get(a.id) ?? a.id,
       name: a.name.replace(/\.[^.]+$/, ""),
       start: starts.get(a.id),
       count: counts.get(a.id) ?? 0,
       silent: noSpeech(a),
-      transcribed: recorded.has(a.id),
+      transcribed: recorded.has(bindings.get(a.id) ?? a.id),
       audible: audible.has(a.id),
       eligible: dialogue.has(a.id),
     }))
@@ -38,10 +45,10 @@ export function sourceStatus(
   excluded: string[],
   modelReady: boolean,
 ): SourceStatus {
-  const id = source.id;
+  const id = source.transcriptId;
   if (queue.active?.assetId === id) return "working";
   if (queue.queued.some((q) => q.assetId === id)) return "queued";
-  if (excluded.includes(id)) return "skipped";
+  if (excluded.includes(source.id) || excluded.includes(id)) return "skipped";
   if (queue.errors[id]) return "failed";
   if (!source.audible) return source.start == null ? "removed" : "muted";
   if (source.count) return "ready";
@@ -169,15 +176,17 @@ export function footerState(rows: readonly Row[], queue: TranscriptionQueueState
  * that have no words yet (and were not found silent) to the queue. */
 export function laneTranscription(project: Project, trackId: string, excluded: readonly string[] = []) {
   const lanes = soundLanes(project);
+  const bindings = transcriptBindings(project);
   const words = new Set(project.transcript.map((w) => w.assetId));
   const sounds = project.assets.filter(
     (a) => a.hasAudio && lanes.get(a.id) === trackId && !excluded.includes(a.id) && project.clips.some((c) => c.assetId === a.id),
   );
-  return { show: sounds.length > 0, todo: sounds.filter((a) => !words.has(a.id) && !noSpeech(a)).map((a) => a.id) };
+  return { show: sounds.length > 0, todo: sounds.filter((a) => !words.has(bindings.get(a.id) ?? a.id) && !noSpeech(a)).map((a) => a.id) };
 }
 
 /** Clip menu label for its sound. */
 export function clipTranscribeLabel(project: Project, assetId: string, queue: TranscriptionQueueState) {
+  assetId = transcriptBindings(project).get(assetId) ?? assetId;
   if (queue.active?.assetId === assetId || queue.queued.some((q) => q.assetId === assetId)) return "Cancel transcription";
   return project.transcript.some((w) => w.assetId === assetId) ? "Transcribe again" : "Transcribe";
 }
