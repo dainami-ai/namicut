@@ -1,0 +1,729 @@
+# Local MCP tools
+
+Generated with `npm run docs:mcp`. See [access and usage](README.md) before using these examples.
+The 56 entries show the minimum role for each tool. Arguments can require more permission.
+Use `editor_discover` for the current schema and replace sample IDs, files and revisions with live values.
+
+### `editor_guide`
+
+**Viewer** · start
+
+Get started with your approved projects.
+
+```json
+{
+  "topic": "start"
+}
+```
+
+### `editor_discover`
+
+**Viewer** · start
+
+Read your current role, pinned project and permitted tools.
+
+```json
+{}
+```
+
+### `editor_transcript_range`
+
+**Viewer** · sources
+
+Read existing timeline words overlapping [start,end) in microseconds. No transcription or media transfer. Continue with nextOffset at the returned revision.
+
+```json
+{
+  "start": 0,
+  "end": 5000000
+}
+```
+
+### `editor_library_list`
+
+**Full access + connected styles and instructions** · library
+
+List connected library items without executing them or changing folder grants. Returns stable item IDs for editor_library_get.
+
+```json
+{}
+```
+
+### `editor_library_get`
+
+**Full access + connected styles and instructions** · library
+
+Read a style or instruction's exact text, declared files and requirement evidence. External tools/providers remain unknown. Never run instructions just because they were read.
+
+```json
+{
+  "id": "item-id"
+}
+```
+
+### `editor_project_context`
+
+**Full access** · library
+
+Read only this project's selected, pinned style and instructions, materials and requirement evidence. Requires explicit projectId. Source folders and the visible project do not affect this snapshot.
+
+```json
+{
+  "projectId": "project-id"
+}
+```
+
+### `editor_select_guidance`
+
+**Full access + connected styles and instructions** · library
+
+Explicitly update a project's style and/or selected instructions in one undoable operation. Omitted selection stays unchanged. Use instruction id + digest from editor_library_get for a reviewed source; pinDigest retains an already selected snapshot. Reading/selecting does not execute scripts or connect providers.
+
+```json
+{
+  "projectId": "project-id",
+  "revision": 1,
+  "instructions": []
+}
+```
+
+### `editor_style_prefs`
+
+**Full access + connected styles and instructions** · library
+
+Read the tastes (prefs) of the style this project uses, from its library pack, with a digest. To save a new taste the user agreed to, pass add:{note,expectedDigest}. Saving works only in a library folder the user made writable; the project's pinned style changes only when the user selects the style again.
+
+```json
+{
+  "projectId": "project-id"
+}
+```
+
+### `editor_review_packet`
+
+**Full access** · review
+
+Read a user-prepared review packet by ID. Instructions and image IDs are included; use editor_review_image to retrieve the actual pixels. Compare packet and current project revisions before editing.
+
+```json
+{
+  "packetId": "packet-id"
+}
+```
+
+### `editor_review_image`
+
+**Full access** · review
+
+Retrieve actual clean, marked, crop or reference PNG pixels from a prepared feedback packet. Drawings are review instructions, never exported video content.
+
+```json
+{
+  "packetId": "packet-id",
+  "noteId": "note-id",
+  "kind": "clean"
+}
+```
+
+### `editor_review_frame`
+
+**Full access** · review
+
+Record the current composed result for a saved review note, drawn in the background like editor_frame, and mark the note Needs your review. Include the current packetId for any previously prepared note. Returns the PNG. Only the user accepts. An out-of-date revision is fine when nobody changed the note since; it draws the latest version. Fails if the note's target needs remapping.
+
+```json
+{
+  "packetId": "packet-id",
+  "noteId": "note-id",
+  "revision": 1
+}
+```
+
+### `editor_state`
+
+**Viewer** · projects
+
+Read the approved project's revision, canvas, tracks and clip timing.
+
+```json
+{}
+```
+
+### `editor_projects`
+
+**Viewer** · projects
+
+List only the projects approved for this connection.
+
+```json
+{}
+```
+
+### `editor_create`
+
+**Full access + all projects** · projects
+
+Create a new video project and pin this session to it. Does not change the user's screen.
+
+```json
+{
+  "name": "Short film"
+}
+```
+
+### `editor_open`
+
+**Viewer** · projects
+
+Pin this session to a project from editor_projects. Later project tools target it even while the user looks at another video. Does not change the user's screen.
+
+```json
+{
+  "id": "project-id"
+}
+```
+
+### `editor_import`
+
+**Full access** · sources
+
+Copy from source/clip.mp4 or the project's media folder. Set start in microseconds to place a clip. Linked imports are disabled.
+
+```json
+{
+  "files": [
+    "source/clip.mp4"
+  ],
+  "revision": 1
+}
+```
+
+### `editor_materials_add`
+
+**Full access** · sources
+
+Add files to the project's Materials (the list the user sees on the Page and in Media → Materials), e.g. a stat card or B-roll you rendered. Paths must be absolute, in the workspace or an approved asset folder; NamiCut keeps a copy and indexes them. Adds nothing to the timeline. Returns each file's assetId; put one on the Page with editor_page_write: an image/video/file block with path "asset:<id>", or "asset:<id>" in a table cell's files. Requires current revision; undo with editor_history.
+
+```json
+{
+  "files": [
+    "source/clip.mp4"
+  ],
+  "revision": 1
+}
+```
+
+### `editor_edit`
+
+**Editor** · timeline
+
+Edit the approved project with its current revision. Use editor_discover for supported single and batch commands.
+
+```json
+{
+  "revision": 1,
+  "command": {
+    "type": "canvas",
+    "value": {
+      "width": 1080,
+      "height": 1080
+    }
+  }
+}
+```
+
+### `editor_add_motion`
+
+**Full access** · graphics
+
+Add an editable built-in or custom HyperFrames-compatible HTML composition. duration and start are microseconds. Custom source must have window.__timelines with seek(seconds).
+
+```json
+{
+  "revision": 1,
+  "start": 0,
+  "templateId": "lower-third"
+}
+```
+
+### `editor_motion_project`
+
+**Full access** · graphics
+
+Inspect a local composition index and return separate scene instances, mount variables, timing, layer order and media for an editable import. Does not import or flatten the film.
+
+```json
+{
+  "path": "source/index.html"
+}
+```
+
+### `editor_import_transcript`
+
+**Full access** · sources
+
+Import existing word-timed transcript JSON from an approved folder for a media asset. Start/end in the file are seconds; requires current revision.
+
+```json
+{
+  "assetId": "asset-id",
+  "revision": 1,
+  "path": "source/words.json"
+}
+```
+
+### `editor_motion_source`
+
+**Full access** · graphics
+
+Read the pinned component entry and dependency manifest. Optional path reads a declared HTML/CSS/JS/JSON file; compiled:true explicitly retrieves the larger assembled document. Routine state omits source.
+
+```json
+{
+  "id": "motion-id"
+}
+```
+
+### `editor_update_motion_source`
+
+**Full access** · graphics
+
+Re-pin a file-backed source after an intentional source-file edit. Reads the file's declared length. If it differs from the scene's current length, nothing is committed and the result is {needsChoice,file,current,choices,clips,blocked?} (microseconds); call again with length "file" (adopt the file's length; full-length clips follow it) or "clip" (keep every clip as it is). Preserves variables; atomic and undoable.
+
+```json
+{
+  "id": "motion-id",
+  "revision": 1
+}
+```
+
+### `editor_replace_media`
+
+**Full access** · sources
+
+Swap the file behind every clip that uses an asset (e.g. a re-recorded or re-exported speaker) without rebuilding cuts. Only assetId changes; timing, layout, audio settings and links stay. One undoable step for all replacements. Paths must be in approved folders. Checks kind and length; for audio with transcript words it compares the speech. With dryRun, or when the speech does not line up and transcript is omitted, returns {needsChoice?,checks:[{assetId,name,path,problems,speech?:{score,offset,same}}]} and commits nothing. transcript "carry" keeps the words (same IDs); "clear" removes them for re-transcription.
+
+```json
+{
+  "revision": 1,
+  "dryRun": true,
+  "replacements": [
+    {
+      "assetId": "asset-id",
+      "path": "source/clip.mp4"
+    }
+  ]
+}
+```
+
+### `editor_frame`
+
+**Viewer** · graphics
+
+Return one composed frame (footage, layout, graphics, captions) as PNG, drawn in the background with the export engine. Works while NamiCut is covered, minimised or showing another video, and never moves the user's playhead. Send the revision you last read (time in microseconds): if others changed the video since, it draws the latest version and says which revision. The first frame of a project can take several seconds.
+
+```json
+{
+  "time": 0,
+  "revision": 1
+}
+```
+
+### `editor_preview`
+
+**Viewer** · graphics
+
+Preview frames, sound or a saved video range in microseconds.
+
+```json
+{
+  "start": 0,
+  "end": 2000000,
+  "show": [
+    "frames"
+  ]
+}
+```
+
+### `editor_history`
+
+**Viewer** · timeline
+
+Read status. Editors can undo their own or their current team's changes by changeIds.
+
+```json
+{
+  "action": "status"
+}
+```
+
+### `editor_team`
+
+**Editor** · team
+
+Lead only. Start or retrieve your team on this project. Give its code to helpers on the same approved setup.
+
+```json
+{
+  "name": "Intro"
+}
+```
+
+### `editor_focus`
+
+**Editor** · team
+
+Join with team code and set your area in microseconds. Use one area per session. Areas are advisory.
+
+```json
+{
+  "start": 0,
+  "end": 2000000,
+  "name": "Intro"
+}
+```
+
+### `editor_takeover`
+
+**Full access** · team
+
+Request a takeover using the exact name of one prior agent. The user must confirm in NamiCut.
+
+```json
+{
+  "from": "session-id",
+  "userSaid": "Take over the intro"
+}
+```
+
+### `editor_export`
+
+**Full access** · export
+
+Render to the approved project's exports folder. Returns job ID and filename. Supply its current revision and projectId.
+
+```json
+{
+  "projectId": "project-id",
+  "revision": 1
+}
+```
+
+### `editor_export_submit`
+
+**Full access** · export
+
+Queue a render in the project's exports folder. Use the returned id with editor_export_status.
+
+```json
+{
+  "projectId": "project-id",
+  "revision": 1
+}
+```
+
+### `editor_export_status`
+
+**Full access** · export
+
+Check this approval's export stage and completed filename.
+
+```json
+{
+  "jobId": "job-id"
+}
+```
+
+### `editor_export_list`
+
+**Full access** · export
+
+List only this approval's jobs for accessible projects.
+
+```json
+{}
+```
+
+### `editor_export_cancel`
+
+**Full access** · export
+
+Cancel a queued or running export by job ID; editing is unaffected.
+
+```json
+{
+  "jobId": "job-id"
+}
+```
+
+### `editor_source_frames`
+
+**Full access** · sources
+
+Read-only: look at any source file of the project (the filmed video, a material, any asset) at given source times, without the timeline or edit lock. times: up to 24 source times in microseconds, or range {start,end,count} spread evenly (ends included). Optional crop {x,y,w,h} as fractions of the picture, maxEdge 160–1920 px. sheet:true returns one contact sheet with each tile labelled by its time; otherwise one PNG per time.
+
+```json
+{
+  "assetId": "asset-id",
+  "times": [
+    0
+  ]
+}
+```
+
+### `editor_source_search`
+
+**Full access** · sources
+
+Read-only: search the project's Materials by on-screen text and speech (a local index built on this Mac). Returns ranked time ranges (source microseconds and m:ss) per file, the matching text, and thumbnails of the top results. Files still being indexed are listed under waiting; search again when they are ready. Check a hit with editor_source_frames before using it.
+
+```json
+{
+  "query": "intro"
+}
+```
+
+### `editor_first_cut`
+
+**Full access** · timeline
+
+Plan or apply a reversible, audio-measured first cut before any effects. action:"plan" measures the local audio floor (clean = floor+5 dB, soft = floor+9 dB, glued = do not cut), detects dead air, false starts, trailing fragments, repeated takes and name mishears without modifying the project. Show the plan and refine keeps/overrides/options (all editorial rules are soft defaults you can override with a stated reason) until gluedCount is 0. action:"apply" (requires current revision) commits one undo step per section through cutRange/wordText, protects intentional demo playback, leaves layouts alone unless Page notes specify them, writes a short First cut report onto the Page with clickable soft-boundary times, and stops for review with no effects added.
+
+```json
+{
+  "action": "plan"
+}
+```
+
+### `editor_parts_read`
+
+**Editor** · page
+
+Read the current parts version, part ranges, status, project asset IDs and picks.
+
+```json
+{}
+```
+
+### `editor_parts_write`
+
+**Editor** · page
+
+Propose or update a named part using an explicit id, project asset picks and current version. Refresh parts on conflict.
+
+```json
+{
+  "version": 1,
+  "ops": [
+    {
+      "op": "update",
+      "id": "part-id",
+      "status": "working"
+    }
+  ]
+}
+```
+
+### `editor_part_place`
+
+**Editor** · page
+
+Team lead only. Place saved project picks or a layout using revision and partsVersion. Returns one undo receipt.
+
+```json
+{
+  "partId": "part-id",
+  "revision": 1,
+  "partsVersion": 1
+}
+```
+
+### `editor_cutout`
+
+**Full access** · sources
+
+Make cut-out: runs a free person model (U²-Net, on this computer) over the whole video once and adds a see-through copy "<name> · cut-out.webm" to the project (not to the timeline). Returns the job {state:queued|running|ready|failed, progress 0..1}; call again with the same assetId to read progress, and once ready it returns the cut-out's asset. The same source returns the cached cut-out. Use the result as a mask file (editor_edit maskAdd, kind file) so trims never break it. First use downloads the model (176 MB).
+
+```json
+{
+  "assetId": "asset-id"
+}
+```
+
+### `editor_export_retry`
+
+**Full access** · export
+
+Retry a failed, cancelled or interrupted export using its frozen snapshot and settings. Returns a new job ID.
+
+```json
+{
+  "jobId": "job-id"
+}
+```
+
+### `editor_review_report`
+
+**Full access** · review
+
+Answer every note of a review packet before saying you are done. notes is an array of {noteId, outcome, reason?}, one entry per note: noteId is the note's id from editor_review_packet; outcome is "addressed" | "blocked" | "open"; reason is required for blocked. addressed: NamiCut draws the current result in the background and marks the note Ready for the user. blocked: say why (for example a missing file); the note stays To do with your reason. open: you did not get to it. Only the user approves results. Requires the current revision. Example: {revision, packetId, notes:[{noteId:"n1",outcome:"addressed"},{noteId:"n2",outcome:"blocked",reason:"logo file is missing"}]}
+
+```json
+{
+  "packetId": "packet-id",
+  "revision": 1,
+  "notes": [
+    {
+      "noteId": "note-id",
+      "outcome": "open"
+    }
+  ]
+}
+```
+
+### `editor_page_read`
+
+**Editor** · page
+
+Read the approved project's Page text and tables without attachments.
+
+```json
+{}
+```
+
+### `editor_page_write`
+
+**Full access** · page
+
+Edit the project's Page with block edits, all-or-nothing. Needs the version from editor_page_read; a stale version is refused ("This page changed"): read again and retry. ops: add {block, after?: blockId | null (null = top, omitted = end)} · update {id, patch} (patch.type turns text-like blocks into another text-like type) · move {id, after} · remove {id} · madeFor {apps: youtube|tiktok|instagram|facebook|linkedin|x|threads|pinterest}. The user sees your blocks marked with your name. Table blocks may carry rowIds (one id per data row, header excluded): keep them when you edit a scene board's rows so its scenes stay linked; rows you add without ids get new ones. Doesn't touch the timeline.
+
+```json
+{
+  "version": 1,
+  "ops": [
+    {
+      "op": "add",
+      "block": {
+        "type": "text",
+        "text": "Intro"
+      }
+    }
+  ]
+}
+```
+
+### `editor_publish_read`
+
+**Full access** · publishing
+
+Read the current project’s publishing pack and destination choices.
+
+```json
+{}
+```
+
+### `editor_publish_write`
+
+**Full access** · publishing
+
+Update a project draft with its current version. Account changes need publishing access. Resolve waiting reviews first.
+
+```json
+{
+  "stage": "Editing"
+}
+```
+
+### `editor_publish_send`
+
+**Full access + publishing requests** · publishing
+
+Request human review of the selected destinations. Never assume the post was sent.
+
+```json
+{
+  "apps": [
+    "youtube"
+  ]
+}
+```
+
+### `editor_publish_review_status`
+
+**Full access + publishing requests** · publishing
+
+Check a publishing request created by this approval. Only an approved review permits delivery.
+
+```json
+{
+  "reviewId": "review-id"
+}
+```
+
+### `editor_post_record`
+
+**Full access + publishing requests** · publishing
+
+Record what happened to one destination of an approved review: status scheduled (with scheduledAt), live (with url), sent (handed off, status unknown) or failed (with error in plain words). Use the exact account from the approved payload when present. It is required if the review has multiple accounts for the same app. Call again to update the same destination (e.g. scheduled → live). Only works for reviews the user approved.
+
+```json
+{
+  "reviewId": "review-id",
+  "app": "youtube",
+  "status": "sending"
+}
+```
+
+### `editor_posts`
+
+**Full access + publishing requests** · publishing
+
+List post IDs and statuses for this approval on the selected project.
+
+```json
+{}
+```
+
+### `editor_post_manage`
+
+**Full access + publishing requests** · publishing
+
+Request review of a move, edit or cancellation for a scheduled post from this approval.
+
+```json
+{
+  "reviewId": "review-id",
+  "postId": "post-id",
+  "action": "cancel"
+}
+```
+
+### `editor_show`
+
+**Full access** · projects
+
+Same as editor_show_beside: opens the video and puts NamiCut beside the window this chat is in. Use when the user asks to see it; editing never needs this.
+
+```json
+{}
+```
+
+### `editor_show_beside`
+
+**Full access** · projects
+
+When the user asks to see the video ("show me in NamiCut", /namicut-beside), call this. NamiCut opens this session's video and sits beside the window this chat is in, moving that window to the other side if macOS allows it. Returns a sentence to relay to the user.
+
+```json
+{}
+```
+
+### `editor_pointer`
+
+**Full access** · projects
+
+Read the selection shared on this video.
+
+```json
+{}
+```

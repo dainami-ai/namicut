@@ -1,4 +1,7 @@
-import { schema, string, number, TOOLS } from "./tools";
+import { schema, string, number, TOOLS, TOOL_METHODS } from "./tools";
+import { permitsMethod, type ToolAccess } from "./roles";
+import { describeTool } from "./contract";
+import { editCommands } from "./permissions";
 import path from "node:path";
 
 // This selector only locates a private, short-lived bootstrap file. It is never
@@ -13,12 +16,10 @@ export function pairFile(connection: string, slot: string) {
   return path.join(path.dirname(connection), "agent-sessions", slot + ".json");
 }
 
-export const inspection = ["editor_discover", "editor_guide", "editor_projects", "editor_open",
-  "editor_state", "editor_transcript_range", "editor_frame", "editor_preview", "editor_history"];
-export function permittedTools(editor: boolean) {
-  return editor ? [...inspection, "editor_edit", "editor_team", "editor_focus",
-    "editor_page_read", "editor_parts_read", "editor_parts_write", "editor_part_place"] : [...inspection];
+export function permittedTools(access: ToolAccess) {
+  return TOOLS.filter(t => permitsMethod(access, TOOL_METHODS[t.name])).map(t => t.name);
 }
+export const inspection = permittedTools({ role: "viewer", projects: [] });
 
 // Advertise and enforce the same narrow inputs, including for clients with a cached shared schema.
 const range = schema({ start: number, end: number }, ["start", "end"]);
@@ -49,6 +50,54 @@ export const pairedTools = TOOLS.map(t => ({
 }));
 
 export const teamGuide = "For parallel work on one video, the lead calls editor_team once. Helpers using the same approved setup open that video and join with editor_focus {team: code, name, start, end}. Use a separate session per helper. If sharing one connector, keep one lead and use distinct part IDs for proposals. Without direct access, return suggestions to the lead. Read editor_page_read and editor_parts_read. Use editor_parts_write with the current version for project asset picks. Only the lead calls editor_part_place with partId, partsVersion and revision. Re-read on conflicts before deciding what still applies. Team changes can be undone by receipt. Never pass credentials in a brief.";
+
+export function scopedTools(access: ToolAccess) {
+  return pairedTools.filter(t => permitsMethod(access, TOOL_METHODS[t.name])).map(t => {
+    if (access.role !== "full") return t;
+    switch (TOOL_METHODS[t.name]) {
+      case "agentPreview": return { ...t, description: "Preview frames, sound or a saved video range in microseconds." };
+      case "edit": return { ...t, description: "Edit the approved project with its current revision. Use editor_discover for supported single and batch commands." };
+      case "import": return { ...t, description: "Copy from source/clip.mp4 or the project's media folder. Set start in microseconds to place a clip. Linked imports are disabled." };
+      case "export": return { ...t, description: "Render to the approved project's exports folder. Returns job ID and filename. Supply its current revision and projectId." };
+      case "exportSubmit": return { ...t, description: "Queue a render in the project's exports folder. Use the returned id with editor_export_status." };
+      case "publishRead": return { ...t, description: access.posting ? "Read the current project’s publishing pack and destination choices." : "Read local draft titles, version and selected video ID. Destination access is off." };
+      case "publishWrite": return { ...t, description: "Update a project draft with its current version. Account changes need publishing access. Resolve waiting reviews first." };
+      case "publishReviewStatus": return { ...t, description: "Check a publishing request created by this approval. Only an approved review permits delivery." };
+      case "postManage": return { ...t, description: "Request review of a move, edit or cancellation for a scheduled post from this approval." };
+      case "posts": return { ...t, description: "List post IDs and statuses for this approval on the selected project." };
+      case "takeover": return { ...t, description: "Request a takeover using the exact name of one prior agent. The user must confirm in NamiCut." };
+      case "pointer": return { ...t, description: "Read the selection shared on this video." };
+      case "exportList": return { ...t, description: "List only this approval's jobs for accessible projects." };
+      case "exportJobStatus": return { ...t, description: "Check this approval's export stage and completed filename." };
+      case "publishSend": return { ...t, description: "Request human review of the selected destinations. Never assume the post was sent." };
+      default: return t;
+    }
+  });
+}
+
+export function pairedExample(name: string) {
+  const { example } = describeTool(name);
+  if (TOOL_METHODS[name] === "partPlace") return { ...example, partsVersion: 1 };
+  return JSON.parse(JSON.stringify(example, (_, v) =>
+    typeof v === "string" && v.startsWith("approved/") ? "source/" + v.slice(9) : v));
+}
+
+export function accessHelp(access: ToolAccess) {
+  const full = access.role === "full";
+  return {
+    ...(access.role !== "viewer" ? { commands: editCommands(full) } : {}),
+    ...(full ? { inputs: ["media/", "page-files/", "exports/", ...(access.folder ? ["source/"] : [])] } : {}),
+    choices: [
+      ...(access.role === "viewer" ? ["Editor enables timeline editing and teams."] : []),
+      ...(!full ? ["Full access enables local production and export."] : [
+        ...(!access.folder ? ["Share a source folder to import outside the project."] : []),
+        ...(access.projects !== "workspace" ? ["Create a video in NamiCut or approve all projects to enable editor_create."] : []),
+        ...(!access.library ? ["Enable connected styles and instructions to use the library."] : []),
+        ...(!access.posting ? ["Publishing requests are off."] : []),
+      ]),
+    ],
+  };
+}
 
 export function restrictedDescription(name: string) {
   switch (name) {

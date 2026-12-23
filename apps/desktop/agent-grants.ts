@@ -1,3 +1,5 @@
+import { isRole, permitsMethod, type AccessOptions } from "../../packages/mcp/roles";
+import { TOOL_METHODS } from "../../packages/mcp/tools";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { ToolFailure } from "../../packages/mcp/failures";
@@ -21,13 +23,14 @@ export class AgentGrants {
   private closed = false;
   constructor(private readonly workspace: string) {}
 
-  issue(projects: AgentGrant["projects"], role: AgentGrant["role"] = "viewer", extras: AgentGrant["extras"] = []) {
-    if (this.closed || !this.workspace || (role !== "viewer" && role !== "editor") ||
+  issue(projects: AgentGrant["projects"], role: AgentGrant["role"] = "viewer", extras: AgentGrant["extras"] = [], options: AccessOptions = {}) {
+    if (this.closed || !this.workspace || !isRole(role) ||
         (projects !== "workspace" && (!Array.isArray(projects) || !projects.length ||
           projects.some(p => typeof p !== "string" || !p.trim()))) || !Array.isArray(extras)) denied();
     const grant: AgentGrant = Object.freeze({
       id: randomUUID(), version: 1, workspace: this.workspace, role,
       projects: projects === "workspace" ? projects : Object.freeze([...new Set(projects)]),
+      library: role === "full" && !!options.library, posting: role === "full" && !!options.posting,
       extras: Object.freeze([...new Set(extras)]),
     });
     const token = randomBytes(32).toString("hex");
@@ -36,7 +39,7 @@ export class AgentGrants {
   }
 
   setRole(id: string, role: AgentGrant["role"]) {
-    if (role !== "viewer" && role !== "editor") denied();
+    if (!isRole(role)) denied();
     for (const [key, grant] of this.active) {
       if (grant.id !== id) continue;
       if (grant.role !== role)
@@ -65,6 +68,7 @@ export class AgentGrants {
   authorize(authorization: string, context: { workspace: string; pinnedId?: string; job?: JobOwner },
             name: string, args: unknown) {
     const grant = this.authenticate(authorization);
+    if (!permitsMethod(grant, TOOL_METHODS[name])) denied();
     const target = authorizeTool(grant, context, name, args);
     // Restricted callers must use the current shape, even with cached MCP tools.
     const check = checks.get(name) ?? schemas.get(name)?.();

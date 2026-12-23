@@ -1,3 +1,4 @@
+import { isRole, permitsMethod, type ToolAccess } from "./roles";
 import type { BatchableCommand, Command } from "../project-core/index";
 import { TOOL_METHODS } from "./tools";
 import { ToolFailure } from "./failures";
@@ -5,19 +6,17 @@ import { ToolFailure } from "./failures";
 // These inputs come from the editor's grant store, never the tool arguments,
 // host name, setup label, or session ID. No provider key is involved.
 type Extra = "export" | "library" | "preferences" | "files" | "external" | "publish";
-export type AgentGrant = {
+export type AgentGrant = Readonly<ToolAccess> & {
   readonly id: string;
   readonly version: number;
   readonly workspace: string;
-  readonly projects: readonly string[] | "workspace";
-  readonly role: "viewer" | "editor";
   readonly extras?: readonly Extra[];
 };
 type Right = "edit" | Extra;
 type Args = Record<string, unknown>;
 type Scope = "catalogue" | "project" | "workspace" | "jobs" | "job";
 type Requirement = { scope: Scope; rights: readonly Right[] };
-type Rule = Requirement | ((a: Args) => Requirement);
+type Rule = Requirement | ((a: Args, full: boolean) => Requirement);
 
 function denied(): never {
   // Never reveal whether a project, job, or installation exists.
@@ -47,15 +46,28 @@ const single = new Set<string>([
   "removeCaption", "transcriptSpacing", "layoutRemove", "layoutSplit", "layoutDuplicate",
   "zoomAdd", "zoomUpdate", "zoomRemove", "zoomSplit", "zoomStyle", "cursorStyle",
 ] satisfies Command["type"][]);
-function checkCommand(value: unknown, nested = false): void {
+const productionBatch = new Set<string>([
+  "effectAdd", "adjustAdd", "effectUpdate", "effectRemove", "maskAdd", "maskUpdate", "maskRemove", "restoreMedia",
+] satisfies BatchableCommand["type"][]);
+const productionSingle = new Set<string>([
+  "background", "lookSave", "lookApply", "layoutBackgroundReset", "layoutStyle", "layoutApplyAll",
+  "zoomApplyAll", "zoomAuto", "screenLook", "separateAudio", "link", "overlayTrack", "comment", "resolve",
+  "scene", "moveScene", "sceneRemove", "useTake", "takeRename", "takeArchive", "moveTake", "takeEditReset",
+] satisfies Command["type"][]);
+export function editCommands(full: boolean) {
+  return { single: [...single, ...(full ? productionSingle : [])], batchable: [...batch, ...(full ? productionBatch : [])] };
+}
+function checkCommand(value: unknown, full: boolean, nested = false): void {
   if (!object(value) || "media" in value || "package" in value || "source" in value) denied();
   const type = id(value.type);
   if (!nested && type === "batch") {
     if (!Array.isArray(value.commands) || !value.commands.length) denied();
-    for (const child of value.commands) checkCommand(child, true);
+    for (const child of value.commands) checkCommand(child, full, true);
     return;
   }
-  if ("commands" in value || !(batch.has(type) || (!nested && single.has(type)))) denied();
+  const allowed = batch.has(type) || (!nested && single.has(type)) ||
+    (full && (productionBatch.has(type) || (!nested && productionSingle.has(type))));
+  if ("commands" in value || !allowed) denied();
 }
 
 const page = ["add", "update", "move", "remove", "madeFor"];
@@ -89,7 +101,7 @@ const rules: Record<string, Rule> = {
     if (a.action === "plan" && !a.writeReport) return view;
     return a.action === "apply" ? edit : denied();
   },
-  edit(a) { checkCommand(a.command); return edit; },
+  edit(a, full) { checkCommand(a.command, full); return edit; },
   history(a) {
     if (a.action !== undefined && a.direction !== undefined) denied();
     if (a.action === "status") return view;
@@ -125,7 +137,7 @@ const rules: Record<string, Rule> = {
 };
 
 export function classifiedMethods() { return Object.keys(rules); }
-export function includesProject(grant: AgentGrant, projectId: string) {
+export function includesProject(grant: Pick<AgentGrant, "projects">, projectId: string) {
   return !!projectId && (grant.projects === "workspace" ||
     (Array.isArray(grant.projects) && grant.projects.includes(projectId)));
 }
@@ -143,14 +155,22 @@ export function authorizeTool(grant: AgentGrant, context: {
 }, name: string, args: unknown): { scope: Scope; projectId?: string } {
   if (!grant || !grant.id || !Number.isSafeInteger(grant.version) || grant.version < 1 ||
       !grant.workspace || context.workspace !== grant.workspace ||
-      (grant.role !== "viewer" && grant.role !== "editor") ||
+      !isRole(grant.role) ||
       (grant.projects !== "workspace" && (!Array.isArray(grant.projects) || !grant.projects.length)) ||
       typeof name !== "string" || !Object.hasOwn(TOOL_METHODS, name) || !object(args)) denied();
   const method = TOOL_METHODS[name];
   if (!Object.hasOwn(rules, method)) denied();
-  const rule = rules[method];
-  const { scope, rights } = typeof rule === "function" ? rule(args) : rule;
+  const full = grant.role === "full";
+  if (full && !permitsMethod(grant, method)) denied();
+  const rule = full && ["show", "showBeside", "cutout", "takeover", "motionProject"].includes(method)
+    ? edit : full && ["libraryList", "libraryItem"].includes(method) ? catalogue : rules[method];
+  const { scope, rights } = typeof rule === "function" ? rule(args, full) : rule;
   for (const right of rights) {
+    if (full) {
+      if (right === "external" && !grant.posting) denied();
+      if ((right === "library" || right === "preferences") && !grant.library) denied();
+      continue;
+    }
     if (right === "edit" ? grant.role !== "editor"
       : !Array.isArray(grant.extras) || !grant.extras.includes(right)) denied();
   }

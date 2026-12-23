@@ -1,3 +1,4 @@
+import { isRole, type AgentRole, type AccessOptions } from "../../packages/mcp/roles";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { constants, promises as fs, fstatSync, ftruncateSync, lstatSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -6,10 +7,16 @@ import { pairFile, validSlot } from "../../packages/mcp/paired";
 import { AgentGrants } from "./agent-grants";
 import { agentName } from "./agent-access";
 
-export type Approval = {
-  id: string; slot: string; name: string; role: "viewer" | "editor"; projects: string[] | "workspace";
+export type Approval = AccessOptions & {
+  id: string; slot: string; name: string; role: AgentRole; projects: string[] | "workspace";
 };
 type Request = Pick<Approval, "id" | "name" | "slot">;
+function validOptions(row: AccessOptions & { role: AgentRole }) {
+  if (!isRole(row.role)) return false;
+  if (row.role !== "full") return !row.library && !row.folder && !row.posting;
+  return (row.folder === undefined || (typeof row.folder === "string" && path.isAbsolute(row.folder))) &&
+    [row.library, row.posting].every(value => value === undefined || typeof value === "boolean");
+}
 const invalid = () => new Error("Permissions changed. Reopen Agent connections.");
 function validScope(projects: unknown): projects is Approval["projects"] {
   return projects === "workspace" || (Array.isArray(projects) && projects.length > 0 &&
@@ -39,9 +46,9 @@ function decode(raw: string): Approval[] {
   let data;
   try { data = JSON.parse(raw); }
   catch { return []; }
-  if (data?.version !== 1 || !Array.isArray(data.rows) ||
+  if (![1, 2].includes(data?.version) || !Array.isArray(data.rows) ||
       data.rows.some((r: Approval) => !r || !validSlot(r.slot) || !validSlot(r.id) ||
-        typeof r.name !== "string" || !validScope(r.projects) || !["viewer", "editor"].includes(r.role)) ||
+        typeof r.name !== "string" || !validScope(r.projects) || !validOptions(r) || (r.role === "full" && data.version !== 2)) ||
       new Set(data.rows.map((r: Approval) => r.slot)).size !== data.rows.length) throw invalid();
   return data.rows;
 }
@@ -79,7 +86,8 @@ export class Pairings {
     try { disk = decode(readFileSync(file(this.connection, this.workspace), "utf8")); }
     catch { disk = []; }
     const kept = this.saved.filter(row => disk.some(r => r.slot === row.slot && r.id === row.id &&
-      r.role === row.role && r.name === row.name && JSON.stringify(r.projects) === JSON.stringify(row.projects)));
+      r.role === row.role && r.name === row.name && r.folder === row.folder &&
+      r.posting === row.posting && r.library === row.library && JSON.stringify(r.projects) === JSON.stringify(row.projects)));
     if (kept.length !== this.saved.length) {
       const lost = this.saved.filter(row => !kept.includes(row));
       this.saved = kept;
@@ -94,7 +102,7 @@ export class Pairings {
   }
   private async provision(row: Approval) {
     if (this.closed || !this.saved.includes(row)) throw invalid();
-    const { id, token } = this.grants.issue(row.projects, row.role);
+    const { id, token } = this.grants.issue(row.projects, row.role, [], row);
     this.active.set(id, row.slot);
     await atomic(pairFile(this.connection, row.slot), { token, epoch: this.enrollment });
     if (this.closed || !this.reconcile().includes(row)) {
@@ -120,7 +128,7 @@ export class Pairings {
   }
   private async save(prior: Approval[], rows: Approval[]) {
     const target = file(this.connection, this.workspace);
-    const data = { version: 1, rows };
+    const data = { version: 2, rows };
     if (!prior.length) {
       // Creating a file is safe only when no prior permissions carry over.
       await atomic(target, data);
@@ -149,15 +157,16 @@ export class Pairings {
       await handle.close();
     }
   }
-  async change(id: string, choice?: Pick<Approval, "role" | "projects">) {
+  async change(id: string, choice?: Pick<Approval, "role" | "projects"> & AccessOptions) {
     if (this.closed || this.changing) throw invalid();
     const prior = this.reconcile();
     const current = [...prior, ...this.pending.values()].find(r => r.id === id);
-    if (!current || (choice && (!validScope(choice.projects) || !["viewer","editor"].includes(choice.role)))) throw invalid();
+    if (!current || (choice && (!validScope(choice.projects) || !validOptions(choice)))) throw invalid();
     this.changing = true;
     try {
       const rows = prior.filter(r => r.slot !== current.slot);
-      const next = choice && { ...current, id: randomUUID(), role: choice.role, projects: choice.projects };
+      const next = choice && { name: current.name, slot: current.slot, id: randomUUID(), role: choice.role, projects: choice.projects,
+        ...(choice.role === "full" ? { library: choice.library, posting: choice.posting, folder: choice.folder } : {}) };
       if (next) rows.push(next);
       this.revoke(current.slot);
       try { await this.save(prior, rows); }

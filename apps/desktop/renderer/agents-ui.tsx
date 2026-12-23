@@ -1,3 +1,4 @@
+import { roles, type AgentRole, type AccessOptions } from "../../../packages/mcp/roles";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import "./agents.css";
@@ -63,7 +64,10 @@ type AgentApp = Omit<import("../agent-apps").AgentApp, "setupId"> & {
   restart: boolean;
   manual?: false;
 } & import("../agent-access").ConnectionStatus;
-type Permission = { id: string; slot: string; name: string; role?: "viewer" | "editor"; projects?: string[] | "workspace"; sessions?: string[]; live?: boolean };
+const roleLabels = { viewer: "Viewer", editor: "Editor", full: "Full access" };
+const roleHelp = { viewer: "Inspect timelines, transcripts and previews", editor: "Edit the timeline and work with helpers",
+  full: "Also import media, create graphics and export" };
+type Permission = AccessOptions & { id: string; slot: string; name: string; role?: AgentRole; projects?: string[] | "workspace"; sessions?: string[]; live?: boolean };
 type Connection = AgentApp | import("../agent-access").ManualConnection;
 type Send = (method: string, args?: any) => Promise<any>;
 
@@ -405,6 +409,11 @@ export function AgentBar({
 }
 
 const connectionIcons = {
+  viewer: "M2 12Q12 -4 22 12Q12 28 2 12Z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
+  editor: "M4 16 17 3 Q18 2 20 4 T21 7 L8 20 3 21Z M15 5 19 9",
+  full: "M7 3h10q4 0 4 4v10q0 4-4 4H7q-4 0-4-4V7q0-4 4-4z M10 8l6 4-6 4z",
+  folder: "M3 7V5a1 1 0 0 1 1-1h5l2 3h9q1 0 1 1v10q0 2-2 2H5q-2 0-2-2Z",
+  lock: "M5 10h14v11H5z M8 10V7a4 4 0 1 1 8 0v3",
   shield: "M12 2.4 20 5.5v6.1c0 4.7-3.4 8-8 10-4.6-2-8-5.3-8-10V5.5z M12 10v4",
   copy: "M9 7h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2ZM4 16a2 2 0 0 1-1-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 1",
   link: "M10 14l4-4M8 11l-2 2a4 4 0 0 0 6 6l2-2M16 13l2-2a4 4 0 0 0-6-6l-2 2",
@@ -478,7 +487,10 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
   const [projects, setProjects] = useState<{id:string; name:string}[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [all, setAll] = useState(false);
-  const [role, setRole] = useState<"viewer" | "editor">("viewer");
+  const [newName, setNewName] = useState("");
+  const [role, setRole] = useState<AgentRole>("viewer");
+  const [options, setOptions] = useState<AccessOptions>({});
+  const [expanded, setExpanded] = useState(false);
   const restricted = permissions !== null;
   const assigned = (a: Connection) => permissions?.find(p => a.manual ? a.id.startsWith("manual:" + p.slot + ":") : a.pairSlot === p.slot);
   const [hosts, setHosts] = useState<AgentHost[]>([]);
@@ -518,13 +530,17 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
     const available = await window.nami.call("agentPermissions", { action: "projects", workspace });
     setProjects(available);
     setRole(row.role || "viewer");
+    setOptions({ library: row.library, posting: row.posting, folder: row.folder });
+    setNewName("");
+    setExpanded(!row.role && available.length !== 1);
     setAll(row.projects === "workspace");
-    setSelected(Array.isArray(row.projects) ? row.projects.filter(id => available.some((p: any) => p.id === id)) : []);
+    setSelected(Array.isArray(row.projects) ? row.projects.filter(id => available.some((p: any) => p.id === id))
+      : !row.role && available.length === 1 ? [available[0].id] : []);
     open({action:"Permissions", permission:row});
   });
   const change = (action: "switch" | "approve" | "revoke") => void run(async () => {
     await window.nami.call("agentPermissions", { action, workspace, enabled, confirm: true,
-      id: permission?.id, projects: all ? "workspace" : selected, role });
+      id: permission?.id, projects: all ? "workspace" : selected, role, ...(role === "full" ? options : {}) });
     open();
     notify(action === "switch" ? "Shared access ended" : action === "approve" ? "Permissions saved" : "Access removed");
   });
@@ -650,7 +666,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
             {identify(p) && reference(p.slot) && <span className="permission-id">{reference(p.slot)}</span>}</strong>
           {p.live ? <small data-status="Connected">Connected</small> : !enabled && <small>Paused</small>}
           <button className="permission-role" disabled={working || !enabled} onClick={() => choose(p)}>
-            {p.role === "editor" ? "Editor" : p.role ? "Viewer" : "Review access"}</button>
+            {p.role ? roleLabels[p.role] : "Review access"}</button>
           <button className="connect-more" aria-label={`Options for ${p.name}`} aria-expanded={details === p.id}
             onClick={() => setDetails(details === p.id ? "" : p.id)}>•••</button>
         </div>
@@ -705,7 +721,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
               status === "Ready" ? "Set up. Use NamiCut in your agent to connect." :
               status === "Connected" ? "Active session with a successful NamiCut tool call" : undefined}>{status}</small>
             {grant && <button className="permission-role" disabled={working || !enabled} onClick={() => choose(grant)}>
-              {grant.role === "editor" ? "Editor" : grant.role ? "Viewer" : "Review access"}</button>}
+              {grant.role ? roleLabels[grant.role] : "Review access"}</button>}
             {repair && <button disabled={working} onClick={() => open({action: "Repair", app: a})}>Repair</button>}
             <button className="connect-more" aria-label={`Options for ${name}`} aria-expanded={details === a.id}
               onClick={() => setDetails(details === a.id ? "" : a.id)}>•••</button>
@@ -764,20 +780,48 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
             <button className="primary" disabled={working} onClick={() => change("revoke")}>Revoke access</button></div>
         </> : permission ? <>
           <div className="permission-picker">
-            <div className="permission-roles">{(["viewer","editor"] as const).map(r =>
-              <button key={r} aria-pressed={role === r} onClick={() => setRole(r)}>
-                <strong>{r === "viewer" ? "Viewer" : "Editor"}</strong><small>{r === "viewer" ? "Inspect only" : "Edit with helpers"}</small>
-              </button>)}</div>
             <strong>Projects</strong>
-            <div className="permission-projects">
+            <button className="permission-scope" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+              {mark("folder")}<span>{all ? "All current and future projects" : selected.length === 1
+                ? projects.find(p => p.id === selected[0])?.name : selected.length ? selected.length + " projects" : "Choose projects"}</span>{mark("next")}
+            </button>
+            {expanded && <><div className="permission-projects">
               {projects.map(p => <label key={p.id}><input type="checkbox" disabled={all} checked={all || selected.includes(p.id)}
                 onChange={e => setSelected(e.target.checked ? [...selected,p.id] : selected.filter(x => x !== p.id))}/>
                 <span title={p.name}>{p.name}</span></label>)}
               {!projects.length && <small>No projects yet</small>}
             </div>
-            <label><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)}/>All current and future projects</label>
+            {!all && <div className="permission-new">
+              <input aria-label="New project name" placeholder="New project name" maxLength={100}
+                value={newName} onChange={e => setNewName(e.target.value)}/>
+              <button disabled={!newName.trim() || working} onClick={() => void run(async () => {
+                const created = await window.nami.call("agentPermissions", { action: "newProject", workspace, name: newName });
+                setProjects([...projects, created]);
+                setNewName("");
+                setSelected([created.id]);
+                setExpanded(false);
+              })}>Create project</button>
+            </div>}
+            <label><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)}/>All current and future projects</label></>}
+            <strong>Role</strong>
+            <div className="permission-roles">{roles.map(r =>
+              <button key={r} aria-pressed={role === r} onClick={() => setRole(r)}>
+                {mark(r)}<span><strong>{roleLabels[r]}</strong><small>{roleHelp[r]}</small></span><i/>
+              </button>)}</div>
+            {role === "full" && <details className="permission-more">
+              <summary>{mark("settings")}Sources and permissions{mark("next")}</summary>
+              <button title={options.folder} onClick={() => void run(async () => {
+                const folder = await window.nami.call("agentPermissions", { action: "folder", workspace });
+                if (folder) setOptions(v => ({ ...v, folder }));
+              })}>{options.folder?.split(/[\\/]/).pop() || "Share source folder"}</button>
+              {options.folder && <button onClick={() => setOptions({ ...options, folder: undefined })}>Remove</button>}
+              <label><input type="checkbox" checked={!!options.library} onChange={e=>setOptions({...options,library:e.target.checked})}/>Use connected styles and instructions</label>
+              <label><input type="checkbox" checked={!!options.posting} onChange={e=>setOptions({...options,posting:e.target.checked})}/>Request publishing with approval</label>
+            </details>}
+            <small className="permission-lock">{mark("lock")}{role === "full" && options.posting
+              ? "Posting needs approval. Paid tools are off." : "Publishing and paid actions are off"}</small>
           </div>
-          <p>{permission.slot === "cli" && "All local NamiCut CLI calls share this permission. "}All agents using this connection share access. Content may reach their AI providers.</p>
+          <p>{permission.slot === "cli" && "All local NamiCut CLI calls share this permission. "}Helpers share this access. Project content may reach the app’s AI provider.</p>
           <div className="connect-actions">
             <button className="permission-revoke" disabled={working} onClick={() => permission.role ? open({action:"Revoke access",permission}) : change("revoke")}>{permission.role ? "Revoke" : "Decline"}</button>
             <button disabled={working} onClick={close}>Cancel</button>

@@ -181,7 +181,8 @@ NamiCut does not ask for their login. Keep NamiCut open.
 New workspaces start with agent access off. Enabling access requires each local
 connection to request approval. In Agent connections choose **Review access**,
 pick one or more projects and leave **Viewer** selected for inspection. Choose
-**Editor** to allow supported timeline edits and undo of that session's work.
+**Editor** to allow timeline edits and team work. Choose **Full access**
+for local production. **Create project** selects only the new project.
 **All current and future projects** explicitly includes future videos. A project
 selection sticks to its ID when the creator switches videos.
 
@@ -210,9 +211,12 @@ Use `editor_discover`, `editor_projects`, `editor_open` and `editor_state` in or
 Restricted results omit raw source paths and unrelated workspace data. Viewer
 can inspect timeline words, frames and audio levels. Editor adds a subset of
 timeline edits and team coordination, including Page text and part proposals.
-File import, saved video previews, export, publishing, library changes and
-ownership takeover remain unavailable. Shared mode retains the full catalogue
-and existing posting settings.
+Full access adds local production including copy import, graphics and export.
+Share a dedicated source folder, connected library or publishing requests
+separately. Publishing and scheduled changes require review even if automatic
+posting is enabled for shared connections. The [MCP guide](mcp/README.md)
+lists role counts, command discovery and workflow limits. Shared mode retains
+its existing posting settings.
 
 ### Parallel editing under one approval
 

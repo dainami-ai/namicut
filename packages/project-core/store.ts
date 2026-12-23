@@ -1,3 +1,4 @@
+import { checkOperation, operationScope } from "./operation-scope";
 import type { CaptureRole, TakeCapture } from "./capture-take";
 import { buildTrack, parseCursorFile } from "./cursor-data";
 import { autoZoomCandidates, zoomStyleOf, type AutoCandidate } from "./zooms";
@@ -17,7 +18,7 @@ import { hasMedia, postFacts, readTimelineEdited } from "./project-stage";
 import { PendingHistory, prepareChange, finishChange, recoverChange, markTakeover, readChangeValues, readChanges, recordTakeover, savedReceipts, savedTakeovers } from "./change-log";
 import { RECEIPT_LIMIT, changeSummary, newChangeId, rebase, touchedValues, touches, type ChangeOwner, type Receipt } from "./change-touch";
 import { UndoBlocked, ownerAfter, takeBack, undoRight, type ChangeValues, type Takeover, type UndoActor } from "./selective-undo";
-import { constants, promises as fs } from "node:fs";
+import { constants, promises as fs, renameSync } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -33,7 +34,7 @@ import {
   upgradeProject,
   migrateLaneRoles,
 } from "./index";
-export async function atomic(file: string, data: unknown) {
+export async function atomic(file: string, data: unknown, beforeReplace?: () => void) {
   await fs.mkdir(path.dirname(file), { recursive: true });
   const tmp = file + "." + uid() + ".tmp";
   const h = await fs.open(tmp, "wx", 0o600);
@@ -44,7 +45,10 @@ export async function atomic(file: string, data: unknown) {
     await h.close();
   }
   try {
-    await fs.rename(tmp, file);
+    if (beforeReplace) {
+      beforeReplace();
+      renameSync(tmp, file);
+    } else await fs.rename(tmp, file);
   } catch (error) {
     await fs.rm(tmp, { force: true }).catch(() => {});
     throw error;
@@ -270,6 +274,7 @@ export class ProjectSession {
   private unresolved = false;
   private async save(next: Project, change: SessionChange) {
     if (this.unresolved) throw new Error("Reopen NamiCut to recover pending history before editing.");
+    checkOperation();
     prepareReceipt(this.project, next, change);
     const history = this.workspace.history;
     if (!history) {
@@ -501,7 +506,7 @@ export class ProjectSession {
         entry: "index.html",
       });
     }
-    await atomic(path.join(this.directory, "project.nami.json"), p);
+    await atomic(path.join(this.directory, "project.nami.json"), p, operationScope.getStore()?.check);
   }
   async importFiles(
     files: string[],
@@ -975,7 +980,8 @@ export class ProjectStore {
       await fs.mkdir(path.join(d, "exports"), { recursive: true });
       // The app adds its default background (copied into the project) before the first save.
       await newProjectSetup?.(d, p);
-      await atomic(path.join(d, "project.nami.json"), p);
+      checkOperation();
+      await atomic(path.join(d, "project.nami.json"), p, operationScope.getStore()?.check);
       await registerLocation(root, p.id, d);
       const session = new ProjectSession(this.ws, d, p);
       this.ws.sessions.set(p.id, session);

@@ -319,6 +319,97 @@ async function checkPermissions(call, project) {
     await assert.rejects(named("A", "editor_state"));
     assert.equal((await named("B", "editor_state")).project.id, project.id);
 
+    // Full production uses an isolated source folder, a second project, and
+    // the actual MCP connector. It must leave the user's open video alone.
+    const sourceDir = path.join(root, "Approved inputs");
+    fs.mkdirSync(sourceDir);
+    const clip = path.join(sourceDir, "sample.mp4");
+    fs.copyFileSync(process.env.TEST_CLIP, clip);
+    const permit = async (slot, projects, extra = {}) =>
+      change("approve", { id: (await read()).approvals.find(r => r.slot === slot).id, role: "full", projects, ...extra });
+    await permit(manualSlot, "workspace", { folder: sourceDir, library: true, posting: true });
+    assert.equal((await tools(manual)).length, 56);
+    await permit("cli", "workspace", { library: true, posting: true });
+    assert.deepEqual(JSON.parse((await cli("discover")).stdout).tools.sort(), (await tools(manual)).sort());
+    for (const name of await tools(manual)) {
+      const sdk = await run(manual, "editor_discover", { tool: name });
+      const command = JSON.parse((await cli("tools", name)).stdout);
+      assert.deepEqual(sdk.inputSchema, command.inputSchema, name);
+      assert.deepEqual(sdk.example, command.example, name);
+    }
+    const film = (await run(manual, "editor_create", { name: "Production" })).project;
+    await permit(manualSlot, [film.id], { folder: sourceDir });
+    const catalogue = await tools(manual);
+    assert.ok(catalogue.includes("editor_export") && !catalogue.includes("editor_publish_send"));
+    assert.ok(!catalogue.includes("editor_library_get") && !catalogue.includes("editor_create"));
+    await run(manual, "editor_open", args, true);
+    await run(manual, "editor_open", { id: film.id });
+    await run(manual, "editor_publish_send", { apps: ["youtube"] }, true);
+    await run(manual, "editor_import", { revision: film.revision, files: [process.env.TEST_CLIP] }, true);
+    const discover = await run(manual, "editor_discover", { tool: "editor_import" });
+    assert.ok(discover.inputs.includes("source/") && !JSON.stringify(discover).includes(sourceDir));
+    const add = { revision: film.revision, files: ["source/sample.mp4"], start: 0, requestId: "only-once" };
+    const imported = await run(manual, "editor_import", add);
+    assert.equal(imported.project.assets.filter(asset => asset.name === "sample.mp4").length, 1);
+    assert.ok(!JSON.stringify(imported).includes(root));
+    assert.ok((await run(manual, "editor_import", add)).repeatedRequest);
+    const crew = [];
+    const productionTeam = (await run(manual, "editor_team", { name: "Production" })).team.code;
+    let revision = imported.project.revision;
+    try {
+      for (const name of ["Rough cut", "Captions", "Page", "Title"]) {
+        const client = await connect(name, setup);
+        crew.push(client);
+        await run(client, "editor_open", { id: film.id });
+        await run(client, "editor_focus", { team: productionTeam, name, start: 0, end: 1000000 });
+      }
+      assert.equal((await run(manual, "editor_state")).onThisVideo.length, 5);
+      const split = await run(crew[0], "editor_edit", { revision,
+        command: { type: "split", id: imported.project.clips[0].id, at: 500000 } });
+      fs.writeFileSync(path.join(sourceDir, "words.json"), JSON.stringify([{ word: "Hello", start: 0.1, end: 0.4 }]));
+      const assetId = imported.project.assets.find(asset => asset.name === "sample.mp4").id;
+      const words = await run(crew[1], "editor_import_transcript", { revision: split.project.revision, assetId, path: "source/words.json" });
+      const caption = await run(crew[1], "editor_edit", { revision: words.project.revision, command: { type: "captions", assetId } });
+      revision = caption.project.revision;
+      const page = await run(crew[2], "editor_page_read");
+      const saved = await run(crew[2], "editor_page_write", { version: page.version,
+        ops: [{ op: "add", block: { type: "text", text: "The opening" } }] });
+      assert.ok(saved.version > page.version);
+      assert.ok(JSON.stringify(await run(manual, "editor_page_read")).includes("The opening"));
+      const motion = await run(crew[3], "editor_add_motion", { revision, templateId: "clear-title", start: 0, duration: 1000000 });
+      assert.equal(motion.project.motions.length, 1);
+      revision = motion.project.revision;
+      assert.deepEqual(fs.readFileSync(clip), fs.readFileSync(process.env.TEST_CLIP));
+    } finally {
+      await Promise.all(crew.map(c => c.close()));
+    }
+    const sized = await run(manual, "editor_edit", { revision,
+      command: { type: "canvas", value: { width: 320, height: 180 } } });
+    const output = await run(manual, "editor_export", { projectId: film.id, revision: sized.project.revision,
+      range: { start: 0, end: 1000000 }, options: { kind: "video", size: "original" } });
+    assert.equal(path.basename(output.file), output.file);
+    const receipt = (await call("exportList")).find(job => job.id === output.jobId);
+    assert.equal(path.basename(receipt.result.file), output.file);
+    const streams = JSON.parse(execFileSync(ffprobe, ["-v", "error", "-show_streams", "-of", "json", receipt.result.file])).streams;
+    assert.ok(streams.some(s => s.codec_type === "video") && streams.some(s => s.codec_type === "audio"));
+    assert.equal((await run(manual, "editor_export_list")).length, 1);
+    await permit("cli", [film.id]);
+    assert.deepEqual(await named("C", "editor_export_list"), []);
+    await assert.rejects(named("C", "editor_export_status", { jobId: output.jobId }));
+    assert.equal((await named("C", "editor_open", { id: film.id })).project.assets.filter(asset => asset.name === "sample.mp4").length, 1);
+    assert.equal((await call("state")).project.id, project.id);
+    const pending = await run(manual, "editor_export_submit", { projectId: film.id, revision: sized.project.revision,
+      options: { kind: "video", size: "original" } });
+    await permit(manualSlot, [film.id], { role: "viewer" });
+    const currentStage = async () => (await call("exportList")).find(j => j.id === pending.id).stage;
+    for (let attempt = 0; attempt < 100 && await currentStage() !== "cancelled"; attempt++)
+      await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(await currentStage(), "cancelled");
+    await run(manual, "editor_export_status", { jobId: pending.id }, true);
+    assert.equal((await tools(manual)).length, 9);
+    await run(manual, "editor_export_status", { jobId: output.jobId }, true);
+    console.log("Full access: 56 matching MCP and CLI schemas, lead + four helpers, split, captions, Page, title, video + audio export, isolated jobs and downgrade cancellation verified");
+
     const folder = path.join(profile, "agent-permissions");
     const records = fs.readdirSync(folder);
     assert.equal(records.length, 1);

@@ -14,3 +14,6 @@ Keep limitations honest in docs/development-notes.md (README.md stays short). Do
 Interface colours come only from apps/desktop/renderer/tokens.css; read docs/design-system.md before changing UI colours.
 
 For shared logic, include portable regressions in `tests/portable.test.ts`. Run `npm run test:portable` from the repository root. The full Mac suite includes these tests. Windows x64 and Ubuntu x64 checks cover dependency installation, type and colour checks, portable tests and JS bundling. Windows also stages verified media, speech and browser tools with `npm run stage:windows` and runs the Electron desktop exercise including motion export and transcription. Keep the staging paths aligned with the private Windows builder. See `docs/development-notes.md` for the runtime test. Run `npm run test:desktop` with FFmpeg and FFprobe available on PATH or via NAMI_FFMPEG and NAMI_FFPROBE. Record missing checks and failures on the same change. Desktop support, native recording, packaging and upgrades require separate verification.
+
+For agent connections, start with [MCP access and usage](docs/mcp/README.md).
+Refresh the generated tool catalogue with `npm run docs:mcp` after contract changes.

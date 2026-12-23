@@ -216,3 +216,33 @@ test("an interrupted permission write reopens restricted and allows fresh approv
   assert.deepEqual((await approvals(file, "one"))?.map(row => row.role), ["viewer"]);
   pairs.close();
 });
+
+test("legacy decisions stay limited and Full access options require explicit approval", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "namicut-upgrade-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "mcp-connection.json");
+  await migrate(file, "one");
+  const folder = join(dir, "agent-permissions");
+  const record = join(folder, (await readdir(folder))[0]);
+  const rows = (["viewer", "editor"] as const).map(role =>
+    ({ id: randomUUID(), name: role, slot: randomUUID(), role, projects: ["A"] }));
+  await writeFile(record, JSON.stringify({ version: 1, rows: [{ ...rows[0], role: "full" }] }));
+  await assert.rejects(approvals(file, "one"));
+  await writeFile(record, JSON.stringify({ version: 1, rows }));
+  assert.deepEqual(await approvals(file, "one"), rows);
+  const pairs = new Pairings(file, "one", rows);
+  await pairs.restore();
+  const old = "Bearer " + JSON.parse(await readFile(pairFile(file, rows[1].slot), "utf8")).token;
+  await pairs.change(rows[1].id, { role: "full", projects: ["A"], library: true, folder: dir });
+  assert.throws(() => pairs.grants.authenticate(old));
+  const saved = (await approvals(file, "one"))!;
+  assert.equal(JSON.parse(await readFile(record, "utf8")).version, 2);
+  assert.deepEqual(saved[0], rows[0]);
+  assert.equal(saved[1].role, "full");
+  assert.equal(saved[1].folder, dir);
+  assert.equal(saved[1].library, true);
+  assert.ok(!saved[1].posting);
+  await pairs.change(saved[1].id, { role: "viewer", projects: ["A"] });
+  const limited = (await approvals(file, "one"))![1];
+  assert.ok(!limited.folder && !limited.library && !limited.posting);
+});
