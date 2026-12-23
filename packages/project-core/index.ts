@@ -1370,16 +1370,16 @@ function generateCaptions(p: Project, words: ReturnType<typeof timelineTranscrip
   // transcript intact for editing, but don't flash that word as a new cue.
   const sourceWords = new Map(p.transcript.map(w => [w.id, w]));
   const clips = new Map(p.clips.map(c => [c.id, c]));
-  // Anchor a split word to the longer visible side. Keep both transcript edit targets.
-  words = wordPieces(clips, words).map(parts =>
-    parts.reduce((a, b) => b.end - b.start > a.end - a.start ? b : a)
-  ).filter(w => {
-    const source = sourceWords.get(w.id), clip = clips.get(w.clipId);
-    if (!source || !clip) return true;
-    const overlap = Math.min(source.end, clip.in + clip.duration * (clip.speed ?? 1))
-      - Math.max(source.start, clip.in);
+  // Measure the whole contiguous source interval, then anchor the cue to its
+  // longest visible piece. Each piece stays independently editable.
+  words = wordPieces(clips, words).filter(parts => {
+    const source = sourceWords.get(parts[0].id);
+    const first = clips.get(parts[0].clipId), last = clips.get(parts.at(-1)!.clipId);
+    if (!source || !first || !last) return true;
+    const overlap = Math.min(source.end, last.in + last.duration * (last.speed ?? 1))
+      - Math.max(source.start, first.in);
     return overlap >= 100000 || overlap * 2 >= source.end - source.start;
-  });
+  }).map(parts => parts.reduce((a, b) => b.end - b.start > a.end - a.start ? b : a));
   const captions: Caption[] = [];
   const quietByClip = new Map(p.clips.map(c => [c.id, clipQuiet(p, c)]));
   for (let i = 0; i < words.length; ) {

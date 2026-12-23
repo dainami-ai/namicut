@@ -3,6 +3,7 @@ import {promisify} from "node:util";
 import sharp from "sharp";
 import {uid,type BatchableCommand,type Command,type Project} from "../../packages/project-core";
 import {binary,type ProjectStore} from "../../packages/project-core/store";
+import {frameIndexAt} from "../../packages/project-core/frames";
 import {readDelivery,resolveExportPath} from "../../packages/project-core/delivery";
 import {pictureStats,flags,whiteBalance,portraitShader,detailShader,replaceLook} from "../../packages/project-core/picture";
 import {correction,signature} from "./colour-match";
@@ -104,7 +105,7 @@ export async function visualCheck(store:ProjectStore,r:Request & {revision:numbe
   const path=await resolveExportPath(dir,v.id),samples=[];
   for(const t of times){
     current(store,r.revision,p.id);
-    const frame=Math.floor(t*v.fps/1e6+1e-4),time=start+Math.round(frame*1e6/v.fps);
+    const frame=frameIndexAt(t,v.fps),time=start+Math.round(frame*1e6/v.fps);
     const encoded=await sample(path,Math.max(0,frame-.1)*1e6/v.fps);
     const preview=await sharp(await render(time)).resize(W,H,{fit:"fill"}).removeAlpha().raw().toBuffer();
     if(preview.length!==encoded.length) throw Error("Preview format unavailable");

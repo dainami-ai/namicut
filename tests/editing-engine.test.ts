@@ -849,3 +849,17 @@ test("different unplaced voice transcripts require a choice, independent of asse
     assert.match(replacementVoices(project,"v",asset).problems[0],/Multiple transcripts/);
   }
 });
+
+test("captions count all contiguous pieces of a word without combining separate fragments", () => {
+  let p = edit(createProject(), {type:"import", assets:[
+    {id:"av",kind:"video",hasAudio:true,name:"av",path:"media/av.mp4",duration:ticks(2)},
+  ]});
+  p.transcript.push({id:"word",assetId:"av",text:"send",start:400000,end:640000});
+  for (const at of [560000,480000]) p = edit(p,{type:"split",id:p.clips.find(c=>c.start===0)!.id,at});
+  const result = edit(p,{type:"captions"});
+  assert.deepEqual(captionSegments(result).map(c=>c.text),["send"]);
+  assert.equal(timelineTranscript(result).length,3);
+  // Removing the middle audio leaves two separate fragments below the threshold.
+  p.clips = p.clips.filter(c=>c.start!==480000);
+  assert.throws(()=>edit(p,{type:"captions"}),/short word fragments/);
+});
