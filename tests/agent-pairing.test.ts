@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { unlinkSync, writeFileSync } from "node:fs";
-import { mkdtemp, readFile, stat, readdir, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, stat, readdir, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -245,4 +245,29 @@ test("legacy decisions stay limited and Full access options require explicit app
   await pairs.change(saved[1].id, { role: "viewer", projects: ["A"] });
   const limited = (await approvals(file, "one"))![1];
   assert.ok(!limited.folder && !limited.library && !limited.posting);
+});
+
+test("a failed replacement session still closes the downgraded approval", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "namicut-handoff-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "mcp-connection.json");
+  await migrate(file, "one");
+  const closed: string[] = [];
+  const pairs = new Pairings(file, "one", [], id => closed.push(id));
+  pairs.request("cli", "Agent");
+  await pairs.change(pairs.pending.get("cli")!.id, { role: "full", projects: ["A"], posting: true });
+  const [old] = pairs.reconcile();
+  const session = pairFile(file, "cli");
+  const token = "Bearer " + JSON.parse(await readFile(session, "utf8")).token;
+  await rm(session);
+  await mkdir(session); // The replacement file cannot be renamed onto a directory.
+  await assert.rejects(pairs.change(old.id, { role: "viewer", projects: ["A"] }));
+  assert.deepEqual(closed, [old.id]);
+  assert.throws(() => pairs.grants.authenticate(token));
+  assert.equal((await approvals(file, "one"))![0].role, "viewer");
+  await rm(session, { recursive: true });
+  await pairs.restore();
+  const fresh = "Bearer " + JSON.parse(await readFile(session, "utf8")).token;
+  assert.equal(pairs.grants.authenticate(fresh).role, "viewer");
+  assert.deepEqual(closed, [old.id]);
 });

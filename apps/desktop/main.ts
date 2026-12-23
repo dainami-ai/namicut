@@ -4454,7 +4454,6 @@ async function dispatch(
             await pairs.change(a.id, { projects: a.projects, role: a.role, ...options });
           } else if (a.action === "revoke") await pairs.change(a.id);
           else throw new Error("Unknown permission action.");
-          closePaired(a.id);
         }
         return true;
       } finally { changingAccess = false; emit({ type: "agentConnection" }); store.onChange(); }
@@ -4482,12 +4481,11 @@ async function dispatch(
           // and revoke any old in-memory authority for that slot.
           const live = pairings?.reconcile().find(row => row.slot === current.setupId);
           pairings?.pending.delete(current.setupId);
-          const pairs = live ? pairings! : new Pairings(mcpFile, a.workspace, await approvals(mcpFile, a.workspace) ?? []);
+          const pairs = live ? pairings! : new Pairings(mcpFile, a.workspace, await approvals(mcpFile, a.workspace) ?? [], closePaired);
           const old = live ?? pairs.reconcile().find(row => row.slot === current.setupId);
           if (old) {
             if (pairs.workspace !== store.root || store.root !== a.workspace) throw new Error("Workspace changed.");
             await pairs.change(old.id);
-            closePaired(old.id);
           }
         }
         if (method === "agentDisconnect") {

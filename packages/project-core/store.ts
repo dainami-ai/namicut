@@ -1,3 +1,4 @@
+import { finishPlacement, type PartsFile } from "./parts";
 import { checkOperation, operationScope } from "./operation-scope";
 import type { CaptureRole, TakeCapture } from "./capture-take";
 import { buildTrack, parseCursorFile } from "./cursor-data";
@@ -277,20 +278,21 @@ export class ProjectSession {
     return this.receipts.filter((r) => r.callId === callId).map((r) => r.id);
   }
   private unresolved = false;
-  private async save(next: Project, change: SessionChange) {
+  private async save(next: Project, change: SessionChange, placement?: PartsFile) {
     if (this.unresolved) throw new Error("Reopen NamiCut to recover pending history before editing.");
     checkOperation();
     prepareReceipt(this.project, next, change);
     const history = this.workspace.history;
     if (!history) {
       await this.persist(next);
+      if (placement) await finishPlacement(this.directory, placement);
       return change;
     }
     await history.track((async () => {
-      await prepareChange(this.directory, next, change);
+      await prepareChange(this.directory, next, change, placement);
       await this.persist(next);
       try {
-        await finishChange(this.directory, change);
+        await finishChange(this.directory, change, placement);
       } catch (error) {
         // The edit is committed. Publish it to memory, but keep the recovery record intact.
         this.unresolved = true;
@@ -299,7 +301,7 @@ export class ProjectSession {
     })());
     return change;
   }
-  async commit(command: Command, revision: number, context?: { projectId: string; directory: string }, meta?: ChangeMeta, beforeCommit?: () => void) {
+  async commit(command: Command, revision: number, context?: { projectId: string; directory: string; placement?: PartsFile }, meta?: ChangeMeta, beforeCommit?: () => void) {
     return this.exclusive(async () => {
       if (context && (this.project.id !== context.projectId || this.directory !== context.directory))
         throw new Error("Project changed during the operation. Reopen the intended project and retry.");
@@ -309,7 +311,7 @@ export class ProjectSession {
       // A command that changes nothing (a scene sync with no news) leaves no revision or undo step.
       if (next === before) return this.snapshot();
       beforeCommit?.();
-      const change = await this.save(next, { kind: "commit", command: command.type, revision: next.revision, meta });
+      const change = await this.save(next, { kind: "commit", command: command.type, revision: next.revision, meta }, context?.placement);
       this.past.push(before);
       this.pastSteps.push(undoStep(command, before, next, meta));
       if (this.past.length > 100) { this.past.shift(); this.pastSteps.shift(); }
@@ -320,6 +322,8 @@ export class ProjectSession {
       this.workspace.changed(this, change);
       // Clean up moved files to the Trash: the plain history can't step back past it either (after its receipt).
       if (command.type === FINAL_COMMAND) { this.past = []; this.pastSteps = []; }
+      if (context?.placement && this.unresolved)
+        throw new Error("Reopen NamiCut to finish the saved placement before placing another part.");
       return this.snapshot();
     });
   }

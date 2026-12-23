@@ -14,7 +14,7 @@ import { screenLookCommand, type ScreenLookSource, type ScreenLookValue } from "
 import type { ProjectStore } from "../../packages/project-core/store";
 import { MIN_ZOOM, ZOOM_LEVEL_RANGE, type Zoom, type ZoomFocus } from "../../packages/project-core/zooms";
 import { template } from "../../packages/motion/index";
-import { editParts, readParts, summarizeParts, updateParts, type CropRect, type Part, type PartPick, type PartsSummary } from "../../packages/project-core/parts";
+import { editParts, readParts, summarizeParts, updateParts, type CropRect, type Part, type PartPick, type PartsFile, type PartsSummary } from "../../packages/project-core/parts";
 import {
   applyPartsOps,
   computePickClipTiming,
@@ -535,7 +535,7 @@ export class PartsHelpersService {
       ...(replacing ? { replace } : {}),
     };
 
-    const commit = () => store.session!.commit(command, revision, { projectId, directory }, store.meta, () => {
+    const commit = (placement?: PartsFile) => store.session!.commit(command, revision, { projectId, directory, placement }, store.meta, () => {
       if (this.stopped.has(projectId)) throw new Error(STOPPED);
       verified?.check();
     });
@@ -566,10 +566,10 @@ export class PartsHelpersService {
       return applyPartsOps(cur, [op]);
     };
     let appliedRevision: number;
-    const apply = async () => { appliedRevision = (await commit()).revision; };
+    const apply = async (parts?: PartsFile) => { appliedRevision = (await commit(parts)).revision; };
     if (!verified) await apply();
     const updatedParts = verified
-      ? await editParts(directory, record, verified.version, apply)
+      ? await editParts(directory, record, verified.version, { commitPlacement: apply })
       : await updateParts(directory, record);
     this.d.emit({ type: "parts", projectId, version: updatedParts.version });
 

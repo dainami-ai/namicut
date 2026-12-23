@@ -1,9 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, mkdir, writeFile, rm, symlink, realpath } from "node:fs/promises";
+import { mkdtemp, readFile, mkdir, rename, writeFile, rm, symlink, realpath } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { AgentGrants } from "../apps/desktop/agent-grants";
+import { PartsHelpersService } from "../apps/desktop/parts-helpers-service";
+import { ProjectStore } from "../packages/project-core/store";
+import { readParts } from "../packages/project-core/parts";
 import { inputRoots, sourceFolder } from "../apps/desktop/agent-production";
 import { methodRoles, type AgentRole } from "../packages/mcp/roles";
 import { pairedExample, scopedTools } from "../packages/mcp/paired";
@@ -71,3 +74,60 @@ test("source aliases stay inside the approved project or folder and stop on revo
     await assert.rejects(approvedFile(inputs, video), /revoked/);
   });
 });
+
+for (const interrupted of [false, true]) {
+  test("a committed placement survives revocation" + (interrupted ? " and recovery on reopen" : ""), async t => {
+    const root = await mkdtemp(path.join(tmpdir(), "namicut-placement-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const store = new ProjectStore();
+    let warnings = 0;
+    store.enableHistory(() => warnings++);
+    await store.setWorkspace(root);
+    const project = (await store.create("Placement"))!;
+    const service = new PartsHelpersService({
+      emit: () => {}, stopProjectSessions: () => [], activeProjectHelpers: () => [],
+      loadLibraryGraphic: async () => { throw new Error("unused"); },
+      readProjectContext: async () => { throw new Error("unused"); },
+      prepareMotion: async m => m,
+    });
+    const { version } = await service.write(store, { version: 0, ops: [{ op: "propose", id: "intro", name: "Intro" }] });
+    const file = path.join(store.directory, "parts.nami.json");
+    const session = store.session!;
+    const persist = session.persist.bind(session);
+    let active = true;
+    const check = () => { if (!active) throw new Error("Revoked"); };
+    session.persist = async next => {
+      await persist(next);
+      active = false;
+      if (interrupted) {
+        await rename(file, file + ".old");
+        await mkdir(file);
+      }
+    };
+    const placement = operationScope.run({ check }, () => service.place(store, {
+      partId: "intro", layout: { kind: "screen", start: 0, duration: 500000 },
+    }, project.revision, { version, check }));
+    if (interrupted) {
+      await assert.rejects(placement, /Reopen NamiCut/);
+      assert.equal(warnings, 1);
+      await rm(file, { recursive: true });
+      await rename(file + ".old", file);
+    } else {
+      await placement;
+      assert.equal(warnings, 0);
+      assert.equal((await readParts(store.directory)).version, version + 1);
+    }
+    assert.throws(check, /Revoked/);
+    const reopened = new ProjectStore();
+    reopened.enableHistory(e => { throw e; });
+    await reopened.setWorkspace(root);
+    await reopened.open(project.id);
+    const saved = await readParts(reopened.directory);
+    assert.equal(saved.version, version + 1);
+    assert.equal(saved.parts[0].status, "placed");
+    const ids = saved.parts[0].placed!.layoutIds;
+    assert.equal(ids.length, 1);
+    assert.ok(reopened.project!.layouts?.some(l => l.id === ids[0]));
+    assert.equal(reopened.project!.revision, project.revision + 1);
+  });
+}

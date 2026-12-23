@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { saveDocument, confined } from "./store";
+import { atomic, saveDocument, confined } from "./store";
 import type { Word } from "./index";
 import { cellAt, blockText, type Block, type Page } from "./page";
 import { tableRowIds } from "./scenes";
@@ -309,8 +309,22 @@ export function saveParts(dir: string, next: PartsBody, version: number): Promis
   });
 }
 
+// Only the timeline commit authorizes this write. Its recovery journal can
+// finish the matching record after a disconnect or restart. Never roll back
+// a later version or silently replace a different document.
+export async function finishPlacement(dir: string, placement: PartsFile) {
+  const saved = validateParts(placement);
+  const current = await readParts(dir);
+  if (JSON.stringify(current) === JSON.stringify(saved)) return;
+  if (current.version + 1 !== saved.version) throw new Error(STALE);
+  await atomic(path.join(dir, FILE), saved);
+}
+
 /** Applies a version-checked transform to `parts.nami.json` (used by agent writes in Stage 5). */
-export function editParts(dir: string, fn: (current: PartsFile) => PartsBody, version: number, beforeSave?: () => void | Promise<void>): Promise<PartsFile> {
+export function editParts(
+  dir: string, fn: (current: PartsFile) => PartsBody, version: number,
+  beforeSave?: (() => void | Promise<void>) | { commitPlacement: (parts: PartsFile) => Promise<void> },
+): Promise<PartsFile> {
   return serial(dir, async () => {
     const before = await readParts(dir);
     if (version !== before.version) throw new Error(STALE);
@@ -321,10 +335,13 @@ export function editParts(dir: string, fn: (current: PartsFile) => PartsBody, ve
       version: before.version + 1,
       updatedAt: new Date().toISOString(),
     });
-    // Placement validates the proposal and commits its timeline change while
-    // holding this version, before another helper can replace the picks.
-    if (beforeSave) await beforeSave();
-    await saveDocument(path.join(dir, FILE), saved);
+    // Keep the version locked while the project journal commits both records.
+    if (typeof beforeSave === "object") {
+      await beforeSave.commitPlacement(saved);
+    } else {
+      if (beforeSave) await beforeSave();
+      await saveDocument(path.join(dir, FILE), saved);
+    }
     return saved;
   });
 }

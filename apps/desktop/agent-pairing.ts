@@ -68,7 +68,7 @@ export class Pairings {
   private closed = false;
   private changing = false;
   constructor(readonly connection: string, readonly workspace: string, private saved: Approval[],
-              private readonly onLoss?: (id: string) => void) {
+              private readonly onRevoke?: (id: string) => void) {
     this.grants = new AgentGrants(workspace);
   }
   private revoke(slot: string) {
@@ -95,7 +95,7 @@ export class Pairings {
         this.revoke(row.slot);
         // The verifier is already gone even if the local file is unreachable.
         try { rmSync(pairFile(this.connection, row.slot), { force: true }); } catch {}
-        this.onLoss?.(row.id);
+        this.onRevoke?.(row.id);
       }
     }
     return this.saved;
@@ -104,7 +104,13 @@ export class Pairings {
     if (this.closed || !this.saved.includes(row)) throw invalid();
     const { id, token } = this.grants.issue(row.projects, row.role, [], row);
     this.active.set(id, row.slot);
-    await atomic(pairFile(this.connection, row.slot), { token, epoch: this.enrollment });
+    try {
+      await atomic(pairFile(this.connection, row.slot), { token, epoch: this.enrollment });
+    } catch (error) {
+      this.active.delete(id);
+      this.grants.revoke(id);
+      throw error;
+    }
     if (this.closed || !this.reconcile().includes(row)) {
       await fs.rm(pairFile(this.connection, row.slot), { force: true });
       throw invalid();
@@ -169,6 +175,9 @@ export class Pairings {
         ...(choice.role === "full" ? { library: choice.library, posting: choice.posting, folder: choice.folder } : {}) };
       if (next) rows.push(next);
       this.revoke(current.slot);
+      // Shut down work owned by the old approval even if saving or handing
+      // the replacement session to the connector fails.
+      if ("role" in current) this.onRevoke?.(current.id);
       try { await this.save(prior, rows); }
       catch {
         this.reconcile();
