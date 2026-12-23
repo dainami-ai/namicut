@@ -9,6 +9,7 @@ import "./playback-clock.test";
 import "./playback-transport.test";
 import "./view-time.test";
 import "./frame-step.test";
+import "./preview-budget.test";
 import "./player-engine.test";
 import "./editing-engine.test";
 import "./time-stretch.test";

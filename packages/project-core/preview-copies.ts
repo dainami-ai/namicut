@@ -9,7 +9,7 @@ import { activeClips, uid, type Asset, type Project } from "./index";
 import { alphaDecoder } from "../motion/alpha-input";
 
 /**
- * Preview copies: a light H.264 copy of each video bigger than 1080p, made in the background, one at a time.
+ * Preview copies: a light H.264 copy of large videos and HD footage with widely spaced keyframes, made in the background, one at a time.
  * Preview may play the copy; export, stills and review frames always read the original. Copies keep the
  * original's timestamps (no frame-rate change, the same timescale) and its sound untouched, so a copy shows the
  * same frame at the same time. They live in `<project>/.cache/previews/<key>` and are keyed by content, not path.
@@ -34,14 +34,35 @@ export const PLAYABLE_CODECS = new Set(["h264", "hevc", "vp8", "vp9", "av1"]);
 export const needsPreviewCopy = (a: Pick<Asset, "kind" | "width" | "height">, codec?: string) =>
   isHeavyVideo(a) || (a.kind === "video" && !!codec && !PLAYABLE_CODECS.has(codec));
 
-/** The video codec of a file (ffprobe name), or "" if unknown. */
-export async function videoCodec(file: string) {
-  try {
-    const p = JSON.parse(await run(binary("ffprobe"), ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "json", file]));
-    return String(p.streams?.[0]?.codec_name || "");
-  } catch {
-    return "";
+type Probe = { codec: string; slowSeek: boolean };
+type Packet = { pts_time?: string; flags?: string };
+
+/** Sample only the head of HD files. A cutaway can cost hundreds of frames
+ * to seek even when its codec plays and its dimensions fit the preview. */
+export function sparseKeyframes(packets: Packet[]) {
+  let key: number | undefined;
+  for (const packet of packets) {
+    const time = Number(packet.pts_time);
+    if (!Number.isFinite(time)) continue;
+    if (key !== undefined && time - key > 2) return true;
+    if (packet.flags?.includes("K")) key = time;
   }
+  return false;
+}
+
+async function previewProbe(file: string, asset?: Asset): Promise<Probe> {
+  const sample = asset && !isHeavyVideo(asset) && (asset.width || 0) * (asset.height || 0) >= 1280 * 720;
+  const result = JSON.parse(await run(binary("ffprobe"), [
+    "-v", "error", "-select_streams", "v:0",
+    ...(sample ? ["-read_intervals", "%+#180"] : []),
+    "-show_entries", sample ? "stream=codec_name:packet=pts_time,flags" : "stream=codec_name",
+    "-of", "json", file,
+  ]));
+  return { codec: String(result.streams?.[0]?.codec_name || ""), slowSeek: sparseKeyframes(result.packets ?? []) };
+}
+
+export async function videoCodec(file: string) {
+  return previewProbe(file).then(info => info.codec, () => "");
 }
 
 /** Fits inside 1920×1080 with the aspect kept; even sides for H.264. */
@@ -191,13 +212,14 @@ export class PreviewCopies {
   jobsStarted = 0;
   /** Video codec per asset id, probed once in the background (decides copies for unplayable codecs). */
   codecs = new Map<string, string>();
+  private slowSeek = new Set<string>();
   private probing = new Set<string>();
   private pendingProbes: string[] = [];
   private probeCount = 0;
   private playhead = 0;
   private last?: { project: Project | null | undefined; directory: string; resolve: (assetId: string) => Promise<string> };
   onChange?: () => void;
-  constructor(private encode: PreviewEncoder = ffmpegEncoder, private key: (file: string) => Promise<string> = previewKey, private codecOf: (file: string) => Promise<string> = videoCodec,
+  constructor(private encode: PreviewEncoder = ffmpegEncoder, private key: (file: string) => Promise<string> = previewKey, private codecOf: (file: string, asset?: Asset) => Promise<string | Probe> = previewProbe,
     private alphaOf: (file: string) => Promise<string[] | undefined> = sourceAlpha) {}
 
   /** Call on every project change. Cheap unless the project or its heavy videos changed. */
@@ -207,6 +229,7 @@ export class PreviewCopies {
       this.status.clear();
       this.ready.clear();
       this.codecs.clear();
+      this.slowSeek.clear();
       this.required.clear();
       this.playhead = 0;
       this.directory = directory;
@@ -234,9 +257,9 @@ export class PreviewCopies {
     void this.pump();
   }
 
-  /** Copies to make: every heavy or unplayable video, those preview can't play without first. */
+  /** Required decoder fallbacks stay ahead of optional seek accelerators. */
   wanted(project: Project | null | undefined) {
-    const list = project ? heavyAssets(project, this.codecs, this.required) : [];
+    const list = project ? heavyAssets(project, this.codecs, new Set([...this.required, ...this.slowSeek])) : [];
     return [...list.filter(a => this.mustCopy(a.id)), ...list.filter(a => !this.mustCopy(a.id))];
   }
   /** The original can't be played by the preview's decoder. */
@@ -271,12 +294,15 @@ export class PreviewCopies {
       const generation = this.generation;
       this.probing.add(id);
       this.probeCount++;
-      void resolve(id).then(f => this.codecOf(f)).catch(() => "").then(codec => {
+      const asset = this.last.project?.assets.find(a => a.id === id);
+      void resolve(id).then(f => this.codecOf(f, asset)).catch(() => "").then(info => {
+        const { codec, slowSeek } = typeof info === "string" ? { codec: info, slowSeek: false } : info;
         this.probeCount--;
         if (generation === this.generation) {
           this.probing.delete(id);
           this.codecs.set(id, codec);
-          if (codec && !PLAYABLE_CODECS.has(codec) && this.last) {
+          if (slowSeek) this.slowSeek.add(id);
+          if ((slowSeek || (codec && !PLAYABLE_CODECS.has(codec))) && this.last) {
             this.signature = "";
             this.sync(this.last.project, this.last.directory, this.last.resolve);
           }
@@ -322,14 +348,8 @@ export class PreviewCopies {
       this.status.clear();
       this.changed();
     }
-    const cache = await projectCacheDirectory(directory);
-    if (!cache) return;
-    const copies = path.join(cache, "previews");
-    const info = await fs.lstat(copies).catch((e: NodeJS.ErrnoException) => {
-      if (e.code === "ENOENT") return null;
-      throw e;
-    });
-    if (!info?.isDirectory() || await fs.realpath(copies) !== copies) return;
+    const copies = await previewFolder(directory);
+    if (!copies) return;
     await fs.rm(copies, { recursive: true, force: true });
   }
   private generation = 0;
@@ -365,6 +385,12 @@ export class PreviewCopies {
     } finally {
       this.running = false;
       this.changed();
+      const generation = this.generation, signature = this.signature;
+      if (this.directory && !this.queue.length && !this.probing.size) {
+        const active = new Set([...this.ready.values()].map(file => path.basename(file)));
+        void trimPreviewCache(this.directory, active, undefined,
+          () => this.generation === generation && this.signature === signature && !this.hasWork && !this.probing.size).catch(() => {});
+      }
     }
   }
   private async make(asset: Asset, resolve: () => Promise<string>, directory: string) {
@@ -377,17 +403,21 @@ export class PreviewCopies {
       const memo = `${input}:${stat.size}:${stat.mtimeMs}`;
       const key = this.keys.get(memo) ?? (await this.key(input));
       this.keys.set(memo, key);
-      const folder = path.join(directory, ".cache", "previews");
+      const folder = await previewFolder(directory, true);
+      if (!folder) throw new Error("Unsafe preview cache directory");
       const alpha = await this.alphaOf(input), extension = alpha ? ".webm" : previewExtension(input);
       const output = path.join(folder, key + extension);
       if (await exists(output)) {
         if (this.directory === directory) this.ready.set(asset.id, output);
         return set({ state: "ready", progress: 1 });
       }
-      await fs.mkdir(folder, { recursive: true });
+      // Leave headroom for user saves and exports. Decoder fallbacks still
+      // take priority over optional copies.
+      if (!this.mustCopy(asset.id) && await freeBytes(folder) < RESERVE)
+        throw new Error("Low disk space. Playing the original instead.");
       if (generation !== this.generation) return;
       // A copy cut short (quit, crash) is thrown away and made again.
-      for (const name of await fs.readdir(folder)) if (name.startsWith(key + ".") && name.includes(".part")) await fs.rm(path.join(folder, name), { force: true });
+      for (const name of await fs.readdir(folder)) if (name.startsWith(key + ".") && /^[0-9a-f]{8}\.part\.(mp4|webm|mov)$/.test(name.slice(key.length + 1))) await fs.rm(path.join(folder, name), { force: true });
       const part = path.join(folder, `${key}.${uid().slice(0, 8)}.part${extension}`);
       if (generation !== this.generation) return;
       const size = previewSize(asset.width || PREVIEW_BOX.width, asset.height || PREVIEW_BOX.height);
@@ -431,7 +461,7 @@ export function heavyAssets(project: Project, codecs?: Map<string, string>, requ
 
 async function exists(file: string) {
   try {
-    return (await fs.stat(file)).isFile();
+    return (await fs.lstat(file)).isFile();
   } catch {
     return false;
   }
@@ -440,4 +470,46 @@ function firstUses(project?: Project | null) {
   const first = new Map<string, number>();
   for (const c of project?.clips ?? []) if (c.assetId) first.set(c.assetId, Math.min(first.get(c.assetId) ?? Infinity, c.start));
   return first;
+}
+
+const RESERVE = 2 * 1024 ** 3;
+async function freeBytes(folder: string) {
+  const disk = await fs.statfs(folder).catch(() => undefined);
+  return disk ? disk.bavail * disk.bsize : Infinity;
+}
+
+async function previewFolder(directory: string, create = false) {
+  const cache = await projectCacheDirectory(directory, create);
+  if (!cache) return null;
+  const folder = path.join(cache, "previews");
+  if (create) await fs.mkdir(folder).catch((e: NodeJS.ErrnoException) => { if (e.code !== "EEXIST") throw e; });
+  const info = await fs.lstat(folder).catch(() => undefined);
+  return info?.isDirectory() && await fs.realpath(folder) === folder ? folder : null;
+}
+
+/** Per-project soft limit. Protect ready copies and today's work. Only
+ * completed files in our content-addressed namespace are disposable. */
+export async function trimPreviewCache(directory: string, active: Set<string>, budget = 4 * 1024 ** 3, idle = () => true) {
+  const folder = await previewFolder(directory);
+  if (!folder) return;
+  const cutoff = Date.now() - 24 * 3600_000;
+  const stale: { file: string; size: number; time: number }[] = [];
+  let bytes = 0;
+  for (const name of await fs.readdir(folder)) {
+    if (!/^[0-9a-f]{32}\.(mp4|mov|webm)$/.test(name)) continue;
+    const file = path.join(folder, name);
+    const info = await fs.lstat(file).catch(() => undefined);
+    if (!info?.isFile() || info.nlink !== 1) continue;
+    bytes += info.size;
+    if (!active.has(name) && info.mtimeMs < cutoff)
+      stale.push({ file, size: info.size, time: info.mtimeMs });
+  }
+  const limit = Math.min(budget, bytes + await freeBytes(folder) - RESERVE);
+  for (const item of stale.sort((a, b) => a.time - b.time)) {
+    if (bytes <= limit || !idle()) break;
+    const info = await fs.lstat(item.file).catch(() => undefined);
+    if (!info?.isFile() || info.mtimeMs !== item.time || !idle()) continue;
+    await fs.unlink(item.file);
+    bytes -= item.size;
+  }
 }

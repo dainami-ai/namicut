@@ -1,11 +1,10 @@
-import { availableParallelism } from "node:os";
+import { Writable } from "node:stream";
 import { spawn } from "node:child_process";
-import { promises as fs, createWriteStream, createReadStream } from "node:fs";
-import { finished } from "node:stream/promises";
+import { promises as fs } from "node:fs";
 import path from "node:path";
 import { exportProject, type SourceFrameIndex } from "../motion/export";
 import { renderHyperframesMotion } from "../motion/hyperframes-export";
-import { renderCaptions } from "../motion/caption-export";
+import { prepareCaptions } from "../motion/caption-export";
 import { exportAudio } from "../motion/audio-mix";
 import { withCompositionAudio } from "../project-core/composition-media";
 import { binary } from "../project-core/store";
@@ -19,7 +18,6 @@ export async function renderVideo(
   runtime: string,
   signal: AbortSignal,
   report: (p: ExportProgress) => void,
-  options: { preview?: boolean } = {},
 ) {
   const { settings, range } = request.job,
     p = structuredClone(request.project),
@@ -69,26 +67,18 @@ export async function renderVideo(
       });
       done += frameCount(c);
     }
-    let captions: string | null | undefined;
+    let captions: Awaited<ReturnType<typeof prepareCaptions>> = null;
     if (
       settings.captions &&
       p.captionsEnabled !== false &&
       p.captions?.length
     ) {
       report({ stage: "assembling", message: "Preparing captions" });
-      captions = options.preview ? await renderCaptions(p, temp, signal, range) : await renderCaptions(p, temp, signal);
+      captions = await prepareCaptions(p, temp, signal, range, true);
     }
     // One frame rule for composition, encoding and verification.
     const total = exportFrameCount(range, fps);
-    const workers = Math.min(
-      2,
-      Math.max(1, Math.floor((availableParallelism() - 2) / 2)),
-    );
-    const frameBytes = settings.encodedWidth * settings.encodedHeight * 1.5;
-    const step = Math.max(
-      1,
-      Math.min(fps * 4, Math.floor((768 * 1024 ** 2) / workers / frameBytes)),
-    );
+    const step = Math.max(1, Math.round(fps * 4));
     const audioProject = withCompositionAudio(p),
       hasAudio = audioProject.clips.some(
         (c) =>
@@ -215,21 +205,25 @@ export async function renderVideo(
     });
     void encoded.catch(() => {});
     try {
-      // Bounded raw-frame blocks allow composition and encoding to overlap without
-      // recompressing intermediate videos or keeping an unbounded frame queue in memory.
-      const count = Math.ceil(total / step),
-        pending = new Map<number, Promise<string>>(),
-        sourceFrames: SourceFrameIndex = new Map();
-      const compose = async (index: number) => {
-        const frame = index * step,
-          frames = Math.min(step, total - frame),
-          start = frameTime(range, fps, frame),
-          end = Math.min(range.end, frameTime(range, fps, frame + step)),
-          file = path.join(temp, `frames-${index}.yuv`),
-          stream = createWriteStream(file);
-        const flushed = finished(stream);
-        void flushed.catch(() => {});
-        try {
+      // The encoder owns the only queue. Wait for each write before reading more
+      // from the compositor so even a slow encoder cannot fill disk or memory.
+      const count = Math.ceil(total / step), sourceFrames: SourceFrameIndex = new Map();
+      let bytes = 0;
+      const stream = new Writable({
+        write(chunk: Buffer, _, callback) {
+          bytes += chunk.length;
+          encode.stdin.write(chunk, callback);
+        },
+      });
+      stream.on("error", () => composeAbort.abort());
+      try {
+        for (let index = 0; index < count; index++) {
+          composeAbort.signal.throwIfAborted();
+          bytes = 0;
+          const frame = index * step,
+            frames = Math.min(step, total - frame),
+            start = frameTime(range, fps, frame),
+            end = Math.min(range.end, frameTime(range, fps, frame + step));
           await exportProject(p, root, () => {}, {
             ...settings,
             output: path.join(temp, `unused-${index}`),
@@ -240,58 +234,24 @@ export async function renderVideo(
             frameGrid: { origin: range.start, blockFrame: frame },
             preparedMotion: prepared,
             motionOffsets,
-            preparedCaptions: captions,
-            captionOrigin: options.preview ? range.start : undefined,
+            preparedCaptions: captions?.file ?? null,
+            captionOrigin: range.start,
+            captionTop: captions?.top,
             motionRuntime: runtime,
             signal: composeAbort.signal,
             sourceFrames,
           });
-          stream.end();
-          await flushed;
           // Every block must deliver exactly its frames; a short block is a composition bug,
           // so name it instead of letting the encoder silently shorten the delivery.
-          const bytes = (await fs.stat(file)).size,
-            expected = rawFrameBytes(settings.encodedWidth, settings.encodedHeight, frames);
+          const expected = rawFrameBytes(settings.encodedWidth, settings.encodedHeight, frames);
           if (bytes !== expected)
             throw new Error(
               `Composition block ${index + 1} of ${count} (${(start / 1e6).toFixed(3)}-${(end / 1e6).toFixed(3)} s) produced ${(bytes / rawFrameBytes(settings.encodedWidth, settings.encodedHeight, 1)).toFixed(2)} of ${frames} frames`,
             );
-          return file;
-        } catch (e) {
-          stream.destroy();
-          await flushed.catch(() => {});
-          throw e;
         }
-      };
-      const start = (index: number) => {
-        if (index >= count) return;
-        const work = compose(index);
-        void work.catch(() => composeAbort.abort());
-        pending.set(index, work);
-      };
-      for (let index = 0; index < workers; index++) start(index);
-      try {
-        for (let index = 0; index < count; index++) {
-          composeAbort.signal.throwIfAborted();
-          const file = await pending.get(index)!;
-          pending.delete(index);
-          for await (const chunk of createReadStream(file)) {
-            composeAbort.signal.throwIfAborted();
-            await new Promise<void>((resolve, reject) =>
-              encode.stdin.write(chunk, (e) => (e ? reject(e) : resolve())),
-            );
-          }
-          await fs.rm(file, { force: true });
-          start(index + workers);
-        }
-      } catch (e) {
-        abort();
-        throw e;
       } finally {
-        if (composeAbort.signal.aborted) abort();
-        await Promise.allSettled(pending.values());
+        stream.destroy();
       }
-
       encode.stdin.end();
       await encoded;
       signal.throwIfAborted();

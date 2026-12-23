@@ -9,12 +9,10 @@ export interface FrameRange {
   start: number;
   end: number;
 }
-const EPSILON = 1e-6;
 
 /** Frames in a range: ceil((end - start) × fps), tolerant of microsecond rounding. */
 export function exportFrameCount(range: FrameRange, fps: number): number {
-  const exact = ((range.end - range.start) * fps) / 1e6;
-  return Math.max(1, Math.ceil(exact - EPSILON));
+  return Math.max(1, blockCutFrame(range.end, range.start, 0, fps));
 }
 
 /** Timeline time (µs) of frame `index` of a range. */

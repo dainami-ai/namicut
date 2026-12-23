@@ -315,3 +315,16 @@ test("probe reads are bounded and late results cannot select a fallback in the n
   assert.equal(seen[4], "new-render");
   assert.equal(q.jobsStarted, 0);
 });
+
+test("long HD keyframe gaps request an optional seek copy without forcing Full mode", async t => {
+  const { dir, p, files } = fixture();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const project = apply(p, { type: "insert", assetId: "render", start: 0 }, p.revision);
+  const { jobs, encode } = fakeEncoder();
+  const q = new PreviewCopies(encode, undefined, async () => ({ codec: "h264", slowSeek: true }), async () => undefined);
+  q.sync(project, dir, async id => files[id]);
+  await untilReady(() => q.status.get("render")?.state === "ready");
+  assert.equal(q.mustCopy("render"), false);
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].width, 1920);
+});

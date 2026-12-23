@@ -490,7 +490,7 @@ The desktop queue runs an encoded video of 3840 × 2160 pixels or more (by area)
 
 Agents should use `editor_export_submit` with explicit `projectId`, `revision`, optional `options`, `range: {start,end}` and `idempotencyKey`. It returns a durable job `id` immediately. Use `editor_export_status`, `editor_export_list`, `editor_export_cancel` and `editor_export_retry` with `jobId` where applicable. The same idempotency key cannot identify a different export. `editor_export` retains its older wait-until-complete response. These tools require the existing user-enabled workspace bridge; they do not configure an external agent or grant new folder access.
 
-Jobs pin project state and required source identities before accepting work; a separate process verifies immutable copies before rendering. Changed sources fail preparation rather than silently changing the export. Retrying a prepared job reuses its verified snapshot, even if the original is later edited. Editing the project does not change a running export. Audio mixes once with a finite sample count. Up to two composition tasks spool at most four seconds each, capped at 768 MiB of raw-frame files per job (apart from one-frame rounding). Ordered blocks feed one H.264 encoder with backpressure; there is no full-project filter graph or intermediate MP4 recompression. Output duration, video frame count, dimensions and expected audio are checked before publication. A receipt supports recovery if the app closes between publication and updating export history.
+Jobs pin project state and required source identities before accepting work; a separate process verifies immutable copies before rendering. Changed sources fail preparation rather than silently changing the export. Retrying a prepared job reuses its verified snapshot, even if the original is later edited. Editing the project does not change a running export. Audio mixes once with a finite sample count. One compositor streams blocks of about four seconds straight into the H.264 encoder. Each write waits for the encoder. The delivery path no longer spools raw frame blocks to disk. Adjustment layers and motion may still need scratch files. Source packet times allow skipping unpresented frames before scaling when the entire block has a constant stride. Captions use the delivery grid and a transparent strip sized for the tallest resolved cue. Delivery keeps software decoding and encoding. Automatic VideoToolbox decoding failed on some small H.264 sources during testing. Output duration, video frame count, dimensions and expected audio are checked before publication. A receipt supports recovery if the app closes between publication and updating export history.
 
 Local jobs require the app to stay open. Quitting offers to stop them; unfinished work is marked Interrupted after relaunch. Cancellation escalates to process termination when needed. Macs with at least 24 GiB of total memory can run up to two smaller exports at once. Other Macs run one at a time. Other jobs remain queued. Each worker lowers its CPU scheduling priority. This is local resource scheduling, not cloud export or concurrent agent editing sessions.
 
@@ -525,13 +525,16 @@ completed app build and the system OpenSSL for ephemeral test certificates.
 
 ## Preview copies and graphics warm-up
 
-- Videos bigger than 1920×1080 get a light H.264 copy in `<project>/.cache/previews/<key>` (key: size + first and
+- Videos bigger than 1920×1080 and HD videos with keyframe gaps over two seconds in the first 180 packets get a light H.264 copy in `<project>/.cache/previews/<key>` (key: size + first and
   last MB + format version, so the same file anywhere has the same key). Copies fit inside 1920×1080, keep every
   frame's original time (`-fps_mode passthrough`, the source timescale; variable-rate screen recordings stay
   variable-rate), copy the sound as is (`-c:a copy`) and have a keyframe every 0.5 s. Made one at a time by the
   bundled ffmpeg at low priority (`h264_videotoolbox` when present, else libx264), only for videos used on the
   timeline, in the order they play; a library file gets a copy once it is placed.
-- The queue starts on project open and import, only when the set of heavy videos changes; edits never start it.
+- The queue follows the set of placed videos that need copies. The short probe can miss gaps later in a video.
+  Optional copies wait for at least 2 GiB of free space before starting again on a later load.
+  When the queue drains, a 4 GiB per-project soft limit applies to the preview folder. Only inactive, completed
+  copies older than 24 hours are eligible for deletion. Active or recent copies can exceed that budget.
   It pauses (SIGSTOP) while an export runs and while the preview plays. Partial copies are deleted and redone.
 - Preview always plays a ready copy (there is no setting; the Fast/Full choice was removed). The copy only takes
   over while paused; a swap holds the last frame on a canvas until the new file shows the same time. Picture and

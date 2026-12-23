@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { isolateMotionFrames, motionConnections } from "./isolation";
 import {pipeVideo} from '../export/video-pipe';
 import { renderHyperframesMotion } from "./hyperframes-export";
@@ -7,7 +8,7 @@ import { withCompositionAudio } from "../project-core/composition-media";
 import { shadeAdjustItems, shadeCustomClips } from "./shader-export";
 import { createWriteStream } from "node:fs";
 import { finished } from "node:stream/promises";
-import { alphaInputOptions } from "./alpha-input";
+import { alphaInputOptions, videoInput } from "./alpha-input";
 import { packageAsset } from "./source-package";
 import { mediaResponse } from "../project-core/media-response";
 import { backgroundAsset } from "../project-core/backgrounds";
@@ -100,13 +101,30 @@ async function exactSeek(file: string, time: number, signal?: AbortSignal) {
 }
 /** Start time (s) of the source frame showing at `time`: the preview's rule, slack included (SOURCE_FRAME_SLACK). */
 function showingFrame(starts: number[], time: number) {
+  return starts[showingIndex(starts, time)];
+}
+function showingIndex(starts: number[], time: number) {
   let lo = 0, hi = starts.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
     if (starts[mid] <= time + SOURCE_FRAME_SLACK / 1e6) lo = mid + 1;
     else hi = mid;
   }
-  return lo ? starts[lo - 1] : undefined;
+  return lo - 1;
+}
+
+/** Discard extra pictures before scaling only when the packet times prove a
+ * constant stride across this entire block. Keep the original timestamps so
+ * zoom, fades and masks still see exactly the same clock. */
+function earlySelection(starts: number[], from: number, fps: number, frames: number) {
+  if (frames < 2) return "";
+  const first = showingIndex(starts, from);
+  const stride = showingIndex(starts, from + 1 / fps) - first;
+  if (first < 0 || stride < 2) return "";
+  for (let n = 2; n < frames; n++) {
+    if (showingIndex(starts, from + n / fps) !== first + n * stride) return "";
+  }
+  return `,select='not(mod(n,${stride}))'`;
 }
 // Seek to the cached frame containing the requested time, not the next frame.
 // Stay just below its timestamp so FFmpeg's microsecond rounding cannot discard it.
@@ -233,6 +251,7 @@ export async function exportProject(
     preparedCaptions?: string | null;
     /** Timeline microseconds corresponding to PTS 0 of the prepared captions. */
     captionOrigin?: number;
+    captionTop?: number;
     /** Frame times of source videos, shared by the blocks of one export. */
     sourceFrames?: SourceFrameIndex;
     width?: number;
@@ -250,7 +269,7 @@ export async function exportProject(
     onDetail?: (progress: import("../export/types").ExportProgress)=>void;
     /** Compose the whole range in one FFmpeg run (set for the per-section runs below). */
     oneRun?: boolean;
-    /** Decode source videos on the Mac's media engine (agent previews only; FFmpeg falls back to software). */
+    /** Decode source videos on the Mac media engine for previews. */
     hardwareDecode?: boolean;
   } = {},
 ): Promise<string> {
@@ -303,7 +322,7 @@ export async function exportProject(
       "-loglevel",
       "error",
       "-y",
-      ...(options.videoStream ? ["-filter_complex_threads", "4"] : []),
+      ...(options.videoStream ? ["-filter_complex_threads", String(Math.min(8, Math.max(2, availableParallelism() - 2)))] : []),
       "-f",
       "lavfi",
       "-i",
@@ -454,6 +473,7 @@ export async function exportProject(
        * decode ahead to the latest piece and hold every frame in between for the earlier ones.
        */
       const shade = visible && shaded.get(original.id);
+      const info = !shade && !original.motionId && asset?.kind === "video" ? await videoInput(file) : undefined;
       const openSource = async (readOffset: number, span?: { start: number; end: number }, soundOnly = false) => {
         const v = input++;
         let videoSeek: number | undefined,
@@ -491,15 +511,18 @@ export async function exportProject(
             videoRead = sourceAt(span.end) - seek + 0.001;
             videoTiming = (start, end) => {
               const at = sourceAt(start), shown = showingFrame(starts, at) ?? at;
+              const selection = info?.h264 && options.videoStream && speed === 1 &&
+                start === offset && end === rangeEnd && !screenSource && !clipMaskFile(original)
+                ? earlySelection(starts, at, fps, frames) : "";
               // Keep frames from the one showing at the piece start; place each where the preview first shows it,
               // SOURCE_FRAME_SLACK before its exact time (a cut a hair before a frame line still shows that frame).
-              return `trim=start=${Math.max(0, shown - seek - 0.00025)}:end=${sourceAt(end) - seek},settb=1/1000000,setpts='max(0,(T-${at - seek + SOURCE_FRAME_SLACK / 1e6})/${speed})/TB'`;
+              return `trim=start=${Math.max(0, shown - seek - 0.00025)}:end=${sourceAt(end) - seek}${selection},settb=1/1000000,setpts='max(0,(T-${at - seek + SOURCE_FRAME_SLACK / 1e6})/${speed})/TB'`;
             };
           }
-          const alpha = asset!.kind === "video" ? await alphaInputOptions(file) : [];
+          const alpha = info?.alpha ?? [];
           args.push(
             ...alpha,
-            ...(options.hardwareDecode && asset!.kind === "video" && !alpha.length && process.platform === "darwin" ? ["-hwaccel", "videotoolbox"] : []),
+            ...(options.hardwareDecode && info && !alpha.length && process.platform === "darwin" ? ["-hwaccel", "videotoolbox"] : []),
             ...(options.videoStream ? ["-threads", "2"] : []),
             "-ss",
             String(videoSeek ?? seconds(original.in+Math.round(readOffset*(original.speed??1)))),
@@ -608,7 +631,8 @@ export async function exportProject(
               filters.push(`[${mv}:v]setpts=(PTS-STARTPTS)/${speed},${crop}${fit}${zoomFilter(original,g.width,g.height,elapsed)},pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1,${alpha ? "format=rgba,alphaextract" : "format=gray"},tpad=stop_mode=clone:stop=2,split=${uses}${outs.map((o) => `[${o}]`).join("")}`);
               maskLabels.push(...outs);
             }
-            boxed = await pictureEffects({ args, filters, nextInput: () => input++, cache, maskFile: async () => maskLabels.shift()! }, original, boxed, rw, rh, h, elapsed, `fx${tag}`);
+            const opaque = info?.h264 && !zoomPlan && c.fit === "cover" && g.width === rw && g.height === rh;
+            boxed = await pictureEffects({ opaque, args, filters, nextInput: () => input++, cache, maskFile: async () => maskLabels.shift()! }, original, boxed, rw, rh, h, elapsed, `fx${tag}`);
           }
           // The shape is one still multiplied into the alpha (its single frame stays for every frame).
           const shape = await shapeMaskFile(c, rw, rh, cache);
@@ -665,7 +689,7 @@ export async function exportProject(
       args.push(...(seek ? ["-ss", String(seek)] : []), "-i",
         options.preparedCaptions ?? await renderCaptions(p, cache, options.signal));
       filters.push(
-        `[${layer}][${input++}:v]overlay=eof_action=pass:repeatlast=0[captioned]`,
+        `[${layer}][${input++}:v]overlay=y=${options.captionTop ?? 0}:eof_action=pass:repeatlast=0[captioned]`,
       );
       layer = "captioned";
     }

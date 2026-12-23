@@ -378,7 +378,7 @@ export async function renderPreview(
     await fs.mkdir(directory, { recursive: true });
     const request = { job: { settings, range }, project: withPreviewCopies(r.project, r.copies), directory, cacheRoot: r.cacheRoot, sourceCache: r.sourceCache } as unknown as ExportRequest;
     if (options.chromePath) process.env.NAMI_EXPORT_CHROME = options.chromePath;
-    await renderVideo(request, r.root, r.video, options.runtime, options.signal, () => {}, { preview: true });
+    await renderVideo(request, r.root, r.video, options.runtime, options.signal, () => {});
     await run(binary("ffmpeg"), ["-v", "error", "-y", "-i", r.video, "-frames:v", "1", "-vf", "scale=-2:120", "-f", "image2", r.thumb], { signal: options.signal });
     result.video = { file: r.video, thumb: r.thumb, width: settings.width, height: settings.height, mode, fps: settings.fps, bytes: (await fs.stat(r.video)).size };
     timings.video = Date.now() - t0;
