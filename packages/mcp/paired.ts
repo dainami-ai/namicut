@@ -55,8 +55,13 @@ export function scopedTools(access: ToolAccess) {
   return pairedTools.filter(t => permitsMethod(access, TOOL_METHODS[t.name])).map(t => {
     if (access.role !== "full") return t;
     switch (TOOL_METHODS[t.name]) {
+      case "state": return { ...t, description: "Read the current timeline. For editable IDs and safe settings, send detail with the current revision and clipIds or zero-based captionOffset and gradeOffset. Each page has up to 50 entries.",
+        inputSchema: schema({ ...t.inputSchema.properties, detail: schema({
+          revision: number, clipIds: { type: "array", items: string, minItems: 1, maxItems: 8 },
+          captionOffset: { ...number, minimum: 0 }, gradeOffset: { ...number, minimum: 0 },
+        }, ["revision"]) }) };
       case "agentPreview": return { ...t, description: "Preview frames, sound or a saved video range in microseconds." };
-      case "edit": return { ...t, description: "Edit the approved project with its current revision. Use editor_discover for supported single and batch commands." };
+      case "edit": return { ...t, description: "Edit the approved project with its current revision. See editor_discover for commands. Try {type:pictureFix,clipIds:[id],referenceAssetId:id} or {type:gradeApply,gradeId:id,clipIds:[id],strength:0.7}. Save grades within this project only." };
       case "import": return { ...t, description: "Copy from source/clip.mp4 or the project's media folder. Set start in microseconds to place a clip. Linked imports are disabled." };
       case "export": return { ...t, description: "Render to the approved project's exports folder. Returns job ID and filename. Supply its current revision and projectId." };
       case "exportSubmit": return { ...t, description: "Queue a render in the project's exports folder. Use the returned id with editor_export_status." };
@@ -86,7 +91,12 @@ export function accessHelp(access: ToolAccess) {
   const full = access.role === "full";
   return {
     ...(access.role !== "viewer" ? { commands: editCommands(full) } : {}),
-    ...(full ? { inputs: ["media/", "page-files/", "exports/", ...(access.folder ? ["source/"] : [])] } : {}),
+    ...(full ? { production: [
+      "Start editor_transcribe with installed models and read editor_transcript_range once ready.",
+      "Compare editor_process_audio with action auto and compareOnly true before creating and applying a voice with audioApply.",
+      "Use editor_reference and editor_visual_check before grading. Check the timeline and completed result.exportId with editor_quality.",
+      "Read editor_state with detail {revision,clipIds,gradeOffset:0,captionOffset:0} to revise effects or captions by ID."
+    ], inputs: ["media/", "page-files/", "exports/", ...(access.folder ? ["source/"] : [])] } : {}),
     choices: [
       ...(access.role === "viewer" ? ["Editor enables timeline editing and teams."] : []),
       ...(!full ? ["Full access enables local production and export."] : [

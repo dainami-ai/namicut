@@ -90,6 +90,7 @@ async function exportAndWait(args: any) {
         throw new Error(status.error || `Export ${status.stage}`);
       return {
         file: status.result.file,
+        exportId: status.result.exportId,
         delivery: status.result.delivery,
         projectId: status.projectId,
         jobId: status.id,

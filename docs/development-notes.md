@@ -204,6 +204,15 @@ for local production. **Create project** selects only the new project.
 **All current and future projects** explicitly includes future videos. A project
 selection sticks to its ID when the creator switches videos.
 
+Full access includes the five [local production tools](mcp/README.md).
+The desktop and paired clients share edit preparation. A paired request
+must pass command checks before preparation and live approval checks
+through persistence. Audio jobs belong to a live grant and project.
+Transcription shares decoding per asset and checks each subscriber before
+saving. Only desktop requests can resume from the speech journal after
+restart. The editor can still monitor all work. Paired export inspection
+uses the completed export receipt for the approval and project.
+
 Existing shared setups can use **Limit access by app**. The confirmation ends
 shared access permanently for that workspace. Older connectors may need the
 current extension or a fresh setup. Ask the agent to list projects, approve the

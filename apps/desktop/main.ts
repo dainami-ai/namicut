@@ -9,7 +9,7 @@ import { visualCheck, pictureFix, subjectBackground } from "./visual-check";
 import { matchShots } from "./colour-match";
 import { inspectPicture, originalPicture } from "../../packages/export/original-picture";
 import { operationScope } from "../../packages/project-core/operation-scope";
-import { inputRoots, sourceFolder, jobReceipt, projectResult } from "./agent-production";
+import { inputRoots, sourceFolder, jobReceipt, projectResult, editDetails, ownsExport } from "./agent-production";
 import { permitsMethod } from "../../packages/mcp/roles";
 import { FileDrags, stageFile, type DragSource } from "./file-drag";
 import { fetchCommunityArchive, decodeCommunityArchive, installCommunity, installedCommunity, communityPreview, type CommunityEntry } from "../../packages/motion/community";
@@ -420,7 +420,7 @@ const transcriptionQueue = new TranscriptionQueue({
     emit(e);
     if (!e.projectId) return;
     void speechState(e.projectId).then(state=>{
-      const q = e.queue as ReturnType<TranscriptionQueue["status"]>;
+      const q = transcriptionQueue.status(e.projectId, null);
       const pending = [...(q.active ? [q.active.assetId] : []),...q.queued.map(x=>x.assetId)];
       if (JSON.stringify([pending,q.errors]) === JSON.stringify([state.pending,state.errors])) return;
       Object.assign(state,{pending,errors:q.errors});
@@ -641,6 +641,8 @@ let sharedCalls = 0;
 let changingAccess = false;
 const pairedSession = (id: string, raw: string) => "paired-" + id + "-" + createHash("sha256").update(raw).digest("hex").slice(0, 24);
 function closePaired(id: string) {
+  audioProcessing.revoke(id);
+  transcriptionQueue.detach(id);
   for (const review of queue.waiting()) if (review.approvalId === id) {
     review.status = "skipped";
     reviewChanged(review);
@@ -1710,6 +1712,35 @@ async function deliveryDestination(store: ProjectStore, file: string) {
       );
   return target;
 }
+type EditRequest = Command
+  | ({ type: "trackMask" } & Parameters<typeof trackMask>[2])
+  | ({ type: "pictureFix" } & Parameters<typeof pictureFix>[2])
+  | ({ type: "gradeMatch" } & Parameters<typeof matchShots>[2])
+  | ({ type: "subjectBackground" } & Parameters<typeof subjectBackground>[1])
+  | { type: "cutTransition"; leftId: string; rightId: string; style: Parameters<typeof cutTransition>[3]; duration: number };
+
+// Resolve source-dependent edits against one view. Ordinary edits retain the session's rebase rules.
+async function prepareEdit(view: ProjectStore, revision: number, request: EditRequest): Promise<Command> {
+  const project = view.project;
+  const current = () => {
+    if (!project || view.project?.id !== project.id || view.project.revision !== revision)
+      throw Error("Refresh the project before preparing this edit");
+    return project;
+  };
+  let command: Command;
+  switch (request?.type) {
+    case "trackMask": command = await slots.run(() => trackMask(view, revision, request)); break;
+    case "pictureFix": command = await slots.run(() => pictureFix(view, revision, request)); break;
+    case "gradeMatch": command = await slots.run(() => matchShots(view, revision, request)); break;
+    case "cutTransition": return cutTransition(current(), request.leftId, request.rightId, request.style, request.duration);
+    case "subjectBackground": return subjectBackground(current(), request);
+    case "zoomAuto": command = { ...request, candidates: await autoZoomFor(current(), view.directory) }; break;
+    default: return request;
+  }
+  current();
+  return command;
+}
+
 async function dispatch(
   method: string,
   a: any = {},
@@ -2006,7 +2037,7 @@ async function dispatch(
       const p = store.project;
       if (!agent || !p) throw Error("Open a project first");
       await speechState(p.id);
-      if (a.action === "status") return transcriptionQueue.status(p.id);
+      if (a.action === "status") return transcriptionQueue.status(p.id, ctx.approvalId);
       ensureIdle(store, true);
       if (a.action !== "start" || !Array.isArray(a.assetIds) || !a.assetIds.length || a.assetIds.length>24 ||
           !a.assetIds.every((id:unknown) => p.assets.some(asset => asset.id===id && asset.hasAudio)))
@@ -2018,13 +2049,14 @@ async function dispatch(
       if (store.project?.id !== p.id || store.project.revision !== a.revision || p.revision !== a.revision)
         throw Error("Refresh the project revision before transcription");
       return transcriptionQueue.enqueue(p.id,a.assetIds,{
+        owner:ctx.approvalId,
         onlyMissing:true,modelId:prefs.model,language:prefs.language,
       });
     }
     case "processAudio": {
       if (!agent) throw Error("Use the connected agent tool");
       if (a.action !== "status" && a.action !== "cancel") ensureIdle(store, true);
-      return audioProcessing.request(store, a);
+      return audioProcessing.request(store, a, ctx.approvalId);
     }
     case "cutout": {
       // Make cut-out: starts (or returns) the job for one video; agents and the app use the same job.
@@ -3565,23 +3597,7 @@ async function dispatch(
         const {cubePath,...save}=a.command;
         a.command={...save,cube:readCube(await fs.readFile(file,"utf8"))};
       }
-      if (a.command?.type === "trackMask")
-        a.command = await slots.run(()=>trackMask(store,a.revision,a.command));
-      if (a.command?.type === "cutTransition") {
-        const {leftId,rightId,style,duration}=a.command;
-        if(store.project?.revision!==a.revision) throw Error("Refresh before changing a cut");
-        a.command=cutTransition(store.project!,leftId,rightId,style,duration);
-      }
-      if (a.command?.type === "pictureFix")
-        a.command = await slots.run(()=>pictureFix(store,a.revision,a.command));
-      if (a.command?.type === "subjectBackground") {
-        if(!store.project || store.project.revision!==a.revision) throw Error("Refresh before changing the background");
-        a.command=subjectBackground(store.project,a.command);
-      }
-      if (a.command?.type === "gradeMatch")
-        a.command = await slots.run(()=>matchShots(store, a.revision, a.command));
-      if (a.command?.type === "zoomAuto" && store.project)
-        a.command = { ...a.command, candidates: await autoZoomFor(store.project, store.directory) };
+      a.command = await prepareEdit(store, a.revision, a.command);
       const session = store.session!;
       const saved = await store.commit(a.command as Command, a.revision,context);
       if (a.command.type === "reviewDelete")
@@ -4997,7 +5013,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
     if (name === "editor_guide") return { guide: "Choose a video with editor_projects and editor_open. Read editor_state for the revision. Times are in microseconds. Use editor_discover for your permitted tools." +
       (grant.role !== "viewer" ? " " + teamGuide : "") +
       (grant.role === "full" ? " Use copy imports from media/ or, when shared, source/clip.mp4. Export to the project’s exports folder. Posting requires separate access and review." : "") +
-      " " + accessHelp(row).choices.join(" "), access };
+      " " + [...(accessHelp(row).production ?? []), ...accessHelp(row).choices].join(" "), access };
     if (name === "editor_projects") return (await ui.list()).filter(p => includesProject(grant, p.id))
       .map(({id, name}) => ({ id, name, pinned: id === session.projectId }));
     check();
@@ -5090,7 +5106,9 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
           return { ...agents.identity(member), lead: r.id === agents.team(team.code)?.lead,
             area: agents.area(member), state: member.state };
         }) : [];
-      return { project: snapshot(), access, team: team ?? null, onThisVideo };
+      const detail = name === "editor_state" && grant.role === "full" && a.detail !== undefined
+        ? editDetails(s.project, a.detail) : undefined;
+      return { project: { ...snapshot(), ...(detail && { detail }) }, access, team: team ?? null, onThisVideo };
     }
     if (name === "editor_transcript_range") return transcriptRange(s.project, a);
     if (name === "editor_frame" || name === "editor_preview") {
@@ -5130,6 +5148,11 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
             await confirm("Take over edits from " + label + " and stop that session?");
           }));
         }
+        if (["quality", "reference", "visualCheck"].includes(method)) {
+          for (const id of [args.exportId, args.compareExportId]) {
+            if (id !== undefined && !ownsExport(exportJobs.list(store.root), row.id, projectId, id)) return reject();
+          }
+        }
         if (method === "cutout") await confirm("Run local cut-out? This may download the model.");
         if (method === "stylePrefs" && a.add) await confirm("Update shared style preferences?");
         if (method === "export" || method === "exportSubmit") {
@@ -5138,7 +5161,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
           if (job.approvalId !== row.id) return reject();
           if (method === "exportSubmit") return jobReceipt(job);
           const done = jobReceipt(await exportJobs.wait(job.id, store.root));
-          return { jobId: done.id, projectId, file: done.result?.file };
+          return { jobId: done.id, projectId, file: done.result?.file, exportId: done.result?.exportId };
         }
         if (method === "publishRead" && !grant.posting) {
           const { pack } = await readPack(view.directory, (await readPage(view.directory)).madeFor);
@@ -5182,6 +5205,9 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         }
         const result = await operationScope.run({ check: verify, inputs }, () => dispatch(method, args, true, ctx));
         verify();
+        if (method === "reference" && args.saved) {
+          return projectResult({ revision: result.revision, looks: result.looks.map(({ copy, ...look }: { copy: unknown }) => look) });
+        }
         if (method === "publishRead") {
           const { accounts, ...rest } = result;
           return projectResult(rest);
@@ -5232,7 +5258,15 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
       } else if (method === "partPlace") {
         result = await partsHelpers.place(view, a, a.revision, { version: a.partsVersion, check: verify });
       } else {
-        const project = await s.commit(a.command, a.revision, undefined, meta, verify);
+        const command = await prepareEdit(view, a.revision, a.command);
+        verify();
+        // A prepared command may contain measurements from multiple clips. Recheck inside
+        // the serialized commit, even if its generated edits could individually rebase.
+        const project = await s.commit(command, a.revision, undefined, meta, () => {
+          verify();
+          if (command !== a.command && s.project.revision !== a.revision)
+            throw Error("Refresh the project before preparing this edit");
+        });
         result = { project: { id: project.id, name: project.name, revision: project.revision } };
       }
       verify();

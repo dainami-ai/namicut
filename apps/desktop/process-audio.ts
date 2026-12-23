@@ -1,3 +1,4 @@
+import { checkOperation } from "../../packages/project-core/operation-scope";
 import { audition, autoOptions, checkRender, measureAudio, type AutoOptions, type AutoPlan } from "./speech-trial";
 import { methods, type Method, type SpeechReport } from "../../packages/project-core/speech-quality";
 import { echoEstimate, echoFilter } from "./echo";
@@ -90,19 +91,26 @@ export function voicePlacement(p: Project, assetId: string, voiceId: string) {
 // One local worker. Only register derived assets here. Applying them is a separate revision-checked edit.
 export class AudioProcessing {
   constructor(private slots = new MediaSlots()) {}
-  private jobs = new Map<string, { job: Job; controller: AbortController }>();
+  private jobs = new Map<string, { job: Job; controller: AbortController; owner?: string }>();
   private queue = Promise.resolve();
   active(projectId: string) {
     return [...this.jobs.values()].some(({job}) => job.projectId === projectId && (job.state === "queued" || job.state === "running"));
   }
+  revoke(owner: string) {
+    for (const [id, entry] of this.jobs) if (entry.owner === owner) {
+      entry.controller.abort();
+      this.jobs.delete(id);
+    }
+  }
   stop() { for (const entry of this.jobs.values()) entry.controller.abort(); }
 
-  async request(store: ProjectStore, req: Request) {
+  async request(store: ProjectStore, req: Request, owner?: string) {
+    checkOperation();
     const p = store.project;
     if (!p) throw Error("Open a project first");
     if (req.action === "status" || req.action === "cancel") {
       const entry = this.jobs.get(req.jobId ?? "");
-      if (!entry || entry.job.projectId !== p.id) throw Error("Audio job not found in this project");
+      if (!entry || entry.owner !== owner || entry.job.projectId !== p.id) throw Error("Audio job not found in this project");
       if (req.action === "cancel" && entry.job.stage !== "saving") entry.controller.abort();
       const {job} = entry;
       return { ...job, ...(job.state === "ready" && job.voiceId ?
@@ -156,7 +164,9 @@ export class AudioProcessing {
         !await fs.stat(provider).then(s => s.isFile(), () => false)))
       throw Error("Music separation unavailable. Configure NAMI_DEMUCS with the local Demucs executable and cached HTDemucs model.");
     if (store.project?.revision !== req.revision) throw Error("Project changed while checking audio");
-    for (const {job} of this.jobs.values()) {
+    checkOperation();
+    for (const {job, owner: caller} of this.jobs.values()) {
+      if (caller !== owner) continue;
       if (job.projectId === p.id && job.assetId === asset.id && job.action === req.action && JSON.stringify(job.plan)===planKey && job.humHz === humHz &&
           job.reductionDb === reductionDb && job.targetLufs === targetLufs && JSON.stringify(job.echo)===echoKey &&
           (job.state === "queued" || job.state === "running")) return {...job};
@@ -168,16 +178,17 @@ export class AudioProcessing {
       if (entry.job.state !== "queued" && entry.job.state !== "running") this.jobs.delete(id);
     }
     if (this.jobs.size >= 100) throw Error("Audio queue full");
-    this.jobs.set(job.id,{job,controller});
+    this.jobs.set(job.id,{job,controller,owner});
     this.queue = this.queue.then(() => this.slots.run(() => this.run(store, asset, job, controller.signal, provider),controller.signal)).catch(e => {
       job.state = controller.signal.aborted ? "cancelled" : "failed";
-      if (job.state === "failed") job.error = String(e?.message || e);
+      if (job.state === "failed") job.error = owner ? "Audio processing failed during " + job.stage : String(e?.message || e);
     });
     return {...job};
   }
 
   private async run(store: ProjectStore, asset: Asset, job: Job, signal: AbortSignal, provider?: string) {
     signal.throwIfAborted();
+    checkOperation();
     job.state = "running";
     job.stage = "decoding";
     const directory = store.directory;
@@ -274,6 +285,8 @@ export class AudioProcessing {
           const metrics=await checkRender(ff,tmp,file,plan,reference,method,job.detected && job.detected.delayMs*8);
           job.report.final={...metrics,samples};
         }
+        checkOperation();
+        signal.throwIfAborted();
         const made = await store.readMedia(file,{trusted:true,mode:"copy"});
         assets.push(made);
         if (!made.hasAudio || Math.abs(made.duration - asset.duration) > 22) throw Error("Audio duration mismatch");
@@ -283,6 +296,8 @@ export class AudioProcessing {
         made.processed = {sourceId:asset.id, action:method, automatic:plan && job.report ? {key:JSON.stringify(plan),report:job.report} : undefined, echo:job.echo, detected:job.detected, humHz, reductionDb:job.reductionDb, targetLufs:job.targetLufs, stem, run:job.id, fingerprint:[asset.path, before.size, before.mtimeMs].join(":")};
       }
       const current=await verifySource();
+      signal.throwIfAborted();
+      checkOperation();
       job.stage = "saving";
       await store.commit({type:"import",assets,insert:false}, current.revision,{projectId:job.projectId,directory});
       job.voiceId = assets[0].id;

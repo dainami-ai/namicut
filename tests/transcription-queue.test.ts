@@ -1,4 +1,5 @@
 import test from "node:test";
+import { operationScope, checkOperation } from "../packages/project-core/operation-scope";
 import assert from "node:assert/strict";
 import {
   TranscriptionQueue,
@@ -25,6 +26,7 @@ function makeStore(project: Project) {
     },
     async commit(cmd: Command, rev: number) {
       if (rev !== store.project.revision) throw new Error("Project changed");
+      checkOperation();
       commits.push(cmd);
       store.project = apply(store.project, cmd, rev);
       return store.project;
@@ -228,4 +230,42 @@ test("queued timing repair retains corrections, IDs and uncertainty",async()=>{
   await q.enqueue(p.id,[id],{repair:true});
   await q.waitFor(p.id,id,()=>{});
   assert.deepEqual(store.project.transcript,[{id:"stable",assetId:id,text:"Corrected",start:100000,end:400000,timingUncertain:true}]);
+});
+
+test("revoked transcription cannot save or resume, independent subscribers still receive their words", async () => {
+  const p = createProject();
+  for (const id of ["solo", "shared", "desktop"])
+    p.assets.push({ id, name: id, kind: "audio", path: id, hasAudio: true, duration: 1000000 });
+  const { store, commits } = makeStore(p);
+  let started!: () => void, release!: () => void;
+  const decoding = new Promise<void>(resolve => { started = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const q = new TranscriptionQueue({
+    viewFor: async () => store as any, resolveModel: async () => "small", emit() {},
+    transcribe: async () => {
+      started();
+      await gate;
+      return { words: [{ text: "Hi", start: 0.1, end: 0.4 }] };
+    },
+  });
+  let revoked = false;
+  const check = () => { if (revoked) throw Error("revoked"); };
+  await operationScope.run({ check }, () => q.enqueue(p.id, ["solo", "shared"], { owner: "A" }));
+  await decoding;
+  assert.equal(q.status(p.id, "B").active, null);
+  assert.deepEqual(q.status(p.id, null).queued, []);
+  await operationScope.run({ check() {} }, () => q.enqueue(p.id, ["shared"], { owner: "B" }));
+  await q.enqueue(p.id, ["solo", "shared"], { owner: "C" });
+  q.detach("C");
+  assert.deepEqual(q.status(p.id, "C").queued, []);
+  assert.equal(q.status(p.id, "C").active, null);
+  assert.equal(q.status(p.id, "A").active?.assetId, "solo");
+  await q.enqueue(p.id, ["desktop"]);
+  assert.deepEqual(q.status(p.id, "B").queued.map(q => q.assetId), ["shared"]);
+  assert.deepEqual(q.status(p.id, null).queued.map(q => q.assetId), ["desktop"]);
+  revoked = true;
+  release();
+  await Promise.all(["desktop", "shared"].map(id => q.waitFor(p.id, id, () => {})));
+  assert.equal(commits.length, 2);
+  assert.deepEqual(store.project.transcript.map(w => w.assetId), ["desktop", "shared"]);
 });

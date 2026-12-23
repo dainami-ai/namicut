@@ -1,3 +1,4 @@
+import { operationScope } from "../packages/project-core/operation-scope";
 import { MediaSlots } from "../apps/desktop/media-slots";
 import { correction, signature } from "../apps/desktop/colour-match";
 import { originalPicture } from "../packages/export/original-picture";
@@ -544,4 +545,36 @@ test("processing alone does not imply a voice is on the timeline, including afte
   applied.tracks.at(-1)!.muted=true;
   assert.equal(voicePlacement(applied,"v","voice").state,"muted");
   assert.equal(voicePlacement(p,"v","voice").state,"unplaced");
+});
+
+test("audio jobs isolate grants, cancel independently and recheck an approval when queued work starts", async () => {
+  const slots = new MediaSlots();
+  let release!: () => void;
+  const blocked = slots.run(() => new Promise<void>(resolve => { release = resolve; }));
+  const service = new AudioProcessing(slots);
+  const project = fixture();
+  let reads = 0;
+  const store = { project, assetPath: async () => { reads++; return "package.json"; } } as unknown as ProjectStore;
+  const req = { action: "denoise" as const, assetId: "v", revision: project.revision };
+  let revoked = false;
+  const check = () => { if (revoked) throw Error("revoked"); };
+  const first = await operationScope.run({ check }, () => service.request(store, req, "one"));
+  const second = await service.request(store, req, "two");
+  assert.ok("id" in first && "id" in second);
+  assert.notEqual(first.id, second.id);
+  for (const action of ["status", "cancel"] as const) {
+    await assert.rejects(service.request(store, { action, jobId: first.id }, "two"), /not found/);
+    await assert.rejects(service.request(store, { action, jobId: first.id }), /not found/);
+  }
+  await service.request(store, { action: "cancel", jobId: second.id }, "two");
+  revoked = true;
+  release();
+  await blocked;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(service.active(project.id), false);
+  assert.equal((await service.request(store, { action: "status", jobId: first.id }, "one")).state, "failed");
+  assert.equal((await service.request(store, { action: "status", jobId: second.id }, "two")).state, "cancelled");
+  service.revoke("one");
+  await assert.rejects(service.request(store, { action: "status", jobId: first.id }, "one"), /not found/);
+  assert.equal(reads, 2);
 });
