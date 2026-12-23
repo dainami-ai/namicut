@@ -1,7 +1,7 @@
 import { CommunityLibrary } from "./library-community";
 import type { Project } from "../../../packages/project-core";
 import { LocalMedia, ItemCard, LibraryIcon, Waveform, isAudio, useFavorites } from "./library-cards";
-import { StyleDetail, AgentRequest } from "./library-style";
+import { StyleDetail, AgentRequest, type StyleBrowse } from "./library-style";
 import { GraphicDetail } from "./library-visuals";
 import { InstructionDetail, InstructionEditor, ProjectInstructions } from "./library-instructions";
 import React, { useEffect, useRef, useState } from "react";
@@ -9,7 +9,7 @@ import type { ItemKind, LibraryListing, LibraryItem, LibraryFileResult } from ".
 import { useDialogFocus } from "./dialog-focus";
 import "./library-browser.css";
 const labels: Record<ItemKind,string> = {style:"Styles",graphic:"Graphics",scene:"Scenes",instruction:"Skills",material:"Assets"};
-const itemLabels: Record<ItemKind,string> = {style:"Style",graphic:"Graphic",scene:"Scene template",instruction:"Skill",material:"Material"};
+
 const empty: LibraryListing = {roots:[],collections:[],items:[],total:0,styles:[]};
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method 'nami:call': (?:Error: )?/, "");
 export function LibraryBrowser({embedded=false,workspace,onClose,onState,onAdded,project,start,trackId}: {embedded?:boolean;workspace:string;onClose:()=>void;onState:(state:any)=>void;onAdded:(state:any)=>void;project:Project|null;start:number;trackId:string}) {
@@ -18,6 +18,7 @@ export function LibraryBrowser({embedded=false,workspace,onClose,onState,onAdded
   const book=useFavorites("namicut.library.favorites."+workspace);
   const [favorites,toggleFavorites]=useState(false),[request,setRequest]=useState(false);
   const [parent,setParent]=useState<LibraryItem|null>(null),[tab,setTab]=useState("Overview");
+  const [browse,setBrowse]=useState<StyleBrowse>({});
   const grid=useRef<HTMLDivElement>(null),scroll=useRef(0);
   const search=useRef<HTMLInputElement>(null);
   const [options,setOptions]=useState(false);
@@ -82,7 +83,7 @@ export function LibraryBrowser({embedded=false,workspace,onClose,onState,onAdded
     if(!selected&&view==="library"&&grid.current&&!readRules&&!request)grid.current.scrollTop=scroll.current;
   },[selected,view,readRules,request]);
   function open(i:LibraryItem){
-    if(!selected){scroll.current=grid.current?.scrollTop||0;setTab("Overview");}
+    if(!selected){scroll.current=grid.current?.scrollTop||0;setTab("Overview");setBrowse({});}
     if(selected?.kind==="style")setParent(selected);
     setSelected(i);
   }
@@ -108,7 +109,7 @@ export function LibraryBrowser({embedded=false,workspace,onClose,onState,onAdded
       </div>
       {browsing&&<>
         <label className="lib-search"><LibraryIcon name="source-material"/><input type="search" ref={search} placeholder="Search library" aria-label="Search library" value={query} onChange={e=>setQuery(e.target.value)}/></label>
-        <button className="primary" onClick={()=>setRequest(true)}>＋ Create style</button>
+        <button onClick={()=>setRequest(true)}>How to create a style</button>
       </>}
       {view==="folders"&&<button onClick={()=>{setLocateId("");setFolderPath("");setConnecting(v=>!v);}}>＋ Connect folder</button>}
       {view==="library"&&!editing&&!request&&<button aria-label="Connected folders" title="Connected folders" onClick={()=>setView("folders")}><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M2 5h8l2 3h10v12H2z"/></svg></button>}
@@ -116,7 +117,7 @@ export function LibraryBrowser({embedded=false,workspace,onClose,onState,onAdded
     </div>
     {connecting&&<form className="library-folder-entry" onSubmit={e=>{e.preventDefault();if(folderPath.trim())void action(locateId?"libraryFolders":"library",locateId?{action:"locate",id:locateId,path:folderPath}:{path:folderPath});}}><label>Folder path<input autoFocus value={folderPath} onChange={e=>setFolderPath(e.target.value)} placeholder="Paste a folder location" disabled={working}/></label><button type="submit" disabled={working||!folderPath.trim()}>{locateId?"Locate":"Connect"}</button><button type="button" disabled={working} onClick={()=>void action(locateId?"libraryFolders":"library",locateId?{action:"locate",id:locateId}:undefined)}>Browse…</button><button type="button" disabled={working} onClick={()=>setConnecting(false)}>Cancel</button></form>}
     {error&&<div className="library-error" role="alert"><span>{error}</span><button disabled={working} onClick={()=>setGeneration(v=>v+1)}>Retry</button></div>}
-    {request ? <AgentRequest item={selected??undefined} project={project} close={()=>setRequest(false)}/> : view==="community" ? <CommunityLibrary workspace={workspace} onLibrary={()=>{setView("library");clear();setGeneration(v=>v+1);}}/> : editing ? <div className="library-body"><section ref={detail}><InstructionEditor source={editing.source} onCancel={()=>setEditing(null)} onSaved={()=>{setEditing(null);setSelected(null);setParent(null);setReadRules(false);setView("library");clear();setKind("instruction");setSaved(true);setGeneration(v=>v+1);}}/></section></div> : view==="folders" ? <div className="library-body">
+    {request ? <AgentRequest project={project} close={()=>setRequest(false)}/> : view==="community" ? <CommunityLibrary workspace={workspace} onLibrary={()=>{setView("library");clear();setGeneration(v=>v+1);}}/> : editing ? <div className="library-body"><section ref={detail}><InstructionEditor source={editing.source} onCancel={()=>setEditing(null)} onSaved={()=>{setEditing(null);setSelected(null);setParent(null);setReadRules(false);setView("library");clear();setKind("instruction");setSaved(true);setGeneration(v=>v+1);}}/></section></div> : view==="folders" ? <div className="library-body">
       <div className="library-section-intro"><h3>Connected folders</h3><p>Connect each folder once. Your original files stay where they are.</p></div>
       {!listing.roots.length&&<div className="library-empty">No folders connected yet. Connect a folder to browse its contents.</div>}
       {listing.roots.map(root=><article className="library-root" key={root.id}><div><h4>{root.name}</h4><p className="library-path">{root.path}</p><p>{!root.available?root.issue:root.hidden?"Hidden from My Library":"Connected"}</p></div><div className="library-browser-actions"><button disabled={!root.available} onClick={()=>openFile(root.id,"")}>Files</button><button disabled={working} onClick={()=>{setLocateId(root.id);setFolderPath(root.path);setConnecting(true);}}>Locate</button><button disabled={working} onClick={()=>void action("libraryFolders",{action:"retry",id:root.id})}>Retry</button><button disabled={working} onClick={()=>void action("libraryFolders",{action:root.hidden?"show":"hide",id:root.id})}>{root.hidden?"Show":"Hide"}</button><button disabled={working} onClick={()=>void action("libraryFolders",{action:"disconnect",id:root.id})}>Disconnect</button></div></article>)}
@@ -146,13 +147,13 @@ export function LibraryBrowser({embedded=false,workspace,onClose,onState,onAdded
           {collection&&<button onClick={()=>openFile(collection.rootId,collection.path)}>Collection files</button>}
         </div>}
       </>}
-      {project&&<div className="library-project-style"><span>{project.library?.style?<>Style <strong>{project.library.style.name}{project.library.style.ref.version!=="0.0.0"?" · v"+project.library.style.ref.version:""}</strong></>:project.name}
+      {project&&<div className="library-project-style"><span>{project.library?.style?<>Style <strong>{project.library.style.name}</strong></>:project.name}
         {includedSkills>0&&<> · {includedSkills} included {includedSkills===1?"skill":"skills"}</>}
         {extraSkills>0&&<> · {extraSkills} {includedSkills?"extra":"selected"} {extraSkills===1?"skill":"skills"}</>}</span><button onClick={()=>{setReadRules(v=>!v);setSelected(null);setParent(null);}}>{readRules?"Back to library":"Project context"}</button>{project.library?.style&&<button disabled={working} onClick={()=>{setStyle("");void action("selectGuidance",{projectId:project.id,revision:project.revision,style:null});}}>Clear style</button>}</div>}
       <div className="library-body" ref={grid}>
         {readRules&&project?<ProjectInstructions project={project} onState={onState}/>:selected?<section ref={detail} tabIndex={-1} className="library-item-page">
-          <div className="library-detail-heading"><div className="library-section-intro"><span className="library-kind">{itemLabels[selected.kind]}{(selected.version?" · v"+selected.version:"")+" · "+(listing.collections.find(c=>c.id===selected.collectionId)?.name||selected.itemId)}</span><h3>{selected.name}</h3>{selected.description&&<p>{selected.description}</p>}</div><div className="library-browser-actions"><button onClick={()=>setRequest(true)}>{selected.kind==="style"?"Adapt with agent":"Ask agent"}</button><button onClick={back}>← {parent?.name||"Library"}</button></div></div>
-          {selected.kind==="graphic"&&selected.native?<GraphicDetail key={selected.id} item={selected} project={project} start={start} trackId={trackId} onAdded={onAdded} onFile={path=>openFile(selected.rootId,path)}/>:selected.kind==="style"?<StyleDetail key={selected.id} item={selected} project={project} onState={onState} tab={tab} setTab={setTab} open={open} onFile={path=>openFile(selected.rootId,path)}/>:selected.kind==="instruction"?<InstructionDetail key={selected.id} item={selected} project={project} onState={onState} onEdit={source=>setEditing({source})} onFile={path=>openFile(selected.rootId,path)}/>:<div className="library-item-detail">{isAudio(selected)&&<Waveform item={selected}/>}<p>{selected.compatibility}</p><div className="library-item-meta">{selected.version&&<span>Version {selected.version}</span>}</div><div className="library-browser-actions"><button onClick={()=>openFile(selected.rootId,selected.contentPath||selected.path)}>Open file</button><button onClick={()=>openFile(selected.rootId,selected.path.split("/").slice(0,-1).join("/"))}>Browse related files</button></div></div>}
+          <div className="library-detail-heading"><div className="library-section-intro"><h3>{selected.name}</h3></div><div className="library-browser-actions"><button onClick={back}>← {parent?.name||"Library"}</button></div></div>
+          {selected.kind==="graphic"&&selected.native?<GraphicDetail key={selected.id} item={selected} project={project} start={start} trackId={trackId} onAdded={onAdded} onFile={path=>openFile(selected.rootId,path)}/>:selected.kind==="style"?<StyleDetail key={selected.id} item={selected} project={project} onState={onState} tab={tab} setTab={setTab} browse={browse} setBrowse={setBrowse} open={open} onFile={path=>openFile(selected.rootId,path)}/>:selected.kind==="instruction"?<InstructionDetail key={selected.id} item={selected} project={project} onState={onState} onEdit={source=>setEditing({source})} onFile={path=>openFile(selected.rootId,path)}/>:<div className="library-item-detail">{isAudio(selected)&&<Waveform item={selected}/>}<p>{selected.compatibility}</p><div className="library-item-meta">{selected.version&&<span>Version {selected.version}</span>}</div><div className="library-browser-actions"><button onClick={()=>openFile(selected.rootId,selected.contentPath||selected.path)}>Open file</button><button onClick={()=>openFile(selected.rootId,selected.path.split("/").slice(0,-1).join("/"))}>Browse related files</button></div></div>}
         </section>:<>
         {!!listing.roots.filter(r=>!r.available).length&&<div className="library-error"><span>Some connected folders are unavailable.</span><button onClick={()=>setView("folders")}>Manage folders</button></div>}
         {collection?.issues.map((issue,i)=><p role="alert" key={i}>{issue}</p>)}

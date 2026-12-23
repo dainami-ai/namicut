@@ -8,6 +8,15 @@ import { MotionPlayer } from "./motion-player";
 const errorText=(e:unknown)=>String(e instanceof Error?e.message:e).replace(/^Error invoking remote method 'nami:call': (?:Error: )?/,"");
 type Preview={item:LibraryItem;motion:Motion;digest:string};
 
+function posterTime(item:LibraryItem,seconds:number) {
+  return item.tags.includes("transition") ? seconds*.27 : Math.min(1,seconds/2);
+}
+
+export function stylePreview(items: LibraryItem[]) {
+  const eligible = items.filter(i=>i.kind==="graphic" && i.native);
+  return eligible.find(i=>i.tags.includes("reel")) ?? eligible[0];
+}
+
 /** Only visible cards mount an isolated graphic. Files/instructions never execute. */
 export function LibraryCover({item,collectionId}:{item?:LibraryItem;collectionId?:string}) {
   const ref=useRef<HTMLDivElement>(null),[visible,setVisible]=useState(false),[preview,setPreview]=useState<Preview|null>(null),[failed,setFailed]=useState(false);
@@ -21,20 +30,52 @@ export function LibraryCover({item,collectionId}:{item?:LibraryItem;collectionId
     let live=true;
     (async()=>{
       let id=item?.kind==="graphic"?item.id:undefined;
-      if(!id){const list=await window.nami.call("libraryList",{kind:"graphic",styleId:item?.kind==="style"?item.id:undefined,collectionId,limit:50});id=list.items.find((i:LibraryItem)=>i.native)?.id;}
+      if(!id){const list=await window.nami.call("libraryList",{kind:"graphic",styleId:item?.kind==="style"?item.id:undefined,collectionId,limit:200});id=stylePreview(list.items)?.id;}
       if(!id){if(live)setFailed(true);return;}
       const result=await window.nami.call("libraryGraphicPreview",{id});if(live)setPreview(result);
     })().catch(()=>{if(live)setFailed(true);});
     return()=>{live=false;};
   },[visible,visual,item?.id,collectionId,preview,failed]);
-  return <div className="library-cover" ref={ref} aria-hidden="true">
-    {preview&&visible?<MotionPlayer motion={preview.motion} time={Math.min(1,Math.max(0,preview.motion.duration/1e6-1/30))} playing={false} rate={1}/>:<div className="library-cover-fallback"><svg viewBox="0 0 40 40" width="36" height="36" fill="none" stroke="currentColor" strokeWidth="1.4">{item?.kind==="instruction"?<><path d="M10 7h20v26H10zM15 14h10M15 20h10M15 26h6"/></>:<><rect x="5" y="8" width="30" height="24" rx="3"/><path d="m17 15 9 5-9 5z"/></>}</svg><span>{failed?(item?.kind==="style"?"Style guide":"Collection"):visual?"Preparing preview…":item?.kind==="instruction"?"Written method":item?.kind==="material"?"Supporting file":"Source files"}</span></div>}
+  const [frame,setFrame]=useState<number|null>(null);
+  useEffect(()=>{
+    const button=ref.current?.closest("button");
+    if(!visible||!preview||!button)return;
+    const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+    let timer:number|undefined,clock:number|undefined;
+    const stop=()=>{clearTimeout(timer);clearInterval(clock);setFrame(null);};
+    const start=()=>{
+      stop();
+      if(reduced.matches)return;
+      timer=window.setTimeout(()=>{
+        const startTime=performance.now();
+        const duration=preview.motion.duration/1e6;
+        clock=window.setInterval(()=>setFrame(((performance.now()-startTime)/1000)%duration),33);
+      },180);
+    };
+    const focus=()=>{if(button.matches(":focus-visible"))start();};
+    button.addEventListener("mouseenter",start);
+    button.addEventListener("mouseleave",stop);
+    button.addEventListener("focus",focus);
+    button.addEventListener("blur",stop);
+    reduced.addEventListener("change",stop);
+    if(button.matches(":hover, :focus-visible"))start();
+    return ()=>{
+      stop();
+      button.removeEventListener("mouseenter",start);
+      button.removeEventListener("mouseleave",stop);
+      button.removeEventListener("focus",focus);
+      button.removeEventListener("blur",stop);
+      reduced.removeEventListener("change",stop);
+    };
+  },[visible,preview]);
+  return <div className="library-cover" ref={ref} aria-hidden="true" data-running={frame!==null}>
+    {preview&&visible?<MotionPlayer motion={preview.motion} time={frame??posterTime(preview.item,preview.motion.duration/1e6)} playing={frame!==null} rate={1}/>:<div className="library-cover-fallback"><svg viewBox="0 0 40 40" width="36" height="36" fill="none" stroke="currentColor" strokeWidth="1.4">{item?.kind==="instruction"?<><path d="M10 7h20v26H10zM15 14h10M15 20h10M15 26h6"/></>:<><rect x="5" y="8" width="30" height="24" rx="3"/><path d="m17 15 9 5-9 5z"/></>}</svg><span>{failed?(item?.kind==="style"?"Style guide":"Collection"):visual?"Preparing preview…":item?.kind==="instruction"?"Written method":item?.kind==="material"?"Supporting file":"Source files"}</span></div>}
   </div>;
 }
 export function GraphicDetail({item,project,start,trackId,onAdded,onFile,previewOnly}:{previewOnly?:boolean;item:LibraryItem;project:Project|null;start:number;trackId:string;onAdded:(state:any)=>void;onFile:(path:string)=>void}) {
   const [preview,setPreview]=useState<Preview|null>(null),[error,setError]=useState(""),[attempt,setAttempt]=useState(0),[busy,setBusy]=useState(false);
   const [time,setTime]=useState(0),[playing,setPlaying]=useState(false),[fit,setFit]=useState(false),[status,setStatus]=useState<PreviewStatus>({kind:"loading",retained:false});
-  useEffect(()=>{let live=true;setPreview(null);setError("");setPlaying(false);setStatus({kind:"loading",retained:false});window.nami.call("libraryGraphicPreview",{id:item.id}).then(v=>{if(live){setPreview(v);setTime(Math.min(1,v.motion.duration/1e6-1/30));}}).catch(e=>{if(live)setError(errorText(e));});return()=>{live=false;};},[item.id,attempt]);
+  useEffect(()=>{let live=true;setPreview(null);setError("");setPlaying(false);setStatus({kind:"loading",retained:false});window.nami.call("libraryGraphicPreview",{id:item.id}).then(v=>{if(live){setPreview(v);setTime(posterTime(item,v.motion.duration/1e6));}}).catch(e=>{if(live)setError(errorText(e));});return()=>{live=false;};},[item.id,attempt]);
   const motion=preview?.motion,duration=motion?motion.duration/1e6:0;
   useEffect(()=>{
     if(!playing||!duration)return;
@@ -52,7 +93,7 @@ export function GraphicDetail({item,project,start,trackId,onAdded,onFile,preview
   const player = (
     <div className="library-preview-column"><div className="library-stage">{motion?<MotionPlayer key={attempt} motion={motion} time={time} playing={playing} rate={1} onStatus={setStatus}/>:<p>{error?"Preview unavailable":"Preparing animation…"}</p>}</div>
       <div className="library-playback"><button disabled={!motion||status.kind!=="ready"||busy} onClick={()=>{if(!playing&&time>=duration-1/30)setTime(0);setPlaying(v=>!v);}}>{playing?"Pause":"Play"}</button><input aria-label="Preview time" type="range" min={0} max={Math.max(0,duration-1/30)} step={1/30} value={time} disabled={!motion} onChange={e=>{setPlaying(false);setTime(Number(e.target.value));}}/><span>{time.toFixed(1)} / {duration.toFixed(1)}s</span></div>
-      <p className="library-preview-meta">{dimensions}{motion?` · ${(motion.duration/1e6).toFixed(1)} seconds`:""} · Silent preview</p>
+      {!previewOnly&&<p className="library-preview-meta">{dimensions}{motion?` · ${(motion.duration/1e6).toFixed(1)} seconds`:""} · Silent preview</p>}
       {!previewOnly&&<button onClick={()=>onFile(item.path)}>Source and dependencies</button>}
     </div>
   );

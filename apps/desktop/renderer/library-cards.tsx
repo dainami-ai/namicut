@@ -125,13 +125,13 @@ export function Waveform({item}:{item:LibraryItem}) {
 export function ItemCard({item,open,book,collection}:{collection?:string;item:LibraryItem;open:()=>void;book:ReturnType<typeof useFavorites>}){
   const skill=item.kind==="instruction",audio=isAudio(item);
   const builtins:Record<string,string>={"first-cut":"Transcribe and clean up takes","story-direction":"Plan what viewers need to see","quality-review":"Check the finished edit"};
-  const display=collection||(item.rootId==="builtin"&&builtins[item.itemId])||item.description||(item.kind==="graphic"&&item.width?item.width+" × "+item.height:item.compatibility);
-  return <article className={"lib-card"+(skill?" lib-skill":"")}>
+  const display=audio?"":collection||(item.rootId==="builtin"&&builtins[item.itemId])||(skill?item.description:"");
+  return <article data-aspect={item.aspect} className={"lib-card"+(skill?" lib-skill":"")}>
     {audio&&<Waveform item={item}/>}
     <button className="lib-open" data-item={item.id} onClick={open} aria-label={item.name}>
       {skill?<span className="lib-glyph"><LibraryIcon name={item.itemId}/></span>:
         audio?null:item.kind==="material"&&/\.(png|jpe?g|webp)$/i.test(item.path)?<ImageCover item={item}/>:<LibraryCover item={item}/>}
-      <span className="lib-caption"><strong>{item.name}</strong><span title={display}>{display}</span></span>
+      <span className="lib-caption"><strong>{item.name}</strong>{display&&display!==item.name&&<span title={display}>{display}</span>}</span>
     </button>
     <Favorite id={item.id} name={item.name} book={book}/>
   </article>;
