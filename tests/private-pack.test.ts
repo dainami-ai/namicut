@@ -9,7 +9,7 @@ import path from "node:path";
 import { graphicPreferences, styleLessons } from "../packages/motion/style-prefs";
 import { ProjectStore } from "../packages/project-core/store";
 import { ticks, type Command } from "../packages/project-core";
-import { loadSourcePackage } from "../packages/motion/source-package";
+import { loadSourcePackage, pinProjectImages } from "../packages/motion/source-package";
 import { draftPack, readPrivatePack } from "../packages/motion/private-pack";
 import { applyWalkthrough, prepareWalkthrough, type Binding } from "../packages/motion/walkthrough";
 import { bundledSkills, listLibrary, privatePackDirectory } from "../packages/motion/catalogue";
@@ -351,4 +351,98 @@ test("private walkthrough draft, second recording, selective update and offline 
     assert.equal(g.motion.parameters.label,"Example");
     assert.equal(g.motion.parameters.accent,"#0088cc");
   }
+});
+
+test("private styles package inline designs without instance copy and retain off-timeline choices", async t => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),"reuse-")));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const store = new ProjectStore();
+  await store.setWorkspace(root);
+  await store.create("Original");
+  const commit = (command:Command) => store.commit(command,store.project!.revision);
+  const vars = [{id:"left",type:"string",default:"Before"},{id:"right",type:"string",default:"After"},
+    {id:"accent",type:"color",default:"#123456"}];
+  const html = (body:string, inputs=vars) => `<html data-composition-variables='${JSON.stringify(inputs)}'><body><main data-composition-id="main" data-duration="3">${body}</main><script>window.__timelines={main:{seek(){}}}</script></body></html>`;
+  async function inline(source:string, parameters:Record<string,string> = {}) {
+    const id = "m"+store.project!.revision;
+    await commit({type:"motion",start:ticks(3*store.project!.clips.length),motion:{
+      id,name:"Local",engine:"hyperframes/1",duration:ticks(3),revision:1,source,parameters}});
+    return store.project!.clips.find(c=>c.motionId===id)!.id;
+  }
+  const choice = (clipId:string,name="Pair")=>({clipId,name,kind:"scene" as const,when:"Show both items"});
+  const spec = {name:"Reusable",look:"Warm tones",workflow:"Compare two items.",purpose:"Small tutorials"};
+  const request = (components:ReturnType<typeof choice>[])=>({revision:store.project!.revision,spec:{...spec,components}});
+  for (const [src,error] of [
+    [html('<img src="missing.png">'),/missing|access|not found/i],
+    [html('<img src="https://example.org/icon.svg">'),/remote/i],
+    [html('<video src="data:video/mp4;base64,AA=="></video>'),/embedded|footage/i],
+    [html('<img src="nami-media:private">'),/local|resource/i],
+    [html('<img src="../other.png">'),/escapes|access/i],
+    [html("").replace(',"default":"Before"', ''),/neutral default/],
+    ["<html><body></body></html>",/composition-id/]
+  ] as const) {
+    const bad = request([choice(await inline(src))]);
+    await assert.rejects(authorPack(store,bad),error);
+  }
+  const input = path.join(root,"art");
+  await fs.mkdir(input);
+  const entry = path.join(input,"print.html");
+  await fs.writeFile(entry,html('<img src="materials/brand.svg">',[{id:"picture",type:"image",default:"sample.svg"}]));
+  await fs.mkdir(path.join(input,"materials"));
+  for(const file of ["sample.svg","materials/brand.svg","private.svg"]) await fs.writeFile(path.join(input,file),"<svg/>");
+  const print = await loadSourcePackage({entry,projectRoot:input,destination:store.directory,roots:[{id:"art",name:"Art",path:input}]});
+  const replacementId = "29aa2d18-1c17-4c7e-9105-2f472663aeca";
+  const pinned = await pinProjectImages(print,{picture:"asset:"+replacementId},store.directory,
+    async()=>({file:path.join(input,"private.svg"),kind:"image"}));
+  await commit({type:"motion",start:ticks(3*store.project!.clips.length),motion:{...pinned.motion,parameters:pinned.parameters}});
+  const poster = choice(store.project!.clips.find(c=>c.motionId===print.id)!.id);
+  const preview = await authorPack(store,request([poster]));
+  assert.ok("choices" in preview);
+  assert.deepEqual(preview.choices[0].files.sort(),["source/materials/brand.svg","source/print.html","source/sample.svg"]);
+  assert.deepEqual(preview.choices[0].defaults,{picture:"source/sample.svg"});
+  const pair = choice(await inline(html(""),{left:"Confidential",accent:"#ee6600"}));
+  const stale = request([pair]);
+  const first = await authorPack(store,stale);
+  const art = {...choice(await inline(html('<svg viewBox="0 0 1 1"></svg>',[])),"Wipe"),kind:"transition" as const,when:"Change topics"};
+  await assert.rejects(authorPack(store,{...stale,digest:first.review},true),/Project changed/);
+  await fs.mkdir(path.join(store.directory,"media"),{recursive:true});
+  await fs.writeFile(path.join(store.directory,"media/tap.wav"),"fixture");
+  await commit({type:"import",takeId:"tap",assets:[{id:"tap",takeId:"tap",name:"Tap",kind:"audio",duration:ticks(1),hasAudio:true,path:"media/tap.wav"}]});
+  const original = store.snapshot()!;
+  const initial = {revision:original.revision,spec:{...spec,components:[pair,art],sounds:[{name:"Tap",assetId:"tap",when:"On entry"}]}};
+  const draft = await authorPack(store,initial);
+  assert.ok("choices" in draft);
+  assert.deepEqual(draft.choices[0].defaults,{left:"Before",right:"After",accent:"#ee6600"});
+  assert.deepEqual(draft.choices[0].controls.map(c=>c.id),["left","right","accent"]);
+  assert.equal(draft.choices[1].sourceOnly,true);
+  assert.equal(draft.choices[1].embeddedArt,true);
+  assert.doesNotMatch(JSON.stringify(draft),/Confidential/);
+  assert.deepEqual(store.snapshot(),original);
+  assert.equal((await listLibrary(root,{kind:"style",query:"Reusable"})).items.length,0);
+  assert.ok(!(await fs.readdir(path.join(root,".nami-editor"))).some(p=>p.startsWith(".namicut-draft-")));
+  const saved = await authorPack(store,{...initial,digest:draft.review},true);
+  assert.deepEqual(store.snapshot(),original);
+  await store.create("Second");
+  const replacement = choice(await inline(html("Updated")));
+  const changed = {revision:store.project!.revision,spec:{...spec,purpose:undefined,previousStyleId:saved.id,components:[replacement]}};
+  const next = await authorPack(store,changed);
+  assert.ok("choices" in next);
+  assert.deepEqual(next.retainedSounds,["Tap"]);
+  assert.equal(next.purpose,spec.purpose);
+  assert.deepEqual(next.choices.map(c=>[c.name,c.retained,c.kind,c.when]),[["Pair",false,"scene",pair.when],["Wipe",true,"transition",art.when]]);
+  const updated = await authorPack(store,{...changed,digest:next.review},true);
+  const newer = await readLibraryStyle(root,updated.id);
+  assert.equal(newer.sounds.length,1);
+  assert.equal(newer.sounds[0].group,"On entry");
+  assert.equal(newer.pack!.members.length,3);
+  const pin = await pinLibraryStyle(root,updated.id,store.directory,{expectedDigest:newer.digest});
+  await fs.rename(await privatePackDirectory(root),path.join(root,"offline"));
+  for(const m of pin.pack!.members.filter(m=>m.kind==="graphic")){
+    const {motion} = await loadLibraryGraphic(root,m.id,store.directory,pin,store.directory);
+    assert.equal(motion.duration,ticks(3));
+    if(m.name==="Pair") assert.match(motion.source,/Updated/);
+    else assert.match(motion.source,/svg/);
+  }
+  await store.open(original.id);
+  assert.deepEqual(store.snapshot(),original);
 });
