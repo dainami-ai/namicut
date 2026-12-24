@@ -1,0 +1,4 @@
+interface:
+  display_name: "NamiCut Browser Demo"
+  short_description: "Edit and revise an authorized browser recording"
+  default_prompt: "Use $namicut-demo to turn this recorded workflow into a clear, editable product demo."

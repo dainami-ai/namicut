@@ -149,6 +149,9 @@ export async function planZoomPiece(o: {
   const main: string[] = [], cursorCmds: string[] = [], ringCmds: string[] = [];
   let prev = "", prevC = "", prevR = "", prevCP = "", prevRP = "";
   const OFF = -100000;
+  // A single-frame preview may finish before the first sendcmd reaches overlay.
+  // Seed the filters with the evaluated first sample, just like the zoom crop.
+  let cursorStart = "", ringStart = "", cursorCell = "0:0", ringCell = "0:0";
   for (let i = 0; i < crops.length; i++) {
     const k = first + i, c = crops[i], cmds: string[] = [];
     const geometry = `${c.w},${c.h},${c.x},${c.y}`;
@@ -167,6 +170,12 @@ export async function planZoomPiece(o: {
       if (rp !== prevRP) cmds.push(`overlay@zro{TAG} x ${rp.split(",")[0]}`, `overlay@zro{TAG} y ${rp.split(",")[1]}`);
       prevRP = rp;
       const rc = rcell ? `${rcell.x},${rcell.y}` : prevR;
+      if (i === 0) {
+        cursorStart = cp.replace(",", ":y=");
+        ringStart = rp.replace(",", ":y=");
+        if (cell) cursorCell = `${cell.x}:${cell.y}`;
+        if (rcell) ringCell = `${rcell.x}:${rcell.y}`;
+      }
       if (rc !== prevR) ringCmds.push(`${at(k)} crop@zr{TAG} x ${rc.split(",")[0]}, crop@zr{TAG} y ${rc.split(",")[1]};`);
       prevR = rc;
     }
@@ -194,10 +203,10 @@ export async function planZoomPiece(o: {
       if (atlas && atlasInput !== undefined) {
         out.push(
           `[${atlasInput}:v]settb=1/${fps},loop=loop=${frames + 2}:size=1,setpts=N+${Math.max(0, first - 1)},split=2[zat${tag}][zbt${tag}]`,
-          `[zat${tag}]${files.cursor}crop@zc${tag}=${atlas.cursorSize}:${atlas.cursorSize}:0:0[zcs${tag}]`,
-          `[zbt${tag}]${files.ring}crop@zr${tag}=${atlas.ringSize}:${atlas.ringSize}:0:0[zrs${tag}]`,
-          `[${label}][zrs${tag}]overlay@zro${tag}=x=${OFF}:y=${OFF}:eof_action=pass:repeatlast=1[zring${tag}]`,
-          `[zring${tag}][zcs${tag}]overlay@zco${tag}=x=${OFF}:y=${OFF}:eof_action=pass:repeatlast=1[zcur${tag}]`,
+          `[zat${tag}]${files.cursor}crop@zc${tag}=${atlas.cursorSize}:${atlas.cursorSize}:${cursorCell}[zcs${tag}]`,
+          `[zbt${tag}]${files.ring}crop@zr${tag}=${atlas.ringSize}:${atlas.ringSize}:${ringCell}[zrs${tag}]`,
+          `[${label}][zrs${tag}]overlay@zro${tag}=x=${ringStart}:eof_action=pass:repeatlast=1[zring${tag}]`,
+          `[zring${tag}][zcs${tag}]overlay@zco${tag}=x=${cursorStart}:eof_action=pass:repeatlast=1[zcur${tag}]`,
         );
         label = `zcur${tag}`;
       }

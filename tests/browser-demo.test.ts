@@ -10,6 +10,7 @@ import {
   demoLookCommands,
   type DemoInput,
 } from "../packages/project-core/browser-demo";
+import { applyDemo, inspectDemo } from "../apps/desktop/agent-demo";
 import { buildTrack, cursorAt, DEFAULT_CURSOR_STYLE } from "../packages/project-core/cursor-data";
 import { autoZoomCandidates, zoomStateAt } from "../packages/project-core/zooms";
 
@@ -244,4 +245,30 @@ test("an accepted focus plan only regenerates its own interval and protects stra
   assert.match(demoFocus(p, "screen", 0, { hold: 3 * M }).reason, /overlapping/);
   p.tracks.find((t) => t.id === "video")!.hidden = true;
   assert.equal(demoActions(p, "screen").rows.length, 0);
+});
+
+test("demo requests replan reviewed edits from current measured inputs only", () => {
+  const p = imported(),
+    clipId = p.clips[0].id,
+    revision = p.revision;
+  const query = { revision, action: "focus" as const, assetId: "screen", clipId, index: 0, resultIndex: 1 };
+  const preview = inspectDemo(p, query);
+  assert.ok(preview.command);
+  const edit = applyDemo(p, preview.command);
+  assert.equal(edit.type, "zoomAuto");
+  assert.equal(change(p, edit).zooms!.length, 2);
+  assert.throws(() => applyDemo(change(p, edit), preview.command!), /changed/);
+  assert.throws(() =>
+    applyDemo(p, { type: "demoApply", plan: { ...query, action: "actions", resultIndex: undefined } }),
+  );
+  assert.throws(() => inspectDemo(p, { ...query, margin: 1 }));
+  assert.throws(() => inspectDemo(p, { ...query, level: 9 }));
+  assert.throws(() => inspectDemo(p, { ...query, clipId: undefined, script: "foo" } as any));
+  const pace = inspectDemo(p, { revision, action: "pace", clipId, idle: [{ start: 6 * M, end: 12 * M }] });
+  assert.ok(pace.command);
+  assert.equal(applyDemo(p, pace.command).type, "batch");
+  const q = imported(p, "spare");
+  const replace = inspectDemo(q, { revision: q.revision, action: "replace", clipId, assetId: "spare" });
+  assert.ok(replace.command);
+  assert.equal(change(q, applyDemo(q, replace.command)).clips[0].assetId, "spare");
 });

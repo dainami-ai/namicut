@@ -9,6 +9,7 @@ import { visualCheck, pictureFix, subjectBackground } from "./visual-check";
 import { matchShots } from "./colour-match";
 import { inspectPicture, originalPicture } from "../../packages/export/original-picture";
 import { operationScope } from "../../packages/project-core/operation-scope";
+import { applyDemo, inspectDemo, importDemo, type DemoApply } from "./agent-demo";
 import { inputRoots, sourceFolder, jobReceipt, projectResult, editDetails, ownsExport } from "./agent-production";
 import { permitsMethod } from "../../packages/mcp/roles";
 import { FileDrags, stageFile, type DragSource } from "./file-drag";
@@ -1719,7 +1720,7 @@ async function deliveryDestination(store: ProjectStore, file: string) {
       );
   return target;
 }
-type EditRequest = Command
+type EditRequest = Command | DemoApply
   | ({ type: "trackMask" } & Parameters<typeof trackMask>[2])
   | ({ type: "pictureFix" } & Parameters<typeof pictureFix>[2])
   | ({ type: "gradeMatch" } & Parameters<typeof matchShots>[2])
@@ -1736,6 +1737,7 @@ async function prepareEdit(view: ProjectStore, revision: number, request: EditRe
   };
   let command: Command;
   switch (request?.type) {
+    case "demoApply": return applyDemo(current(), request);
     case "trackMask": command = await slots.run(() => trackMask(view, revision, request)); break;
     case "pictureFix": command = await slots.run(() => pictureFix(view, revision, request)); break;
     case "gradeMatch": command = await slots.run(() => matchShots(view, revision, request)); break;
@@ -3262,6 +3264,10 @@ async function dispatch(
       return a.client === "cli" ? agentCommand() : setupText(a.client, c);
     }
     case "state":
+      if (agent && a.demo !== undefined) {
+        if (!store.project || a.detail !== undefined) throw Error("Open a project and request demo separately.");
+        return inspectDemo(store.project, a.demo);
+      }
       return {...state(store), assetRoots: store.root ? await assetRoots(store.root) : [],
         // Agents see the same buckets as Media: Film, Materials (used or not, who added them), app files unlisted.
         ...(agent && store.project ? { media: await materials.summary(store).catch(() => undefined) } : {})};
@@ -3627,6 +3633,7 @@ async function dispatch(
       return state(store);
     case "import": {
       ensureIdle(store, agent);
+      if (agent && a.browser !== undefined) return importDemo(store, a);
       if(a.mode!==undefined && !["copy","linked"].includes(a.mode))throw new Error("Import mode must be copy or linked");
       let files = a.files;
       if (!agent && !files) {
@@ -5020,6 +5027,8 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         target: p && includesProject(grant, p.id) ? { id: p.id, name: p.name, revision: p.revision } : null,
         next: "Use editor_projects, then editor_open with an approved ID. Read editor_state before editing." };
     }
+    if (name === "editor_guide" && grant.role === "full" && a.topic === "browser-demos")
+      return { guide: guide(a.topic), access };
     if (name === "editor_guide") return { guide: "Choose a video with editor_projects and editor_open. Read editor_state for the revision. Times are in microseconds. Use editor_discover for your permitted tools." +
       (grant.role !== "viewer" ? " " + teamGuide : "") +
       (grant.role === "full" ? " Use copy imports from media/ or, when shared, source/clip.mp4. Export to the project’s exports folder. Posting requires separate access and review." : "") +
@@ -5105,6 +5114,9 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
           motions: p.motions.map(({ id, name, duration }) => ({ id, name, duration })),
         } : {}),
         clips: p.clips.map(({ id, trackId, start, duration, assetId }) => ({ id, trackId, start, duration, assetId })),
+        ...(grant.role === "editor" && p.zooms?.length ? {
+          zooms: p.zooms.map(({ id, assetId, start, end, level }) => ({ id, assetId, start, end, level })),
+        } : {}),
         tracks: p.tracks.map(({ id, name }) => ({ id, name })) };
     };
     if (name === "editor_open" || name === "editor_state") {
@@ -5116,6 +5128,10 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
           return { ...agents.identity(member), lead: r.id === agents.team(team.code)?.lead,
             area: agents.area(member), state: member.state };
         }) : [];
+      if (name === "editor_state" && a.demo !== undefined) {
+        if (grant.role !== "full" || a.detail !== undefined) return reject();
+        return inspectDemo(s.project, a.demo);
+      }
       const detail = name === "editor_state" && grant.role === "full" && a.detail !== undefined
         ? editDetails(s.project, a.detail) : undefined;
       return { project: { ...snapshot(), ...(detail && { detail }) }, access, team: team ?? null, onThisVideo };
@@ -5232,6 +5248,8 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         }
         const ids = s.changesFor(callId);
         const receipt = ids.length ? { changeId: ids.at(-1), changeIds: ids, revision: s.project.revision } : {};
+        if (method === "import" && args.browser !== undefined)
+          return { ...projectResult(result), ...receipt, project: snapshot() };
         if (["import","motion","motionRefresh","transcriptImport"].includes(method) && !result?.needsChoice)
           return { project: snapshot(), ...receipt };
         if (method === "replaceMedia" && !a.dryRun && !result?.needsChoice) return { project: snapshot(), ...receipt };

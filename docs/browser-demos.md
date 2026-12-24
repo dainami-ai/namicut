@@ -1,6 +1,8 @@
 # Editing a browser recording
 
-Internal project engine API. The caller supplies the browser and checks the active project grant. These functions provide no browser control, account access, screen capture permission or public tool registration.
+For MCP or the CLI, follow the [demo editing skill](mcp/skills/namicut-demo/SKILL.md) and read the installed `editor_guide` topic `browser-demos`. Full users can supply an approved JSON file alongside a video. The desktop host validates the path and size and forwards the contents to the engine. It recomputes each plan before applying it at the reviewed revision.
+
+The sections below describe the internal project API. The caller supplies the browser and checks the active project grant. Browser control, account access and screen capture permission stay separate.
 
 ## Import
 

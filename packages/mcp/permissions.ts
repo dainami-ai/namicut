@@ -55,7 +55,7 @@ const productionSingle = new Set<string>([
   "zoomApplyAll", "screenLook", "separateAudio", "link", "overlayTrack", "comment", "resolve",
   "scene", "moveScene", "sceneRemove", "useTake", "takeRename", "takeArchive", "moveTake", "takeEditReset",
 ] satisfies Command["type"][]);
-const preparedEdit = new Set<string>(["pictureFix", "gradeMatch", "trackMask", "cutTransition", "subjectBackground", "zoomAuto"]);
+const preparedEdit = new Set<string>(["demoApply", "pictureFix", "gradeMatch", "trackMask", "cutTransition", "subjectBackground", "zoomAuto"]);
 export function editCommands(full: boolean) {
   return { single: [...single, ...(full ? [...productionSingle, ...preparedEdit] : [])], batchable: [...batch, ...(full ? productionBatch : [])] };
 }
@@ -90,7 +90,7 @@ const rules: Record<string, Rule> = {
   quality: (_, full) => full ? view : denied(),
   visualCheck: (_, full) => full ? view : denied(),
   create: need("workspace", "edit"),
-  state: (a, full) => full || a.detail === undefined ? view : denied(), pointer: view, show: denied, showBeside: denied,
+  state: (a, full) => full || (a.detail === undefined && a.demo === undefined) ? view : denied(), pointer: view, show: denied, showBeside: denied,
   libraryList: need("workspace", "library"), libraryItem: need("workspace", "library"),
   projectContext: view, selectGuidance: need("project", "edit", "library"),
   stylePrefs(a) {

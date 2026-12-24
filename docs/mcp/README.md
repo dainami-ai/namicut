@@ -6,6 +6,14 @@ in NamiCut. Match the setup reference for a manual connection. Pick existing
 projects or create one. **Create project** selects only the new project.
 **All current and future projects** also includes videos created later.
 
+## Browser demos
+
+Use the [demo editing skill](skills/namicut-demo/SKILL.md) with the installed
+`editor_guide` topic `browser-demos`. Full access can import a recording and
+optional measured events from an approved folder, plan focus, pace and retakes,
+then apply a reviewed command. An Editor can revise existing zooms. The agent
+needs separate permission and a browser provider to record a page.
+
 ## Choose access once
 
 - **Viewer** has 9 tools to inspect a project, its words, frames and sound.

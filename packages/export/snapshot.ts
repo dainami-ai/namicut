@@ -56,6 +56,17 @@ export async function planSnapshot(
     a.path = target;
     delete a.linked;
   }
+  // Browser pointers are separate from the video. Pin only the used takes, under
+  // generated names, so frame checks, previews and exports all see the same path.
+  for (const [index, take] of p.takes.entries()) {
+    const capture = take.capture;
+    if (capture?.clock !== "browser" || !capture.cursor || !capture.sources.some(s => used.has(s.assetId))) continue;
+    const relative = capture.cursor.path;
+    if (!/^media\/[a-zA-Z0-9_-]+\.cursor\.json$/.test(relative)) throw new Error("Invalid browser pointer file");
+    const target = `pointers/${index}.cursor.json`;
+    await pin(await confined(dir, path.resolve(dir, relative)), target);
+    capture.cursor.path = target;
+  }
   const motionIds = new Set(clips.map((c) => c.motionId));
   for (const m of p.motions.filter((m) => motionIds.has(m.id)))
     if (m.package)

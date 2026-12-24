@@ -143,7 +143,7 @@ Record the current composed result for a saved review note, drawn in the backgro
 
 **Viewer** · projects
 
-Read the current timeline. For editable IDs and safe settings, send detail with the current revision and clipIds or zero-based captionOffset and gradeOffset. Each page has up to 50 entries.
+Read the current timeline. For editable IDs and safe settings, send detail with the current revision and clipIds or zero-based captionOffset and gradeOffset. Each page has up to 50 entries. Send demo {action,revision,...} alone for browser actions or focus, pace and replace plans.
 
 ```json
 {}
@@ -187,7 +187,7 @@ Pin this session to a project from editor_projects. Later project tools target i
 
 **Full access** · sources
 
-Copy from source/clip.mp4 or the project's media folder. Set start in microseconds to place a clip. Linked imports are disabled.
+Copy from source/clip.mp4 or the project's media folder. Set start in microseconds to place a clip. Linked imports are disabled. For a browser demo use one video and browser {id,eventsFile?,insert?} without start or trackId. See editor_guide topic browser-demos.
 
 ```json
 {

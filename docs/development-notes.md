@@ -5,7 +5,7 @@ Detailed feature notes, limits and history for people working on the code. The s
 
 ## Browser demo engine
 
-[Import and edit a browser recording](browser-demos.md) through a scoped project session. This internal API supports a single page at constant dimensions. The caller supplies the video and any timed events, checks the result on screen, and confirms which waits can be removed. A retake replaces one split clip with an unused take. Different lengths require explicit fitting and ambiguous speech or timing changes require review. Public agent tools and an integrated browser recorder are outside this API.
+[Import and edit a browser recording](browser-demos.md) through a scoped project session. This internal API supports a single page at constant dimensions. The caller supplies the video and any timed events, checks the result on screen, and confirms which waits can be removed. A retake replaces one split clip with an unused take. Different lengths require explicit fitting and ambiguous speech or timing changes require review. MCP and CLI clients can use the [demo editing workflow](mcp/skills/namicut-demo/SKILL.md) on supplied recordings. Recording itself requires an external browser provider.
 
 The internal [browser demo guide](browser-demos.md#coordinate-recordings) describes job ownership, cancellation, queue state and same-project retries. This is a host adapter API. An existing browser provider captures the page. The desktop app does not start new browsers or expose these jobs to agent tools on startup. Resource pressure must be signalled by the host. Frame buffering inside an external encoder and recovery after a host process crash remain provider responsibilities.
 

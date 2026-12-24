@@ -9,6 +9,8 @@ import { ProjectStore, binary } from "../packages/project-core/store";
 import { recordChange } from "../packages/project-core/change-log";
 import { operationScope } from "../packages/project-core/operation-scope";
 import { autoZoomFor, loadCursorTracks } from "../packages/project-core/cursor-file";
+import { planSnapshot } from "../packages/export/snapshot";
+import { syncFrameRoot } from "../packages/export/frame";
 import { demoActions, planDemoPace } from "../packages/project-core/browser-demo";
 
 test("browser import checks grants, identity and revision before one reversible registration", async (t) => {
@@ -110,6 +112,18 @@ test("browser import checks grants, identity and revision before one reversible 
   assert.equal((await autoZoomFor(v.project, v.directory, [plain.assetId])).length, 0);
   assert.equal((await v.importBrowserTake({ ...req, revision: 4, requestId: "spare", insert: false })).revision, 5);
   assert.equal(v.project.clips.length, 2);
+  // The isolated renderer must see the same pointer as the editor. Leave unused takes behind.
+  const snapshot = await planSnapshot(v.project, v.directory, [], { start: 0, end: 2_000_000 });
+  const renderDir = path.join(root, "render");
+  assert.equal(snapshot.files.filter((file) => file.target.endsWith(".cursor.json")).length, 1);
+  await syncFrameRoot(renderDir, snapshot.project, snapshot.files);
+  const tracks = await loadCursorTracks(snapshot.project, renderDir);
+  assert.equal(tracks.length, 1);
+  assert.deepEqual(tracks[0], (await loadCursorTracks(v.project, v.directory))[0]);
+  assert.ok(v.project.takes[0].capture!.cursor!.path.startsWith("media/"));
+  const escaped = structuredClone(v.project);
+  escaped.takes[0].capture!.cursor!.path = "../private.json";
+  await assert.rejects(planSnapshot(escaped, v.directory, [], { start: 0, end: 2_000_000 }), /pointer/);
   const timing = planDemoPace(v.project, v.project.clips[0].id, [{ start: 4_000_000, end: 16_000_000 }]);
   assert.ok(timing.command);
   // Wire the desktop change log. The plain history stack only lives in this session.

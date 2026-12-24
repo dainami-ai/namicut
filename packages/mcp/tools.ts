@@ -15,6 +15,18 @@ export const schema = (
 export const string = { type: "string" },
   number = { type: "integer" };
 const timeUs = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
+const demoSpans = { type: "array", maxItems: 200, items: schema({ start: timeUs, end: timeUs }, ["start", "end"]) };
+export const demoSchema = schema({
+  action: { enum: ["actions", "focus", "pace", "replace"] }, revision: timeUs, assetId: string, clipId: string,
+  index: timeUs, offset: timeUs, limit: { ...number, minimum: 1, maximum: 100 }, resultIndex: timeUs,
+  level: { type: "number", minimum: 1.1, maximum: 4 }, lead: timeUs, hold: timeUs,
+  idle: demoSpans, protect: demoSpans, margin: timeUs, fit: { type: "boolean" },
+}, ["action", "revision"]);
+export const browserSchema = schema({
+  id: { ...string, pattern: "^[a-zA-Z0-9_-]{1,128}$", description: "Stable recording ID for retries across reconnects" },
+  eventsFile: { ...string, description: "Optional approved .json with measured browser events, up to 8 MB" },
+  insert: { type: "boolean", description: "Append a screen take by default. False keeps a spare for a retake." },
+}, ["id"]);
 const sourceSpan = { startUs: timeUs, endUs: timeUs };
 const firstCutOptions = schema({
   maxPauseUs: timeUs, targetPauseUs: timeUs, sectionDurationUs: { ...timeUs, minimum: 1 },
@@ -46,7 +58,7 @@ const BASE_TOOLS = [
       name: "editor_state",
       description:
         "Read the selected workspace, current project, revision and capabilities before editing.",
-      inputSchema: schema({}),
+      inputSchema: schema({ demo: demoSchema }),
     },
     {
       name: "editor_projects",
@@ -67,9 +79,9 @@ const BASE_TOOLS = [
     {
       name: "editor_import",
       description:
-        "Copy media from the selected workspace or user-approved asset folders into the current project's media. Without start it adds no clip: place it later with editor_edit insert {assetId,start,in?,duration?}. With start (timeline microseconds) it also places exactly one clip per file there (trackId camera|video for a standalone video). Requires current revision.",
+        "Copy media from the selected workspace or user-approved asset folders into the current project's media. Without start it adds no clip: place it later with editor_edit insert {assetId,start,in?,duration?}. With start (timeline microseconds) it also places exactly one clip per file there (trackId camera|video for a standalone video). Requires current revision. For a browser demo pass one video and browser {id,eventsFile?,insert?} without start or trackId. See editor_guide topic browser-demos.",
       inputSchema: schema(
-        { files: { type: "array", items: string }, revision: number, mode:{enum:["copy","linked"]}, start: number, trackId: { enum: ["video", "camera"] } },
+        { browser: browserSchema, files: { type: "array", items: string }, revision: number, mode:{enum:["copy","linked"]}, start: number, trackId: { enum: ["video", "camera"] } },
         ["files", "revision"],
       ),
     },
@@ -325,7 +337,7 @@ const summary = {
 };
 const DESCRIPTIONS: Record<string, string> = {
   editor_state:
-    "Read the workspace, the project this session is pinned to (or projectId), its revision and capabilities before editing. Also reports the project the user is looking at; you never need to follow it.",
+    "Read the workspace, the project this session is pinned to (or projectId), its revision and capabilities before editing. Also reports the project the user is looking at; you never need to follow it. Send demo {action,revision,...} for browser actions or a focus, pace or replace plan.",
   editor_projects: "List projects in the user-selected workspace, with which one the user is looking at and which agents are editing each.",
   editor_create: "Create a new video project with name only and pin this session to it. Set width, height and fps afterwards with the canvas command. Does not change the user's screen.",
   editor_frame:
