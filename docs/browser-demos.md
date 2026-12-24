@@ -37,3 +37,13 @@ Use the pure helpers in `packages/project-core/browser-demo.ts`. Inspect plans b
 5. Supply copied values from an authorized screen look or choose local values. Apply the two `demoLookCommands` edits in order, using the new revision for the second. They are separate undo steps. Zoom defaults affect future proposals. Update individual existing blocks only where intended.
 
 For a tutorial try steady follow, 1.4×, a 40 px cursor, a ring and 2.5 seconds to read the result. For a launch cut use the same take with snappy follow, 1.8× detail shots, a 32 px cursor and shorter confirmed idle gaps. Widen for controls and results far apart. Preserve shot overrides. Check text readability at delivery size.
+
+## Coordinate recordings
+
+Use one `BrowserCaptureQueue` from `packages/project-core/browser-capture.ts` per trusted host. Supply a private scratch directory. The default is one active job. Only select two on a configuration qualified for concurrent capture. Call `setConstrained(true)` on resource pressure to admit one at a time. Active jobs finish normally. Keep native desktop recording separate.
+
+- Submit a bound project session, byte limit, authorization check, abort signal and author metadata. Hold the returned job handle for the submitting caller only. Read `status()` for stage, queue position and reason. Await `result` even after cancellation.
+- Run only a trusted adapter. Launch a fresh isolated browser profile inside the job directory. Close the browser and encoder on abort and await shutdown before returning. Check access and cumulative storage with `ctx.check(bytes)` during recording. The byte limit on the finished file is also checked before import.
+- NamiCut accepts one finished file directly inside that directory. It queues no raw frames. The browser provider owns encoder backpressure, timestamps and frame loss reporting. Use the same media clock for input and output. Never infer smooth motion from frame counts.
+- Await `ctx.register(take, revision)` while the job is live. On a stale revision, inspect fresh state and decide whether to retry inside the same callback. Only one import can be pending and only one can succeed. Each take keeps the submission's project and operation scope even if another caller frees the slot.
+- Scope browser access separately from project access. The queue grants no new read roots. Do not forward an agent-selected scratch path, executable or script. Scratch files are removed on return or failure. Retain the project receipt for recovery after a successful save.
