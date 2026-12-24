@@ -31,7 +31,12 @@ const operations: Record<string, Operation> = {
   state: op("projects", ["read"], "project, revision and capabilities or a requested browser demo plan"),
   pointer: op("projects", ["read","render"], "shared selection and optional frame", {}, { selection: ["read"], frame: ["read","render"] }),
   show: op("projects", ["show"], "shown project and window status"),
+  showStyles: op("library", ["show"], "style browser, preview or shortlist and window status"),
   showBeside: op("projects", ["show"], "shown project and window status"),
+  privatePack: op("library", ["read","preferences","edit"], "walkthrough draft, saved private pack or editable placements", { action: "draft", revision },
+    { draft: ["read"], save: ["preferences"], apply: ["edit"] }),
+  graphicMatches: op("graphics", ["read"], "matches, exceptions and proposed command", { clipId: "clip-id", parameters: {} }),
+  libraryGraphicAdd: op("graphics", ["edit"], "editable graphic placement", { id: "item-id", digest: "item-digest", start: 0, revision }),
   libraryList: op("library", ["read"], "available library items and IDs"),
   libraryItem: op("library", ["read"], "item text, files and requirements", { id: "item-id" }),
   projectContext: op("library", ["read"], "selected style, instructions and materials", { projectId }),
@@ -47,12 +52,12 @@ const operations: Record<string, Operation> = {
     { dryRun: ["read"], replace: ["edit"] }),
   agentTranscription: op("sources", ["render","edit"], "local transcription queue or status", { action:"status" }, { start:["render","edit"],status:["read"] }),
   processAudio: op("sources", ["render","edit"], "local audio job, comparison or status", { action:"auto",revision,assetId }, { status:["read"] }),
-  reference: op("sources", ["read","render"], "creative reference, comparison or saved direction", {revision,assetId:"asset-id"}),
+  reference: op("sources", ["read","render"], "style or scene study, creative reference, comparison or saved direction", {revision,assetId:"asset-id"}),
   quality: op("sources", ["read","render"], "timeline and export quality review", {revision}),
   visualCheck: op("sources", ["read","render"], "source statistics or sampled export comparison", { revision,clipIds:["clip-id"] }),
   cutout: op("sources", ["render","edit"], "local job progress and optional asset", { assetId }),
   firstCut: op("timeline", ["read","edit"], "plan {assetId,revision,softBoundaries,judgementCalls,reviewNote} or apply {revision,cutsApplied,undoSteps,reportWritten,reviewStop}", { action: "plan" },
-    { plan: ["read"], apply: ["edit"] }),
+    { prepare: ["edit"], status: ["read"], plan: ["read"], apply: ["edit"] }),
   edit: op("timeline", ["edit"], "updated project with revision and change receipts", { revision, command: { type: "canvas", value: { width: 1080, height: 1080 } } }),
   history: op("timeline", ["read","edit"], "change availability or undo/redo result", { action: "status" },
     { status: ["read"], undo: ["edit"], redo: ["edit"] }),
@@ -95,7 +100,8 @@ export const CONTRACT_VERSION = 1;
 
 // A tool may have a read path even when the write path supports receipts.
 export function recordsEdit(method: string, args: Record<string, unknown>) {
-  if (method === "firstCut") return args.action === "apply";
+  if (method === "privatePack") return args.action !== "draft";
+  if (method === "firstCut") return args.action === "apply" || args.action === "prepare";
   if (["history","agentTranscription","processAudio"].includes(method)) return args.action !== "status";
   if (method === "replaceMedia") return !args.dryRun;
   return WRITE_METHODS.has(method);

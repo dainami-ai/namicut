@@ -11,12 +11,15 @@ export function Requirements({values}:{values:RequirementResult[]}) {
 export function InstructionDetail({item,project,onState,onEdit,onFile}:{item:LibraryItem;project:Project|null;onState:(v:any)=>void;onEdit:(v:any)=>void;onFile:(path:string)=>void}) {
   const [data,setData]=useState<any>(null),[error,setError]=useState(""),[busy,setBusy]=useState(false),[attempt,setAttempt]=useState(0);
   useEffect(()=>{let live=true;setData(null);setError("");window.nami.call("libraryInstruction",{id:item.id}).then(v=>{if(live)setData(v);}).catch(e=>{if(live)setError(message(e));});return()=>{live=false;};},[item.id,attempt]);
+  const [copied,setCopied]=useState(false);
   const selected=project?.library?.instructions?.find(p=>pinKey(p)===key(item));
   return <div className="instruction-detail"><div className="instruction-reading"><pre tabIndex={0} aria-label="Instruction text">{data?data.text:"Loading instructions…"}</pre><div className="library-browser-actions"><button disabled={!data||busy} onClick={()=>onEdit(data)}>Edit a copy…</button><button onClick={()=>onFile(item.contentPath||item.path)}>Source files</button></div></div><aside className="library-control-panel">
-    <button className="library-add" disabled={!project||!data||busy||selected?.ref.digest===data.digest} onClick={async()=>{if(!project||!data)return;setBusy(true);setError("");try{const instructions=[...(project.library?.instructions||[]).filter(p=>pinKey(p)!==key(item)).map(p=>({pinDigest:p.ref.digest})),{id:item.id,digest:data.digest}];onState(await window.nami.call("selectGuidance",{projectId:project.id,revision:project.revision,instructions}));}catch(e){setError(message(e));}finally{setBusy(false);}}}>{!data?"Loading…":busy?"Saving…":selected?.ref.digest===data?.digest?"Included in this video":selected?"Update saved instructions":"Include in this video"}</button>
-    <p className="library-preview-meta">Saves a copy with this video for your external agent to read.</p>
-    {data&&<Requirements values={data.checks}/>}
-    {data?.files.length>1&&<section><h4>Included files</h4><ul className="instruction-files">{data.files.filter((f:any)=>!["guide","manifest"].includes(f.role)).map((f:any)=><li key={f.path}>{f.path}</li>)}</ul></section>}
+    {project&&<><button className="library-add" disabled={!project||!data||busy||selected?.ref.digest===data.digest} onClick={async()=>{if(!project||!data)return;setBusy(true);setError("");try{const instructions=[...(project.library?.instructions||[]).filter(p=>pinKey(p)!==key(item)).map(p=>({pinDigest:p.ref.digest})),{id:item.id,digest:data.digest}];onState(await window.nami.call("selectGuidance",{projectId:project.id,revision:project.revision,instructions}));}catch(e){setError(message(e));}finally{setBusy(false);}}}>{!data?"Loading…":busy?"Saving…":selected?.ref.digest===data?.digest?"Included in this video":selected?"Update saved instructions":"Include in this video"}</button>
+    <p className="library-preview-meta">Saves a copy with this video for your external agent to read.</p></>}
+    <h4>Skill instructions</h4>
+    <button disabled={!data} onClick={async()=>{try{await navigator.clipboard.writeText(data.text);setCopied(true);}catch{setError("Copy the selected text manually.");}}}>{copied?"Copied":"Copy instructions"}</button>
+    {!!data?.checks?.length&&<Requirements values={data.checks}/>}
+    {data?.files.some((f:any)=>!["guide","manifest"].includes(f.role))&&<section><h4>Included files</h4><ul className="instruction-files">{data.files.filter((f:any)=>!["guide","manifest"].includes(f.role)).map((f:any)=><li key={f.path}>{f.path}</li>)}</ul></section>}
     {error&&<div className="library-detail-error" role="alert"><p>{error}</p><button disabled={busy} onClick={()=>setAttempt(v=>v+1)}>Retry</button></div>}
   </aside></div>;
 }
@@ -27,9 +30,17 @@ export function ProjectInstructions({project,onState}:{project:Project;onState:(
     {error&&<p role="alert">{error}</p>}
     {!context&&!error&&<p role="status">Reading saved context…</p>}
     {context&&!context.style&&!context.instructions.length&&<div className="library-empty">Choose a style or include instructions from My Library to give this video guidance.</div>}
-    {context?.style&&<details className="instruction-snapshot" open><summary><span>Style · {context.style.pin.name}</span><span>Saved copy</span></summary><pre tabIndex={0}>{context.style.text}</pre></details>}
+    {!!context?.style?.pin.lessons?.length&&<section><h4>Saved preferences</h4>
+      {context.style.pin.lessons.map((lesson:{key:string;when:string;use:string})=><p key={lesson.key}><strong>{lesson.when}</strong> {lesson.use}</p>)}
+    </section>}
+    {context?.style&&<details className="instruction-snapshot" open><summary><span>Style · {context.style.pin.name}</span><span>{context.style.pin.ref.version==="0.0.0"?"Saved copy":"v"+context.style.pin.ref.version}</span></summary><pre tabIndex={0}>{context.style.text}</pre></details>}
+    {context?.pack&&<details className="instruction-snapshot" open>
+      <summary><span>{context.pack.direction.item.name}</span><span>Starting skill</span></summary>
+      <pre tabIndex={0}>{context.pack.direction.text}</pre>
+      <ul className="instruction-files">{context.pack.members.filter((m:LibraryItem)=>m.id!==context.pack.entry).map((m:LibraryItem)=><li key={m.id}>{m.name} · {m.kind==="instruction"?"Skill":m.kind} · v{m.version}</li>)}</ul>
+    </details>}
     {context?.instructions.map((v:any)=><details className="instruction-snapshot" open key={v.pin.ref.digest}><summary><span>{v.pin.name}</span><span>{v.pin.ref.version==="0.0.0"?"Saved source":`Version ${v.pin.ref.version}`}</span></summary><pre tabIndex={0} aria-label={`Saved ${v.pin.name}`}>{v.text}</pre><Requirements values={v.requirements}/><button disabled={busy} onClick={async()=>{setBusy(true);setError("");try{onState(await window.nami.call("selectGuidance",{projectId:project.id,revision:project.revision,instructions:(project.library?.instructions||[]).filter(p=>p.ref.digest!==v.pin.ref.digest).map(p=>({pinDigest:p.ref.digest}))}));}catch(e){setError(message(e));}finally{setBusy(false);}}}>Remove from this video</button></details>)}
-    {!!context?.materials.length&&<section><h4>Saved materials</h4><ul className="instruction-files">{context.materials.map((f:any)=><li key={f.path}>{f.path.split("/").at(-1)} <span>· {f.role}</span></li>)}</ul></section>}
+    {!!context?.materials.some((f:any)=>f.role!=="pack")&&<section><h4>Saved materials</h4><ul className="instruction-files">{context.materials.filter((f:any)=>f.role!=="pack").map((f:any)=><li key={f.path}>{f.path.split("/").at(-1)} <span>· {f.role}</span></li>)}</ul></section>}
   </section>;
 }
 const slug=(v:string)=>v.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,100);

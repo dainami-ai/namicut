@@ -193,9 +193,20 @@ export class MotionPreviewSession {
    */
   follow(time: number, now = this.now()): number | null {
     const v = this.state, slot = this.front;
-    if (!v || !slot || !v.playing || v.suspended || v.active === false || slot.port.paused || !slot.port.sample) return null;
+    if (!v || !slot || !v.playing || v.suspended || v.active === false || !slot.port.sample) return null;
     const sample = slot.port.sample();
-    if (!sample || now - sample.at > 250) return null;
+    if (slot.port.paused || !sample || now - sample.at > 250) {
+      // A delayed pause from hidden warmup can race the first play. If
+      // reports stop and the graphic is falling behind, restart at the
+      // playhead. Give a pending seek time to settle before retrying.
+      if (now - (slot.movedAt ?? slot.started) > 150 && time - slot.port.currentTime > 0.12 * v.rate) {
+        slot.movedAt = now;
+        slot.port.pause();
+        slot.port.seek(time);
+        slot.port.play();
+      }
+      return null;
+    }
     slot.followedAt = now;
     if (sample.at < (slot.movedAt ?? -Infinity) + SETTLE_MS) return null;
     const rate = v.rate * (slot.nudge ?? 1);

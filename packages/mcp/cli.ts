@@ -20,9 +20,11 @@ const HELP = `namicut — let an agent edit videos in NamiCut (NamiCut must be o
   namicut discover [tool]       Live project, access and tools or a live tool contract.
   namicut guide [topic]         Full guide or one topic, e.g. guide first-cut.
   namicut tools <tool>          Schema, example, side effects and retry guidance.
-  namicut tools                 Every tool with its inputs.
+  namicut tools                 List tools available to this connection.
   namicut call <tool> [json]    Run one tool, e.g. namicut call editor_projects
                                 namicut call editor_state '{"projectId":"…"}'
+                                namicut call editor_library_list '{"kind":"style"}'
+                                namicut call editor_first_cut '{"action":"plan","projectId":"…"}'
 
 Pictures are saved as PNG files and their paths printed. Set NAMICUT_SESSION=<any name> to keep
 one session (pinned project, name in NamiCut) across calls; otherwise pass projectId every time.

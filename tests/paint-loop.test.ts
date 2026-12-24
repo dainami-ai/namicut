@@ -107,6 +107,20 @@ test("A playing graphic is steered to the clock every frame: nothing within a fr
   g.session.dispose();
 });
 
+test("A stale pause or silent player cannot freeze the first graphic after warmup", () => {
+  const g = graphic();
+  g.port.seeks.length = 0;
+  g.port.paused = true;
+  g.session.follow(1.3, 300);
+  assert.deepEqual(g.port.seeks, [1.3]);
+  assert.equal(g.port.paused, false);
+  g.session.follow(1.5, 350);
+  assert.equal(g.port.seeks.length, 1);
+  g.session.follow(1.6, 600);
+  assert.equal(g.port.currentTime, 1.6);
+  g.session.dispose();
+});
+
 test("Smooth time runs on evenly between the sound's uneven steps, never ahead by more than a step, never back", () => {
   const smooth = new SmoothTime();
   // Sound reports in 40 ms steps; frames every 16.7 ms at 1x (1000 µs per ms).

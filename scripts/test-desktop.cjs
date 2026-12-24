@@ -328,7 +328,7 @@ async function checkPermissions(call, project) {
     const permit = async (slot, projects, extra = {}) =>
       change("approve", { id: (await read()).approvals.find(r => r.slot === slot).id, role: "full", projects, ...extra });
     await permit(manualSlot, "workspace", { folder: sourceDir, library: true, posting: true });
-    assert.equal((await tools(manual)).length, 61);
+    assert.equal((await tools(manual)).length, 65);
     await permit("cli", "workspace", { library: true, posting: true });
     assert.deepEqual(JSON.parse((await cli("discover")).stdout).tools.sort(), (await tools(manual)).sort());
     for (const name of await tools(manual)) {
@@ -338,7 +338,9 @@ async function checkPermissions(call, project) {
       assert.deepEqual(sdk.example, command.example, name);
     }
     // A browser take survives reconnect, with the same approved inputs in MCP and CLI.
-    const demo = (await run(manual, "editor_create", { name: "Browser demo" })).project;
+    const createdDemo = await run(manual, "editor_create", { name: "Browser demo" });
+    assert.ok(createdDemo.skills?.available.some(skill => skill.name === "First Cut"));
+    const demo = createdDemo.project;
     await permit(manualSlot, [demo.id], { folder: sourceDir });
     await permit("cli", [demo.id], { folder: sourceDir });
     const demoCall = (name, input) => named("Demo", name, { ...input, projectId: demo.id });
@@ -483,6 +485,14 @@ async function checkPermissions(call, project) {
     assert.equal(ids.length, 2);
     await run(manual, "editor_quality", { revision });
     await run(manual, "editor_reference", { revision, assetId });
+    for (const mode of ["style", "scene"]) {
+      const study = await run(manual, "editor_reference", { assetId, mode, end: 500000, fps: 12 });
+      assert.equal(study.revision, revision);
+      assert.equal(study.mode, mode);
+    }
+    await run(manual, "editor_reference", { revision: revision - 1, assetId, mode: "style" }, true);
+    await run(manual, "editor_reference", { revision, assetId, mode: "scene", saved: true }, true);
+    assert.equal((await run(manual, "editor_state")).project.revision, revision);
     await run(manual, "editor_visual_check", { revision, clipIds: ids });
     await run(manual, "editor_transcribe", { action: "status" });
     const editPicture = async (command, refused = false) => {
@@ -569,7 +579,7 @@ async function checkPermissions(call, project) {
     await run(manual, "editor_export_status", { jobId: pending.id }, true);
     assert.equal((await tools(manual)).length, 9);
     await run(manual, "editor_export_status", { jobId: output.jobId }, true);
-    console.log("Full access: 61 matching MCP and CLI schemas, lead + four helpers, split, captions, Page, title, video + audio export, isolated jobs and downgrade cancellation verified");
+    console.log("Full access: 65 matching MCP and CLI schemas, lead + four helpers, split, captions, Page, title, video + audio export, isolated jobs and downgrade cancellation verified");
 
     const folder = path.join(profile, "agent-permissions");
     const records = fs.readdirSync(folder);
@@ -829,6 +839,13 @@ async function exercise(win) {
     await click('[aria-label="Open Portable edit"]');
     await click(".project-view-tabs button:nth-child(2)");
     await waitFor('document.querySelector(".timeline-viewport")?.offsetWidth');
+    // Simulate the two navigation events without moving any desktop windows.
+    const { workspace } = await call("state");
+    win.webContents.send("nami:event", { type: "showStyles", workspace, projectId: project.id, ids: [], key: "browse" });
+    await waitFor('document.querySelector(".library-browser")?.offsetWidth');
+    win.webContents.send("nami:event", { type: "showVideo", workspace });
+    await waitFor('!document.querySelector(".library-browser") && document.querySelector(".timeline-viewport")?.offsetWidth');
+    console.log("Return from Library to the editor verified");
     const current = await call("state");
     assert.equal(current.project.id, project.id);
     const frame = await call("reviewCapture", { projectId: project.id, revision: project.revision, time: 0 });
@@ -848,7 +865,21 @@ async function exercise(win) {
       ["-v", "error", "-i", result.file, "-vn", "-ac", "1", "-f", "s16le", "-"]);
     assert.ok(samples.some(byte => byte !== 0), "Exported audio is silent");
     console.log("Export verified", video.width, video.height, probe.format.duration, "seconds with audio");
-    if (process.env.TEST_RUNTIME) await verifyRuntime(call, project, evaluate);
+    // Load while the editor panel is hidden. A zero-width frame at script
+    // startup would cache zero advances and stack letters after reopening.
+    await click(".project-view-tabs button:first-child");
+    const measured = await call("motion", { revision: project.revision, duration: 1000000, start: 0,
+      source: `<!doctype html><html><body><main data-composition-id="main" data-duration="1" data-width="320" data-height="180">
+      <svg><text id="word" y="20">Layout</text></svg></main><script>
+      window.initialWidth=document.getElementById('word').getComputedTextLength();
+      window.__timelines={main:{seek(){},duration(){return 1},pause(){}}}
+      </script></body></html>` });
+    await click(".project-view-tabs button:nth-child(2)");
+    await waitFor('document.querySelector(".stage .motion-player[data-state=ready]")');
+    const graphic = win.webContents.mainFrame.framesInSubtree.find(f=>f.url.startsWith("nami-motion://composition/"));
+    assert.ok(graphic && await graphic.executeJavaScript("window.initialWidth > 0"),"Graphic initialized before text could be measured");
+    console.log("Graphic measured text on first load");
+    if (process.env.TEST_RUNTIME) await verifyRuntime(call, measured.project, evaluate);
   }
   fs.writeFileSync(path.join(process.env.NAMI_USER_DATA, phase + ".ok"), "passed");
   console.log("Editor verified", phase);

@@ -12,6 +12,10 @@ import {
   DEFAULT_PAUSE_POST_US,
   DEFAULT_PAUSE_PRE_US,
   findInteriorPauseCuts,
+  findQuietRuns,
+  localNoiseFloor,
+  QUIET_MARGIN_DB,
+  STRETCHED_WORD_US,
   measureTimingDrift,
   realWordEndUs,
   snapCutEnd,
@@ -78,6 +82,8 @@ export type FirstCutOptions = {
   nameFixes?: NameFixRule[];
   /** Explicit per-word transcript fixes (always applied on top of rules). */
   wordFixes?: { id: string; text: string; reason?: string }[];
+  /** Preserve intentional pauses and listening examples in source microseconds. */
+  preserve?: { startUs: number; endUs: number }[];
   /** Agent-authored keeps in source microseconds; bypasses automatic take selection when set. */
   keeps?: { startUs: number; endUs: number }[];
   /** Hand-pinned cut ranges in source microseconds that replace overlapping auto cuts. */
@@ -284,7 +290,7 @@ function splitLeadingStumbles(words: TranscriptWord[]): TranscriptWord[][] {
   return [words];
 }
 
-function segmentClauses(words: TranscriptWord[], env?: AudioEnvelope): Clause[] {
+function segmentClauses(words: TranscriptWord[], env?: AudioEnvelope, compareLibraryPolicy = false): Clause[] {
   if (!words.length) return [];
   const sorted = [...words].sort((a, b) => a.start - b.start);
   const rawChunks: TranscriptWord[][] = [];
@@ -300,7 +306,8 @@ function segmentClauses(words: TranscriptWord[], env?: AudioEnvelope): Clause[] 
     }
     const effectiveEnd = env ? realWordEndUs(env, w) : w.end;
     const gapUs = next.start - effectiveEnd;
-    if (endsSentence(w.text) || gapUs >= 700_000) {
+    const restart = compareLibraryPolicy && cur.length === 1 && normToken(w.text) === "i" && normToken(next.text) === "i";
+    if (endsSentence(w.text) || gapUs >= 700_000 || restart) {
       rawChunks.push(cur);
       cur = [];
     }
@@ -529,6 +536,7 @@ function groupCutsIntoSections(
  * Plan a reversible, audio-measured first cut from transcript words + audio envelope.
  */
 export function planFirstCut(input: {
+  compareLibraryPolicy?: boolean;
   words: TranscriptWord[];
   durationUs: number;
   envelope?: AudioEnvelope;
@@ -549,7 +557,7 @@ export function planFirstCut(input: {
   const sortedWords = [...input.words].sort((a, b) => a.start - b.start);
   const env = input.envelope;
   const durationUs = Math.max(0, Math.round(input.durationUs));
-  const protectedRanges = (input.protectedRanges ?? []).filter((r) => r.endUs > r.startUs);
+  const protectedRanges = [...(input.protectedRanges ?? []), ...(opts.preserve ?? [])].filter((r) => r.endUs > r.startUs);
   const layoutCues = extractPageLayoutCues(input.pageBlocks);
   const drift = env && sortedWords.length >= 2 ? measureTimingDrift(env, sortedWords) : null;
   const nameFixes = fixNames
@@ -617,13 +625,28 @@ export function planFirstCut(input: {
       });
     }
   } else {
-    const clauses = segmentClauses(sortedWords, env);
+    const clauses = segmentClauses(sortedWords, env, input.compareLibraryPolicy);
     const keepFlag = new Array<boolean>(clauses.length).fill(true);
     const dropKind = new Array<"retake" | "false-start" | null>(clauses.length).fill(null);
     const dropReason = new Array<string>(clauses.length).fill("");
 
     // Mark standalone meta-stumbles ("oops", "this is confusing", "wait", swears).
     for (let i = 0; i < clauses.length; i++) {
+      const first = clauses[i].words[0];
+      const next = clauses[i + 1];
+      // Only collapse a clause-initial "I … I" across a real pause. Repetition can be emphasis.
+      if (input.compareLibraryPolicy && env && clauses[i].words.length === 1 && clauses[i].norm[0] === "i" && !endsSentence(first.text)
+          && next?.norm[0] === "i" && next.norm.length > 1 && next.startUs - first.end <= 1_400_000) {
+        const edge = snapCutEnd(env, next.startUs, next.words[0].end);
+        if (edge.quality === "clean" && edge.timeUs >= first.end && edge.timeUs <= next.startUs) {
+          keepFlag[i] = false;
+          dropKind[i] = "false-start";
+          dropReason[i] = "Removed repeated opening I";
+        } else {
+          judgementCallsRaw.push({ sourceUs: first.start, kind: "glued-kept",
+            summary: "Kept repeated I because there was no clear pause between words." });
+        }
+      }
       if (clauses[i].isMetaStumble) {
         keepFlag[i] = false;
         dropKind[i] = "false-start";
@@ -646,7 +669,18 @@ export function planFirstCut(input: {
         while (probe < clauses.length && (clauses[probe].isMetaStumble || clauses[probe].isTag) && probe - j < 2) {
           probe++;
         }
-        if (probe < clauses.length && isRetakePair(clauses[group[group.length - 1]], clauses[probe])) {
+        const previous = clauses[group[group.length - 1]];
+        const candidate = clauses[probe];
+        if (candidate && isRetakePair(previous, candidate)) {
+          // A repeated opening can introduce two different facts. Keep complete
+          // sentences unless the first is repeated or trails off into a tag.
+          if (input.compareLibraryPolicy && probe === j && endsSentence(previous.words.at(-1)!.text)
+              && !TAG_WORDS.has(previous.norm.at(-1)!)
+              && commonPrefixLen(previous.norm, candidate.norm) < previous.norm.length) {
+            judgementCallsRaw.push({ sourceUs: previous.startUs, kind: "different-endings",
+              summary: "Kept both lines because the same opening leads to different words." });
+            break;
+          }
           group.push(probe);
           j = probe + 1;
         } else {
@@ -660,15 +694,30 @@ export function planFirstCut(input: {
         // Choose which take in the group to keep.
         let chosen = keepFinalTake ? gLast : gFirst;
         const chosenClause = clauses[chosen];
-        // Check if cutting right before `chosen` hits a glued boundary!
+        // A stretched transcript word can swallow the silence before a restart.
+        // Recover only a long measured pause inside that word, close to the expected onset.
+        if (input.compareLibraryPolicy && env && keepFinalTake) {
+          const prev = clauses[chosen - 1].words.at(-1)!;
+          const first = chosenClause.words[0];
+          if (prev.end - prev.start > STRETCHED_WORD_US && canSnapEnd(env, first) === "glued") {
+            const floor = localNoiseFloor(env, first.start);
+            const pause = findQuietRuns(env, prev.start + 120_000, first.start, floor + QUIET_MARGIN_DB, 500).at(-1);
+            if (pause && pause.endUs <= first.start && first.start - pause.endUs <= STRETCHED_WORD_US) {
+              chosenClause.words[0] = { ...first, start: pause.endUs };
+              chosenClause.startUs = pause.endUs;
+            }
+          }
+        }
         const chosenStartQ = canSnapEnd(env, chosenClause.words[0]);
         if (keepFinalTake && chosenStartQ === "glued") {
-          // Look for an earlier substantial take whose boundaries are NOT glued.
+          // An earlier take may replace the final one only if it preserves every word.
           let earlierClean: number | null = null;
           for (let g = group.length - 2; g >= 0; g--) {
             const idx = group[g];
             const cand = clauses[idx];
-            if (cand.norm.length < Math.max(3, Math.floor(chosenClause.norm.length * 0.5))) continue;
+            if (input.compareLibraryPolicy) {
+              if (cand.norm.length !== chosenClause.norm.length || commonPrefixLen(cand.norm, chosenClause.norm) !== cand.norm.length) continue;
+            } else if (cand.norm.length < Math.max(3, Math.floor(chosenClause.norm.length * 0.5))) continue;
             const afterCandQ = canSnapStart(env, cand.words[cand.words.length - 1]);
             const prevBeforeCand = idx > 0 ? clauses[idx - 1].words[clauses[idx - 1].words.length - 1] : undefined;
             const beforeCandQ = idx === gFirst ? "clean" : canSnapStart(env, prevBeforeCand);
@@ -1032,9 +1081,13 @@ export function formatFirstCutReportBlocks(
   plan: FirstCutPlan,
   opts?: { applied?: boolean; sectionsApplied?: number },
 ): Omit<Block, "id" | "by" | "agent" | "editedBy" | "updatedAt">[] {
-  const before = formatClock(plan.beforeDurationUs);
-  const after = formatClock(plan.afterDurationUs);
-  const saved = formatClock(plan.removedDurationUs);
+  const preciseClock = (us: number) => {
+    const ms = Math.round(us / 1000);
+    return formatClock(Math.floor(ms / 1000) * SECOND) + "." + String(ms % 1000).padStart(3, "0");
+  };
+  const before = preciseClock(plan.beforeDurationUs);
+  const after = preciseClock(plan.afterDurationUs);
+  const saved = preciseClock(plan.removedDurationUs);
   const statusBits = [
     `**${before} → ${after}** (−${saved})`,
     `${plan.cuts.length} ${plan.cuts.length === 1 ? "cut" : "cuts"}`,
@@ -1042,16 +1095,16 @@ export function formatFirstCutReportBlocks(
     opts?.sectionsApplied ? `${opts.sectionsApplied} undo ${opts.sectionsApplied === 1 ? "step" : "steps"}` : "",
   ].filter(Boolean);
   const reviewNote = opts?.applied
-    ? "No effects were added. Listen to the soft boundaries below first, then approve before adding effects."
+    ? "No effects were added. Review before continuing."
     : "Plan preview — not applied yet. No effects will be added during first cut.";
 
   const blocks: Omit<Block, "id" | "by" | "agent" | "editedBy" | "updatedAt">[] = [
     { type: "heading", level: 2, text: FIRST_CUT_REPORT_HEADING },
     { type: "callout", icon: "✂", text: `${statusBits.join(" · ")}. ${reviewNote}` },
-    { type: "heading", level: 3, text: "Listen to these first" },
   ];
 
   if (plan.softBoundaries.length) {
+    blocks.push({ type: "heading", level: 3, text: "Listen to these first" });
     blocks.push({
       type: "list",
       ordered: false,
@@ -1060,11 +1113,14 @@ export function formatFirstCutReportBlocks(
           `[▶ ${formatClock(b.timelineAtUs)}](time:${b.timelineAtUs}) (${b.quality}) …${b.beforeWord} ][ ${b.afterWord}… — ${b.reason}`,
       ),
     });
-  } else {
-    blocks.push({
-      type: "text",
-      text: "None — every cut landed in clean measured silence.",
-    });
+  }
+  if (plan.cuts.length && !plan.softBoundaries.length) {
+    const joins = plan.cuts.filter(c => c.startUs > 0 && c.endUs < plan.beforeDurationUs);
+    if (joins.length) {
+      blocks.push({ type: "heading", level: 3, text: "Check the joins" });
+      blocks.push({ type: "list", ordered: false, items: joins.slice(0, 8).map(c =>
+        `[▶ ${preciseClock(c.timelineAtUs)}](time:${c.timelineAtUs}) ${c.reason}`) });
+    }
   }
 
   if (plan.judgementCalls.length) {
@@ -1088,9 +1144,10 @@ export function firstCutInstruction(projectName: string, projectId: string): str
   return [
     `Run a first cut on the NamiCut project "${projectName}" (projectId: ${projectId}).`,
     `1. Call editor_guide, then editor_open {id: "${projectId}"} and editor_state.`,
-    `2. Call editor_first_cut {projectId: "${projectId}", action: "plan"} to measure local audio silence, find dead air, false starts, repeated takes and name mishears.`,
-    `3. Review the plan (check any soft or glued boundaries and Page layout notes; adjust keeps/overrides or override defaults with a stated reason if needed until gluedCount is 0) and show me the summary.`,
-    `4. Apply with editor_first_cut {projectId: "${projectId}", action: "apply", revision: <current>, summary: "First cut"} so every section is one reversible undo step and the report (with clickable "listen to these first" times) is written onto the Page.`,
-    `5. Stop here for my review — do not add effects, zooms, graphics or music yet.`,
+    `2. Call editor_first_cut {projectId: "${projectId}", action: "prepare"} to reuse existing words or transcribe locally. If transcribing, poll action: "status" with the returned assetId until ready. Use that assetId for plan and apply.`,
+    `3. Call editor_first_cut {projectId: "${projectId}", action: "plan", assetId: <prepared assetId>, options: {fixNames: false}} to measure local audio silence, find dead air, false starts, repeated words and takes. Set options.preserve to intentional pause and demo ranges in source microseconds ({startUs, endUs}).`,
+    `4. Review the plan (check any soft or glued boundaries and Page layout notes; adjust keeps/overrides or override defaults with a stated reason if needed until gluedCount is 0) and show me the summary.`,
+    `5. Apply with editor_first_cut {projectId: "${projectId}", action: "apply", assetId: <prepared assetId>, options: <same reviewed options>, revision: <plan revision>, summary: "First cut"} so every section is one reversible undo step and the report (with clickable "listen to these first" times) is written onto the Page.`,
+    `6. Save the returned change IDs for editor_history to undo specific sections. Stop here for my review — do not add effects, zooms, graphics or music yet.`,
   ].join("\n");
 }

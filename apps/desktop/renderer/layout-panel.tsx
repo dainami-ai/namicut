@@ -220,8 +220,8 @@ export function LayoutPanel({
       screen: can.screen ? clipAspect(project, layoutSourceClip(project, "screen", start, end)) ?? 16 / 9 : undefined,
       camera: can.camera ? clipAspect(project, layoutSourceClip(project, "camera", start, end)) ?? 16 / 9 : undefined,
     };
-  const legacy = !!target && !target.kind && !inheritsDefault(target);
-  const automatic = !legacy && !target?.kind && style.auto
+  const customLayout = !!target && !target.kind && !inheritsDefault(target);
+  const automatic = !customLayout && !target?.kind && style.auto
     ? (can.bubble ? "bubble" : can.screen ? "screen" : can.camera ? "camera" : undefined)
     : undefined;
   const kind: LayoutKind | undefined = target?.kind || automatic;
@@ -268,8 +268,8 @@ export function LayoutPanel({
   return (
     <Panel title="Layout" chip={template ? undefined : `${tc(start)} – ${tc(end)}`} className="layout-panel kinds" disabled={busy}>
       {!template && <p className="pc-why">
-        {legacy
-          ? "Custom layout from an earlier version. Pick a layout to replace it."
+        {customLayout
+          ? `Custom layout${target.name ? " · " + target.name : ""}. Choosing a preset replaces this framing.`
           : target?.kind
             ? "What the viewer sees in this section."
             : automatic
@@ -287,7 +287,7 @@ export function LayoutPanel({
           </button>
         ))}
       </div>
-      {(!template || kind==="bubble") && <Section title="Camera" reason={!kind || kind === "screen" || !can.camera ? "No camera in this layout" : undefined}>
+      {(!template || kind==="bubble") && !customLayout && <Section title="Camera" reason={!kind || kind === "screen" || !can.camera ? "No camera in this layout" : undefined}>
         {kind === "bubble" && (
           <>
             <div className="pc-row pc-spots">
@@ -336,7 +336,7 @@ export function LayoutPanel({
           onCommit={(split) => adjust({ split: Math.abs(split - defaultSplit) < 1e-9 ? undefined : split })} />
         {target?.kind === "side" && optionButtons}
       </Section>}
-      {!template && <Section title="Transition in" reason={!target || legacy ? "Pick a layout for this section first." : target.start === 0 ? "First section: nothing to move from." : undefined}>
+      {!template && !customLayout && <Section title="Transition in" reason={!target ? "Pick a layout for this section first." : target.start === 0 ? "First section: nothing to move from." : undefined}>
         <ChoiceRow value={target && target.start > 0 ? target.transitionIn || "glide" : null} options={[["glide", "Glide"], ["cut", "Cut"]]}
           onPick={(v) => change({ transitionIn: v === "glide" ? undefined : "cut" })} />
       </Section>}

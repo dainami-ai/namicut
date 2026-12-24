@@ -1,0 +1,34 @@
+{
+  "schema": "namicut.instruction/1",
+  "id": "source-material",
+  "name": "Find missing material",
+  "version": "1.0.0",
+  "description": "Find a clean take, verify a source, or plan an authorized capture or illustration.",
+  "tags": [
+    "b-roll",
+    "missing asset",
+    "screen recording",
+    "generate footage"
+  ],
+  "entry": "SKILL.md",
+  "requirements": [
+    {
+      "id": "research",
+      "kind": "external",
+      "label": "Search public sources without disclosing project data",
+      "required": false
+    },
+    {
+      "id": "capture",
+      "kind": "capability",
+      "label": "Record an approved window and audio source",
+      "required": false
+    },
+    {
+      "id": "generation",
+      "kind": "external",
+      "label": "Generate licensed illustrative media with an approved provider",
+      "required": false
+    }
+  ]
+}

@@ -529,7 +529,7 @@ This repository and application are currently local-only. There is no GitHub rep
 
 The integrated HyperFrames compiler/player is the default; a separate HyperFrames app or CLI is not required. `NAMI_MOTION_PLAYER=legacy npm run build` retains the older preview path for diagnostics. These features extend NamiCut's existing timeline, Canvas, transcript and review system.
 
-Use **Graphics → My Library → Connect folder** to approve an asset folder; connected locations are listed in the library. **Import component** asks for the project folder, HTML entry and, when needed, a local GSAP file. Agent tools can read approved roots but cannot create grants. Symlinks are checked against their actual targets, so an external Dropbox target must also be approved. Cloud-only files must be downloaded before use.
+Use **Library → Connected folders → Connect folder** to approve an asset folder; connected locations are listed in the library. **Import component** asks for the project folder, HTML entry and, when needed, a local GSAP file. Agent tools can read approved roots but cannot create grants. Symlinks are checked against their actual targets, so an external Dropbox target must also be approved. Cloud-only files must be downloaded before use.
 
 `editor_add_motion` accepts exactly one of `path`, `source` or `templateId`. The file route takes `projectRoot`, `variables` (or legacy `parameters`), `start`, optional `duration` and `trackId`, plus the current `revision`. The root is explicit because components often reference project-root assets while CSS uses paths relative to its own file. `scripts` maps exact HTTPS script URLs to approved local files. Nothing is fetched from a CDN during playback or export; NamiCut does not silently install GSAP or substitute a different version.
 
@@ -585,12 +585,19 @@ Local jobs require the app to stay open. Quitting offers to stop them; unfinishe
 Performance limits: background isolation removes the export editing lock; it does not make HTML animation capture instantaneous. Animation frames still need first-use capture, with unchanged motion reused from versioned caches. Large projects can still have slow command persistence. The bounded composition path has not demonstrated a repeatable speed improvement over the previous whole-project cached assembly; further profiling and controlled device benchmarks remain necessary.
 
 
-The **Graphics → My Library** browser reads remembered connected folders, indexed collections, legacy graphics, style folders and plain skills. Search and type/style/format filters operate across those folders. Files are read without executing scripts; source files stay in place. Missing folders remain visible with Locate and Retry, and hiding/disconnecting a folder does not remove project copies. This browser does not run skills or connect model providers. Native graphics have visual cards and a silent animated detail preview with play/scrub, declared text, number, colour, boolean and choice controls. Add to video pins an independent editable copy; aspect mismatches require an explicit Fit choice. Style selection saves declared rules and materials with the project and defaults browsing to that style, without restyling existing clips. The Files view exposes source and dependencies; long copy still needs to fit the graphic’s authored design. Structured data can be exposed as a text control by its author; arbitrary source structure is not converted into a generated form. Community downloads versioned original examples or adds explicitly chosen `.namicutpack` archives through file inspection and a writable folder choice; identical included examples remain available offline. Skill handoff and scene instantiation remain later Package D gates.
+Open **Library** in the workspace sidebar to browse without targeting a project. In an edit use **Graphics → My Library** to apply an item to the current video. Both views and agent lookup share the catalog. Favorites and Community bookmarks live in the local profile for each workspace. Bookmarking does not install or select anything. A clean workspace includes NamiCut Essentials. Styles come from private packs or connected collections.
 
-Selected instructions are saved with each video alongside its style. **My Library → Instructions** reads ordinary `SKILL.md` files or indexed instruction packages, includes reviewed copies in project context, and creates/edits copies as plain Markdown plus metadata. **Project context** shows the saved versions and allows removal; changes use project revision checks and undo. Source edits/removal do not change saved selections. Local declared file checks are distinct from external provider/capability requirements, which remain unverified; reading/selecting instructions never runs their scripts. New copies and versions require an explicitly chosen writable library and a reviewed save. Original folders and earlier versions stay intact.
+Use **Create style**, **Adapt with agent** or **Ask agent** to prepare a request and copy it into your external agent chat. Copying sends nothing. Review any resulting draft before saving it. In a style, inspect linked skills and assets and return to the same tab. The style player previews individual native graphics. The agent brief shows the library guide and declared members. Use **Project context** for the actual pinned project. Audio previews use local MP3 or WAV files up to 8 MB. The waveform is computed from decoded samples.
+
+The **My Library** browser reads remembered connected folders, indexed collections, legacy graphics, style folders and plain skills. Search and type/style/format filters operate across those folders. Files are read without executing scripts; source files stay in place. Missing folders remain visible with Locate and Retry, and hiding/disconnecting a folder does not remove project copies. This browser does not run skills or connect model providers. Native graphics have visual cards and a silent animated detail preview with play/scrub, declared text, number, colour, boolean and choice controls. Add to video pins an independent editable copy; aspect mismatches require an explicit Fit choice. Style selection saves declared rules and materials with the project and defaults browsing to that style, without restyling existing clips. The Files view exposes source and dependencies; long copy still needs to fit the graphic’s authored design. Structured data can be exposed as a text control by its author; arbitrary source structure is not converted into a generated form. Community downloads versioned original examples or adds explicitly chosen `.namicutpack` archives through file inspection and a writable folder choice; identical included examples remain available offline. Skill handoff and scene instantiation remain later Package D gates.
+
+Selected instructions are saved with each video alongside its style. **My Library → Skills** reads ordinary `SKILL.md` files or indexed instruction packages, includes reviewed copies in project context, and creates/edits copies as plain Markdown plus metadata. **Project context** shows the saved versions and allows removal; changes use project revision checks and undo. Source edits/removal do not change saved selections. Local declared file checks are distinct from external provider/capability requirements, which remain unverified; reading/selecting instructions never runs their scripts. New copies and versions require an explicitly chosen writable library and a reviewed save. Original folders and earlier versions stay intact.
 
 Agents use `editor_library_list`, `editor_library_get`, `editor_project_context` and `editor_select_guidance`. Context and selection require an explicit `projectId`; a different video on screen never redirects them. Context contains only selected pinned guides and declared materials, not arbitrary neighboring files. Metadata-free skills have no declared requirements; this does not mean their prose needs no external setup. There is still no in-app skill runner or provider connection wizard.
 
+For editable graphics, `editor_library_get` returns the full item identity, version, digest, dimensions, duration, controls and dependencies. `editor_preview` accepts a proposed graphic and a native effectAdd command at the current revision. NamiCut draws these over a copy of the video and marks saved previews as drafts. The timeline and source files stay unchanged. Place the reviewed graphic with `editor_graphic_add` and apply the effect with `editor_edit`. Parts also accepts the graphic digest and version. Short names must resolve uniquely within the chosen style. A changed digest requires a new inspection.
+
+Users can adjust text in Clip → Design, placement in Clip → Position and native effect values in the picture clip’s Design → Effects section. For timing changes, patch the graphic clip's start in timeline microseconds and update the effect’s from/to in source microseconds. Keep both existing IDs and send only the fields that changed.
 
 Community archives validate paths, sizes and checksums before atomic installation.
 Instructions and unsupported runtime sources remain readable without executing their
@@ -808,3 +815,117 @@ Word cuts and generated captions follow the original recording through repeated 
 Replacing a recording switches linked voice clips to the new audio at the same trim, speed and mix settings. Run cleanup again for the new performance. Use transcript carry for aligned words or clear for a new performance. Handwritten captions need review. To intentionally retain a cleaned voice and its words over new pictures, pass keepVoice on the replacement in editor_replace_media. This requires a muted picture and linked voice on each piece. Resolve separately placed voice copies before replacing their source.
 
 A Full connection can inspect effect masks by ID in clip detail. A shared cutout continues with its remaining approved callers when one disconnects.
+
+## Library and browser demos
+
+A project keeps the style version it selected. Both older guidance and packs with a member list use their original metadata and file hashes. Restore missing project files from a backup. Browsing a similarly named style does not repair or replace a pin.
+
+Full access can inspect a matching graphic and propose a revision-checked edit within a project. Connected styles and instructions also enables Library previews, placement, private packs and skill discovery. Shared preferences and private saves need confirmation. A new session must obtain a confirmed takeover to undo an earlier session's edits.
+
+For a short video study use `editor_reference` with an asset ID and mode `style` or `scene`. It measures up to 15 seconds with an optional crop. Omit mode and provide the revision for the existing media, export comparison and saved direction requests.
+
+First Cut preparation can start local transcription. Status and plan do not start it. The default source remains the filmed recording when it has audio. Specify a microphone asset explicitly when needed. Review repeated openings against the actual audio before applying. Overlapping word timestamps can conceal a pause and cause a complete phrase to be cut.
+
+## Private walkthrough packs
+
+The built-in **Pack author** skill guides a connected agent through a private save. Use two distinct, full-length editable graphics already on the timeline. Each must be a self-contained, file-backed HTML composition. Current colour, enum, boolean and numeric size controls are design defaults. Other text and numbers are required replacement slots. Review template code and original defaults for sensitive content. The pack omits the recording, one-off crop, transcript, project control overrides for replacement slots, comments and chat. It can carry one native effect without masks or keyframes. Additional dependencies and baked footage require preparation first.
+
+`editor_pack` drafts a collection for review. Discarding a draft leaves no library item. Saving the reviewed draft creates a separate version under the workspace’s private pack directory. My Library and connected agents discover it through the same catalog. An update can revise the look, workflow, shared accent, result delay and heading size. Use an existing heading’s size control to adopt just the new size. Existing projects keep their pins. There is no automatic project migration or publishing.
+
+A private skill links to its versioned scene. Read that scene with `editor_library_get`. It returns the replacement fields and types. Two sequential visible graphics in the original and a single visible shot in the new project allow the editor to fill clip IDs. Specify IDs for ambiguous choices.
+
+Save `rules.heading` as speechStart, phrase or visual and `rules.result` as click, phrase or visual. List 1–8 observations in `rules.requires`. Older scenes keep their explicit cues until updated. Speech start uses the first audible transcript word for this shot. If local Silero analysis is present, its onset must agree within 150 ms of source time. This can recover an uncertain word end. Click requires a unique recorded event in the shot. Phrase requires a unique, reliable match. For visual cues the caller checks the action and supplies verifiedAt in timeline microseconds. The caller checks each required observation against the recording and supplies its name and timeline time between the cue and the result entrance. The app checks completeness and timing. It cannot confirm the meaning of a frame, the clicked control or a claimed measurement.
+
+Preview the entire scene within one shot up to 60 seconds. Boxes must fit the canvas. During the middle of a rendered graphic the preview checks DOM text matching supplied labels for clipping and very small rendered height. Check animated entrances, exits, captions, other artwork, canvas-drawn text and picture clearance visually. Recheck all cues after manual footage changes.
+
+By default previews return no placement review. For an explicit edit request, preview the same scene with `walkthrough.intent` set to `apply` and include video. The returned review binds the proposal to the running editor, agent session, project revision and pack. An agent must respect the user's request when choosing intent. Applying pins the look, scene and skill with editable instances and an optional native picture effect in one undo step. Unrelated skills remain selected.
+
+## Editing guidance for connected agents
+
+Search by name or task with `editor_library_list` and `kind: "instruction"`. After a literal miss, short requests can suggest skills whose names or tags appear as whole phrases. This fallback handles some English plurals and skips common negative wording. It cannot interpret every constraint. Keep project selections and user exceptions, inspect relevant candidates with `editor_library_get`, and clarify conflicting choices before editing. The desktop library uses the same lookup.
+
+A plain `editor_project_context` call still returns the selected project context. A connected agent can add the optional `editing` field to read the relevant NamiCut Essentials instructions without a selection or timeline change.
+
+- `plan` loads Story direction. Identify the viewer's goal and the actual evidence before choosing a treatment.
+- `source` loads Find missing material. Tool availability and capture or provider consent need separate checks.
+- `design` loads Graphic design, Screen capture and framing, and Motion and sound. Use only the treatments that apply.
+- `review` loads Quality review for a separate playback and source check.
+
+Selected instructions stay in `instructions`. When the matching item is pinned, the phase points to its digest instead of supplying a newer copy. Only the bundled collection can supply unselected defaults. First Cut and pack authoring stay separate. The connected agent interprets the footage and performs the checks. A context read cannot establish whether a claim is true or whether playback passed.
+
+## Repeated graphic corrections
+
+For one instance, keep using `motionUpdate` with `clipId`. For a repeated correction, `editor_graphic_matches` inspects a pinned graphic, requested values and optional excluded clip IDs. It returns eligible clips, reasons for skipping others and a proposed `graphicStyle` command. An already corrected example can match siblings still using its original design values when that baseline was recorded. Check the selected clips and render the command on a copy with `editor_preview.graphicStyle`. Submit the command through `editor_edit` only for an authorized edit. The reducer rechecks project, revision, targets and values. Excluded copies of a shared motion stay independent. One undo restores the set.
+
+Supported controls are `accent` colour, private walkthrough `size`, `style_size` and `style_` enum, boolean or colour switches. Use separate templates for different purposes. Shared words, timestamps, numerical results, images and arbitrary parameters cannot be propagated. Bound clips, embedded media, different placements, hidden tracks, sync issues, other versions and divergent style settings require separate review. The agent must identify editorial exceptions such as the opener. A match cannot establish visual fit or the viewer's intent.
+
+Use `editor_style_prefs.graphics` separately for an explicit future choice. Read with a clip ID to get the signature and preference digest. Remember only approved keys from the current revision. Remember and forget require the client to quote the user’s instruction in `userSaid`. The editor cannot authenticate chat intent. The preference file omits the quote. Forget a signature or specific keys. Settings live under the workspace's `.nami-editor` directory. They are scoped to the selected style identity, version and digest, then matched to the graphic's template and dependencies. The workspace stores signatures and control values, with no footage, review text or project paths. Style selection copies defaults into project data. Explicit placement values take precedence. Later changes leave existing snapshots and installed pack files intact. Existing writable-pack notes remain separate.
+
+## Selecting a complete style pack
+
+A style can declare one starting skill with `entryInstruction`. Include its ID in `instructions`. Use short IDs within the collection or `collection:item` for reusable components in the same library root. A private walkthrough saved by NamiCut already has a verified entry. Other styles without an entry retain their previous behaviour.
+
+```json
+{
+  "schema": "namicut.style/1", "id": "studio", "name": "Studio", "version": "1.0.0",
+  "guide": "GUIDE.md", "entryInstruction": "direct",
+  "instructions": ["direct", "framing"], "graphics": ["shared:focus"],
+  "materials": [{"path": "art/ground.png", "role": "image"}]
+}
+```
+
+Use `scenes` for private walkthrough IDs within the private root. Each scene brings both editable components. Place a linked scene to preserve project guidance. Applying a standalone walkthrough can replace the look. Check the preview before applying.
+
+Inspect the style with `editor_library_get {id}`. Pass its ID as `style` and its digest as `styleDigest` to `editor_select_guidance` with the current project ID and revision. The existing style button uses the same selection. One undo restores the previous selection. Independent project instructions stay selected unless explicitly changed. Selecting a pack never runs a skill or grants provider access.
+
+The project stores declared files under `library-pins/<digest>`. Read `pack.direction` and the member list through `editor_project_context`. Supply both `projectId` and a member ID to `editor_library_get` for a verified project copy. Use the returned project-relative paths for reference clips. Omitting the project ID reads the workspace catalog. A client retaining the full response can pass `knownPackDigest` from `style.pin.ref.digest` on later phase reads. Reuse the cached pack only when `pack.unchanged` is true. Current overrides and phase skills still travel with each response.
+
+Files are copied locally per selection. Pack members are limited to 100, with 512 MB of member dependencies, 64 MB per file and 1,000 files across the whole selection. Existing per-style and per-skill limits also apply. Use portable editable graphics and native private walkthroughs. External services, unlisted files and other videos do not travel with a style. A damaged member fails when opened. Changing the source library requires a fresh explicit selection to affect a saved project.
+
+## Checking the story against playback
+
+Essentials proposes an internal plan for each key demonstration after the speech edit. Send `story`, `projectId` and the current `revision` to `editor_project_context` to preflight the order and cue times. This read leaves the project unchanged. Keep the plan in the editing session. Submit the same story with `editor_preview`, the current revision, a range covering the passage and `show: ["video","sound"]`. Recheck cues when narration moves.
+
+```json
+{
+  "kind": "process",
+  "goal": "Show how a technician assigns a ticket",
+  "subject": "Ticket B42",
+  "source": "recording",
+  "carryText": "B42",
+  "steps": [
+    {"role":"input", "at":1200000, "expect":"Open ticket awaiting assignment"},
+    {"role":"action", "at":2400000, "expect":"Choose a technician"},
+    {"role":"result", "at":3600000, "expect":"Ticket now belongs to the technician", "text":"Assigned"}
+  ],
+  "through": 5000000
+}
+```
+
+Use timeline microseconds. For a build, prepend a problem step and include a short phrase from the actual request in input.text. A presenter reaction needs only one presenter step. Where an illustration is appropriate, identify its source as illustration. Source declarations require independent verification. In a two-part walkthrough use `walkthrough.sameFields` to name the replacement slots that must agree across steps.
+
+For a labelled decision use `kind: "choice"` with input, action and result. Follow one visible item in `carryText` through all three steps and the hold. Give the deciding detail in `action.text` and the outcome in `result.text`. For example, follow shelf A12, show “Low stock” beside the alternative and finish on “Ordered”. Check that each label belongs to the right item. When evidence is visual only, use process and verify the action visually.
+
+The last image in the reply samples the encoded preview at each planned time and immediately before the end of the explanation. An optional text check looks for one visible line. The optional carryText repeats at input, result and final hold. On Mac the local text reader checks these phrases. Unsupported readers leave them unverified. A small visual difference between action or result and its preceding step raises a flag. Other movement might hide a missing action. Inspect the sequence and sound, including the intervals between samples.
+
+Agent previews of complete packs without a story report unchecked for video. A flagged report calls for inspection, correction or an explanation. No status certifies editorial quality. The agent supplies the plan and judges visual meaning. Nothing here blocks a normal export or rewrites the timeline.
+
+## Feedback and personal style rules
+
+A correction applies to the current edit unless the user asks to carry it forward. Use the existing graphic matching tools for repeated edits and graphic defaults for exact approved template controls. For editorial decisions, call `editor_style_prefs` with `projectId` and a single `feedback` operation.
+
+- `assess` takes the project revision and either a current review note ID (`noteId`) or chat `text`. It returns the existing rules, digest and a scope hint. Nothing is saved. Local and project hints never authorize bulk edits. Clarify ambiguous future intent only when relevant.
+- `read` returns workspace rules for **future** selections. This can differ from the current project's snapshot.
+- `remember` adds a rule. `replace` updates an existing rule by its stable key. `forget` removes one key. All writes require the current project revision, the latest expectedDigest and userSaid quoting the explicit user instruction. State the intended change and check exceptions and competing rules before writing. No edit, note status or approval of a frame implies permission.
+- A rule has a short lowercase key, phase, when and use. For example, for a presenter return in the design phase, ease back to full frame after the final explanatory word. Keep at most 20 per style. Equal keys and equivalent punctuation or casing of a condition in one phase collide. Agents must reconcile semantic overlap and differently worded contradictions.
+- An optional componentId links an editable graphic or scene in the pack. An optional referenceId links a skill in that pack. Its optional example names exactly one image, video or reference by filename. Saving checks the pinned files. Fetch the linked entries using `editor_library_get` with the project ID. This reuses existing assets. Saving an arbitrary timeline clip as a new template requires separate authoring.
+
+Personal rules live under the workspace's `.nami-editor/lessons-<scope>.json`, keyed by collection, item, version and digest. Nothing edits the source pack. A new selection copies the current rules into that project's style. Changing or forgetting a rule leaves existing selections alone. Selecting the style again refreshes the snapshot through the existing undoable command. A portable project may carry that snapshot. Keep identifying details out of the rule.
+
+Read `style.pin.lessons` on each project context request, including when the pack is unchanged. An editing phase receives its own rules. Review and general context receive all of them. Current requests and project overrides take precedence. This is guidance for the connected agent. It never runs an edit or grants provider access.
+
+Scope hints and safeguards rely on English wording and can misread intent. The app cannot authenticate a client's quotation or check that its paraphrase preserves meaning. An agent must resolve ambiguity with the user. The preferences file contains only structured rules. The original quote and assessment are not added to it.
+
+### Showing styles from chat
+
+Use `editor_library_list` with kind `style` to inspect available styles. Search uses declared purpose and connected graphic and scene metadata. Inferred formats and task matches are suggestions. Verify the specific component before using it. When the user asks to see styles, `editor_show_styles` opens the browser, an exact style or a shortlist of up to twelve local IDs. Optional `beside` uses the existing desktop window permissions. Listing can return `viewingStyleId` while a detail is open. Viewing never selects a style. The Graphics panel opens the project's saved copy through Project context. Creating a style still uses the user's connected agent chat and requires approval to save.

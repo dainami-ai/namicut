@@ -34,7 +34,7 @@ test("every MCP method has a role, a valid example, and a current reference", as
   const editor = connection("editor", ["project-id"]);
   const full = connection("full", ["project-id"]);
   const trusted = connection("full", "workspace", { library: true, posting: true });
-  assert.deepEqual([viewer, editor, full, trusted].map(c => c.tools.length), [9, 16, 51, 61]);
+  assert.deepEqual([viewer, editor, full, trusted].map(c => c.tools.length), [9, 16, 52, 65]);
   assert.deepEqual(trusted.tools, TOOLS.map(tool => tool.name));
   for (const { name } of TOOLS) {
     const example = pairedExample(name);
@@ -175,3 +175,52 @@ for (const interrupted of [false, true]) {
     assert.equal(reopened.project!.revision, project.revision + 1);
   });
 }
+
+test("paired Library inputs, project pins and project-only corrections follow the grant", () => {
+  const grants = new AgentGrants("workspace");
+  const call = (role: AgentRole, library = false) => {
+    const { token } = grants.issue(["p"], role, [], { library });
+    return (tool: string, args: unknown) => grants.authorize("Bearer " + token,
+      { workspace: "workspace", pinnedId: "p" }, "editor_" + tool, args).target;
+  };
+  const full = call("full"), connected = call("full", true);
+  const preview = { start: 0, end: 1, revision: 0 };
+  const graphic = { id: "item", digest: "version", start: 0 };
+  for (const restricted of [call("viewer"), call("editor"), full]) {
+    assert.throws(() => restricted("preview", { ...preview, graphic }), /cannot perform/);
+    assert.throws(() => restricted("preview", { ...preview, walkthrough: {} }), /cannot perform/);
+    assert.throws(() => restricted("library_get", { id: "item", projectId: "p" }), /cannot perform/);
+    assert.throws(() => restricted("show_styles", {}), /cannot perform/);
+    assert.throws(() => restricted("graphic_add", { ...graphic, revision: 0 }), /cannot perform/);
+  }
+  const command = { type: "graphicStyle" };
+  for (const restricted of [call("viewer"), call("editor")]) {
+    assert.throws(() => restricted("preview", { ...preview, graphicStyle: command }), /cannot perform/);
+    assert.throws(() => restricted("edit", { revision: 0, command }), /cannot perform/);
+    assert.throws(() => restricted("first_cut", { action: "prepare" }), /cannot perform/);
+  }
+  assert.equal(full("edit", { revision: 0, command }).projectId, "p");
+  assert.equal(full("preview", { ...preview, graphicStyle: command }).projectId, "p");
+  assert.equal(connected("preview", { ...preview, graphic }).projectId, "p");
+  assert.equal(connected("library_get", { id: "item" }).scope, "catalogue");
+  assert.equal(connected("library_get", { id: "item", projectId: "p" }).projectId, "p");
+  assert.throws(() => connected("library_get", { id: "item", projectId: "other" }), /cannot perform/);
+  assert.throws(() => connected("edit", { revision: 0, command: { type: "walkthrough" } }), /cannot perform/);
+  assert.throws(() => connected("part_place", { revision: 0, partsVersion: 1, partId: "one", graphics: [graphic] }), /cannot perform/);
+  for (const action of ["status", "prepare", "plan", "apply"])
+    assert.equal(full("first_cut", { action, revision: 0 }).projectId, "p");
+});
+
+test("reference accepts both generations of request without mixing fields", () => {
+  const grants = new AgentGrants("one");
+  const { token } = grants.issue(["p"], "full");
+  const check = (args: object) => grants.authorize("Bearer " + token, { workspace: "one", pinnedId: "p" }, "editor_reference", args);
+  assert.equal(TOOLS.filter(t => t.name === "editor_reference").length, 1);
+  check({ revision: 0, saved: true });
+  check({ revision: 0, assetId: "film", compareAssetId: "second" });
+  check({ assetId: "film", mode: "scene" });
+  check({ revision: 0, assetId: "film", mode: "style", fps: 15 });
+  for (const args of [{ assetId: "film" }, { mode: "style" }, { revision: 0, fps: 1 },
+    { mode: "scene", assetId: "film", exportId: "old" }, { mode: "style", assetId: "film", saved: true }])
+    assert.throws(() => check(args));
+});

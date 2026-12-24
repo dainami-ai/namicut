@@ -51,9 +51,19 @@ export const pairedTools = TOOLS.map(t => ({
 
 export const teamGuide = "For parallel work on one video, the lead calls editor_team once. Helpers using the same approved setup open that video and join with editor_focus {team: code, name, start, end}. Use a separate session per helper. If sharing one connector, keep one lead and use distinct part IDs for proposals. Without direct access, return suggestions to the lead. Read editor_page_read and editor_parts_read. Use editor_parts_write with the current version for project asset picks. Only the lead calls editor_part_place with partId, partsVersion and revision. Re-read on conflicts before deciding what still applies. Team changes can be undone by receipt. Never pass credentials in a brief.";
 
+function previewInputs(tool: typeof pairedTools[number], full: boolean, library: boolean) {
+  const properties: Record<string, unknown> = { ...tool.inputSchema.properties };
+  if (!full) for (const field of ["graphicStyle", "story"]) delete properties[field];
+  if (!library) for (const field of ["graphic", "walkthrough"]) delete properties[field];
+  const description = full ? "Preview frames, sound or video in microseconds. Review graphicStyle separately at its current revision." +
+    (library ? " Preview a Library graphic or walkthrough before applying." : "") : tool.description;
+  return { ...tool, description, inputSchema: { ...tool.inputSchema, properties } };
+}
+
 export function scopedTools(access: ToolAccess) {
   return pairedTools.filter(t => permitsMethod(access, TOOL_METHODS[t.name])).map(t => {
     if (access.role !== "full") {
+      if (TOOL_METHODS[t.name] === "agentPreview") return previewInputs(t, false, false);
       if (TOOL_METHODS[t.name] === "state") return { ...t, inputSchema: schema({ projectId: string }),
         description: access.role === "editor" ? "Read clips and zoom IDs. Use zoomUpdate with id and value to revise an existing zoom." : t.description };
       return t;
@@ -64,7 +74,7 @@ export function scopedTools(access: ToolAccess) {
           revision: number, clipIds: { type: "array", items: string, minItems: 1, maxItems: 8 },
           captionOffset: { ...number, minimum: 0 }, gradeOffset: { ...number, minimum: 0 },
         }, ["revision"]) }) };
-      case "agentPreview": return { ...t, description: "Preview frames, sound or a saved video range in microseconds." };
+      case "agentPreview": return previewInputs(t, true, !!access.library);
       case "edit": return { ...t, description: "Edit the approved project with its current revision. See editor_discover for commands. Try {type:pictureFix,clipIds:[id],referenceAssetId:id} or {type:gradeApply,gradeId:id,clipIds:[id],strength:0.7}. Save grades within this project only." };
       case "import": return { ...t, description: "Copy from source/clip.mp4 or the project's media folder. Set start in microseconds to place a clip. Linked imports are disabled. For a browser demo use one video and browser {id,eventsFile?,insert?} without start or trackId. See editor_guide topic browser-demos." };
       case "export": return { ...t, description: "Render to the approved project's exports folder. Returns job ID and filename. Supply its current revision and projectId." };
@@ -98,6 +108,8 @@ export function accessHelp(access: ToolAccess) {
     ...(full ? { production: [
       "For browser demos use editor_import with browser, editor_state with demo and editor_edit with the returned command. See editor_guide topic browser-demos. Browser access is separate.",
       ...(access.folder ? ["source/ starts at the approved folder. Include subfolders. Check an exact recording via editor_state demo {action:'preflight',revision,file,eventsFile?} for the import alias and decoded size."] : []),
+      "For speech cleanup read editor_guide topic first-cut. Plan with editor_first_cut before applying.",
+      ...(access.library ? ["Use editor_library_get with projectId for pinned members. Use editor_graphic_add for Library graphics. Paired Part placement accepts picks and layout only."] : []),
       "Start editor_transcribe with installed models and read editor_transcript_range once ready.",
       "Compare editor_process_audio with action auto and compareOnly true before creating and applying a voice with audioApply.",
       "Use editor_reference and editor_visual_check before grading. Check the timeline and completed result.exportId with editor_quality.",
