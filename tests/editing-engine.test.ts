@@ -225,6 +225,15 @@ test("key interpolation and two-sided transitions stay on source time",()=>{
   assert.throws(()=>cutTransition(q,"b","a","flash",400000));
 });
 
+test("push scales one sample per pixel so UI edges never crossfade with a second copy",()=>{
+  const p=fixture(), q=edit(p,cutTransition(p,"a","b","push",200000));
+  for(const clip of q.clips.slice(0,2)){
+    const effect=clip.effects![0];
+    assert.equal(effect.code!.match(/texture\s*\(/g)?.length,1);
+    assert.equal(paramAt(effect,"mixAmount",(effect.from+effect.to)/2),.5);
+  }
+});
+
 test("delayed copy detection rejects silence and recovers a known reflection",()=>{
   let seed=7;
   const x=Float32Array.from({length:32000},()=>((seed=seed*16807%2147483647)/2147483647)-.5);
