@@ -1,5 +1,10 @@
 import { timelineReview, scanPicture, WIDTH, HEIGHT } from "../packages/project-core/quality";
 import test from "node:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { ProjectStore } from "../packages/project-core/store";
+import { recordChange } from "../packages/project-core/change-log";
 import assert from "node:assert/strict";
 import { createProject, apply, type Project, type Command } from "../packages/project-core/index";
 import {
@@ -174,6 +179,51 @@ test("idle plan keeps results, explicit waits and captions and cannot repeat a c
   p = change(p, plan.command!);
   assert.equal(p.captions![0].start, 7.5 * M);
   for (const c of p.clips) assert.equal(planDemoPace(p, c.id, gaps, wait).command, null);
+});
+
+test("one pace edit with two gaps restores intermediate and trailing captions across restarts", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "demo-pace-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const seed = new ProjectStore();
+  await seed.setWorkspace(root);
+  const project = imported(await seed.create("Pace"));
+  // Standalone instructions move on the timeline without being rebound to a new clip at each split.
+  project.captions = [
+    { id: "middle", text: "Read", start: 9 * M, duration: M },
+    { id: "last", text: "Save", start: 17 * M, duration: M },
+  ];
+  await writeFile(path.join(seed.directory, "project.nami.json"), JSON.stringify(project));
+  async function reopen() {
+    const store = new ProjectStore();
+    await store.setWorkspace(root);
+    store.onSessionChange = (session, change) => {
+      if (change) void session.exclusive(() => recordChange(session.directory, change));
+    };
+    await store.open(project.id);
+    return store.session!;
+  }
+  const s = await reopen();
+  const original = s.project;
+  const plan = planDemoPace(original, original.clips[0].id, [
+    { start: 4 * M, end: 8 * M }, { start: 11 * M, end: 16 * M },
+  ]);
+  assert.equal(plan.cuts.length, 2);
+  const actor = { kind: "agent" as const, sessionId: "demo" };
+  const meta = { author: { ...actor, client: "Demo" } };
+  const edited = await s.commit(plan.command!, plan.revision, undefined, meta);
+  assert.deepEqual(edited.captions!.map(c => c.start), [6.5 * M, 11 * M]);
+  const ids = [s.receipts.at(-1)!.id];
+  await s.exclusive(async () => {});
+  const cold = await reopen();
+  const undone = await cold.undoChanges(ids, "undo", actor, meta);
+  await cold.exclusive(async () => {});
+  assert.deepEqual(undone.project.captions, original.captions);
+  assert.deepEqual(undone.project.clips, original.clips);
+  const again = await reopen();
+  const redone = await again.undoChanges(ids, "redo", actor, meta);
+  await again.exclusive(async () => {});
+  assert.deepEqual(redone.project.captions, edited.captions);
+  assert.deepEqual(redone.project.clips, edited.clips);
 });
 
 test("replacement changes one occurrence, keeps its point framing, and requires explicit fit for different lengths", () => {

@@ -140,11 +140,14 @@ export function touches(before: Project, after: Project, exactMoves = false): To
     if (spans.length) at = Math.min(at, Math.min(...spans.map((s) => s.start)));
     const lf = TIMED[last.kind];
     ripple = { at: Math.max(0, at), delta: last.b[lf] - last.a[lf] };
-  } else {
-    for (const s of slid) {
-      objects.push({ kind: COLLECTIONS[s.kind], id: s.a.id });
-      spans.push(changedSpan(s.kind, s.a, s.b)!);
-    }
+  }
+  // A batch can cut several gaps. Keep the trailing ripple for stale-edit
+  // checks, but save exact positions for items that moved by a different amount.
+  for (const s of slid) {
+    const field = TIMED[s.kind];
+    if (ripple && s.b[field] - s.a[field] === ripple.delta) continue;
+    objects.push({ kind: COLLECTIONS[s.kind], id: s.a.id });
+    spans.push(changedSpan(s.kind, s.a, s.b)!);
   }
   const range = spans.length
     ? { start: Math.min(...spans.map((s) => s.start)), end: Math.max(...spans.map((s) => s.end)) }
