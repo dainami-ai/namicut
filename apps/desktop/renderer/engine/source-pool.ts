@@ -210,6 +210,11 @@ export class VideoSourceReader {
   /** Replace the plan. Segments for the same run keep their frames, decoder and progress. */
   setPlan(segments: Segment[]) {
     const old = this.plan;
+    // A drag may land exactly on a keyframe. Its one-packet plan is already
+    // exhausted, even though that picture was fresh enough to resume on.
+    if (old.some(p => p.keyOnly && segments.some(s => s.runId === p.runId && !s.keyOnly)))
+      return this.reset(segments);
+    if (!old.length && !segments.length) return;
     const next: Plan[] = segments.map((s) => {
       const same = old.find((p) => p.runId === s.runId);
       if (same) { same.until = s.until; same.to = s.to; same.at = s.at; return same; }
@@ -224,6 +229,10 @@ export class VideoSourceReader {
   }
   /** Throw everything away (a seek): frames, decoder work, plan. */
   reset(segments: Segment[]) {
+    // Distant jumps visit every reader. Don't reconfigure decoders on files
+    // that already dropped their last plan and hold no frames.
+    if (!segments.length && !this.plan.length && !this.frames.length &&
+        this.lanes.every(l => !l.cursor && !l.tags.size && !l.alphaPending && !l.colourWait.length && !l.alphaWait.length)) return;
     this.epoch++;
     this.time = segments.length ? Math.min(...segments.map((s) => s.at)) : 0;
     for (const h of this.frames) close(h.frame);

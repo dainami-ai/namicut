@@ -19,6 +19,11 @@ test("preview copies: only videos over 1080p, fitted inside 1920×1080 with the 
 
 test("preview copies keep every frame's time and the sound as is", () => {
   const args = previewArgs("in.mov", "out.mov", { width: 1410, height: 1080, timescale: 600, hardware: true }).join(" ");
+  assert.doesNotMatch(args, /-hwaccel/);
+  const input = {width:1920, height:1080, hardware:true, accelerateInput:true};
+  assert.match(previewArgs("a.mp4","b.mp4",input).join(" "), /-hwaccel videotoolbox .* -i a.mp4/);
+  for(const fallback of [{...input,hardware:false},{...input,alpha:[]}])
+    assert.doesNotMatch(previewArgs("a.mp4","b.mp4",fallback).join(" "), /-hwaccel/);
   assert.match(args, /-fps_mode passthrough/);
   assert.match(args, /-video_track_timescale 600/);
   assert.match(args, /-c:a copy/);

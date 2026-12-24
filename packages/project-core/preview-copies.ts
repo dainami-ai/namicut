@@ -6,7 +6,7 @@ import { setPriority } from "node:os";
 import path from "node:path";
 import { binary, projectCacheDirectory, run } from "./store";
 import { activeClips, uid, type Asset, type Project } from "./index";
-import { alphaDecoder } from "../motion/alpha-input";
+import { alphaDecoder, uhdH264 } from "../motion/alpha-input";
 
 /**
  * Preview copies: a light H.264 copy of large videos and HD footage with widely spaced keyframes, made in the background, one at a time.
@@ -105,7 +105,7 @@ export async function sourceAlpha(file: string): Promise<string[] | undefined> {
 export const previewExtension = (file: string) => (path.extname(file).toLowerCase() === ".mov" ? ".mov" : ".mp4");
 
 /** `alpha`: the source is see-through (its input options): the copy is a see-through VP9 WebM. */
-export function previewArgs(input: string, output: string, o: { width: number; height: number; timescale?: number; hardware: boolean; alpha?: string[] }) {
+export function previewArgs(input: string, output: string, o: { width: number; height: number; timescale?: number; hardware: boolean; accelerateInput?: boolean; alpha?: string[] }) {
   if (o.alpha) return [
     "-v", "error", "-nostdin", "-y", "-progress", "pipe:1", ...o.alpha, "-i", input,
     "-map", "0:v:0", "-map", "0:a:0?",
@@ -118,7 +118,10 @@ export function previewArgs(input: string, output: string, o: { width: number; h
     output,
   ];
   return [
-    "-v", "error", "-nostdin", "-y", "-progress", "pipe:1", "-i", input,
+    "-v", "error", "-nostdin", "-y", "-progress", "pipe:1",
+    // The background copy should leave CPU time for interactive playback.
+    ...(o.hardware && o.accelerateInput ? ["-threads", "2", "-hwaccel", "videotoolbox", "-filter_threads", "3"] : []),
+    "-i", input,
     "-map", "0:v:0", "-map", "0:a:0?",
     "-vf", `scale=${o.width}:${o.height}`,
     ...(o.hardware
@@ -143,22 +146,25 @@ let hardware: Promise<boolean> | undefined;
 function hasHardware() {
   return (hardware ??= run(binary("ffmpeg"), ["-hide_banner", "-encoders"]).then(t => /h264_videotoolbox/.test(t), () => false));
 }
-async function timescale(file: string) {
+async function previewInput(file: string) {
   try {
-    const p = JSON.parse(await run(binary("ffprobe"), ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=time_base", "-of", "json", file]));
+    const p = JSON.parse(await run(binary("ffprobe"), ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=time_base,codec_name,pix_fmt,profile,width,height", "-of", "json", file]));
     const den = Number(String(p.streams?.[0]?.time_base || "").split("/")[1]);
-    return Number.isSafeInteger(den) && den > 0 && den <= 1_000_000 ? den : undefined;
+    return {
+      scale: Number.isSafeInteger(den) && den > 0 && den <= 1_000_000 ? den : undefined,
+      accelerated: process.platform === "darwin" && process.arch === "arm64" && uhdH264(p.streams?.[0] ?? {}),
+    };
   } catch {
-    return undefined;
+    return { scale: undefined, accelerated: false };
   }
 }
 
 /** The bundled ffmpeg, at low priority, with the hardware encoder when there is one. */
 export const ffmpegEncoder: PreviewEncoder = (job, progress) => {
   let child: ChildProcess | undefined;
-  const attempt = (hw: boolean, scale?: number) =>
+  const attempt = (hw: boolean, accelerateInput: boolean, scale?: number) =>
     new Promise<void>((resolve, reject) => {
-      child = backgroundProcess(binary("ffmpeg"), previewArgs(job.input, job.output, { width: job.width, height: job.height, timescale: scale, hardware: hw, alpha: job.alpha }), job.output);
+      child = backgroundProcess(binary("ffmpeg"), previewArgs(job.input, job.output, { width: job.width, height: job.height, timescale: scale, hardware: hw, accelerateInput, alpha: job.alpha }), job.output);
       try { if (child.pid) setPriority(child.pid, 15); } catch {}
       let errors = "", out = "";
       child.stdout!.on("data", (d: Buffer) => {
@@ -179,12 +185,18 @@ export const ffmpegEncoder: PreviewEncoder = (job, progress) => {
       child?.stdin?.end();
     },
     done: (async () => {
-      const [hw, scale] = await Promise.all([hasHardware(), timescale(job.input)]);
-      const go = (h: boolean) => {
+      const [hw, {scale, accelerated}] = await Promise.all([hasHardware(), previewInput(job.input)]);
+      const go = (h: boolean, decode = false) => {
         if (stopped) throw new Error("Stopped");
-        const p = attempt(h, scale); handle.child = child; return p;
+        const p = attempt(h, decode, scale); handle.child = child; return p;
       };
       try {
+        // If the device cannot decode this stream, retry the previously
+        // supported encoder-only path before resorting to software.
+        if (hw && accelerated && !job.alpha) {
+          try { await go(true, true); return; }
+          catch { if (stopped) throw new Error("Stopped"); }
+        }
         await go(hw);
       } catch (e) {
         if (!hw || stopped) throw stopped ? new Error("Stopped") : e;

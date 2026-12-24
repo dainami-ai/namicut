@@ -96,9 +96,70 @@ export function refineMatte(alpha: Uint8Array, rgb: Uint8Array, w: number, h: nu
           weights += weight;
         }
       }
-      alpha[i] = Math.round((a + sum / weights) / 2);
+      // Trust matching local colours more than the resized outline, but
+      // keep motion blur if the small guide has no good colour match.
+      const blend = Math.min(.8, weights);
+      alpha[i] = Math.round(a + (sum / weights - a) * blend);
     }
   }
+}
+
+/** Short-lived colour and opacity evidence at model resolution. A stationary
+ * surface can reappear between moving fingers. Trust it only while its colour
+ * and nearby predictions agree, and let persistent new evidence replace it. */
+export function matteHistory(side: number) {
+  const size = side * side;
+  const anchor = new Uint8Array(3 * size), prior = new Uint8Array(size), age = new Uint8Array(size);
+  const proposal = new Uint8Array(size), confidence = new Uint8Array(size), original = new Uint8Array(size);
+  return (alpha: Uint8Array, rgb: Uint8Array) => {
+    proposal.set(alpha);
+    confidence.fill(0);
+    for (let i = 0; i < size; i++) {
+      const j = i * 3, a = alpha[i];
+      const diff = Math.max(Math.abs(rgb[j] - anchor[j]), Math.abs(rgb[j+1] - anchor[j+1]), Math.abs(rgb[j+2] - anchor[j+2]));
+      if (age[i] && diff < 30) {
+        confidence[i] = Math.min(age[i], 12);
+        if (Math.abs(a - prior[i]) > 18) {
+          const weight = Math.min(.96, age[i] / 12) * Math.min(1, (30 - diff) / 14);
+          proposal[i] = Math.round(a + (prior[i] - a) * weight);
+          age[i] = Math.max(0, age[i] - 2);
+          continue;
+        }
+        age[i] = a < 10 || a > 245 ? Math.min(24, age[i] + 2) : age[i] - 1;
+      } else if (age[i]) {
+        age[i]--;
+        continue;
+      } else if (a < 10 || a > 245) age[i] = 1;
+      else continue;
+      anchor[j] = rgb[j]; anchor[j+1] = rgb[j+1]; anchor[j+2] = rgb[j+2];
+      prior[i] = a;
+    }
+    // A single pixel with a similar colour is weak evidence. Filter proposed
+    // repairs in a sparse neighbourhood before scaling the matte up.
+    original.set(alpha);
+    for (let i = 0; i < size; i++) {
+      const x = i % side, y = (i - x) / side, j = i * 3;
+      const a = original[i];
+      if (proposal[i] === a && (a === 0 || a === 255) &&
+          (!x || proposal[i-1] === a) && (x === side-1 || proposal[i+1] === a)) continue;
+      let sum = 0, weights = 0, change = 0;
+      for (let v = Math.max(0, y-6); v <= Math.min(side-1, y+6); v += 2) {
+        for (let u = Math.max(0, x-6); u <= Math.min(side-1, x+6); u += 2) {
+          const q = v * side + u, k = q * 3;
+          const dr = rgb[j]-rgb[k], dg = rgb[j+1]-rgb[k+1], db = rgb[j+2]-rgb[k+2];
+          const w = (1 + confidence[q]/3) / (1 + (dr*dr + dg*dg + db*db)/900) ** 2;
+          weights += w;
+          sum += w * proposal[q];
+          change += w * Math.abs(proposal[q] - original[q]);
+        }
+      }
+      if (weights > 5 && change) {
+        const blend = Math.min(1, change / (weights * 36));
+        const target = 255 * Math.max(0, Math.min(1, (sum / weights - 38) / 179));
+        alpha[i] = Math.round(a + blend * (target - a));
+      }
+    }
+  };
 }
 
 /** Damp small changes in the matte on still pixels only. Run in output order. */

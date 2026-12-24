@@ -125,6 +125,9 @@ export function paintLayer(frame: LayerFrame, asset: Project["assets"][number] |
   const fullBleed = !draft && !cropping && isFullBleedBox(rect, clip, geometry.radius);
   const opacity = warm ? (warm === "paint" ? 0.002 : 0) : layoutOpacity < 1 ? layoutOpacity * (transition.opacity ?? 1) : transition.opacity;
   const shape = cropping ? {} : shapeStyle(clip, rw, rh);
+  // HTML overlays move in element units. The track is expressed in canvas units.
+  const { x, y } = g.fx.slide;
+  const slide = clip.motionId && (x || y) ? `translate(${pct(x / rect.width)}, ${pct(y / rect.height)})` : "";
   return {
     outer: {
       left: fullBleed ? "-1px" : pct(rect.x),
@@ -132,7 +135,7 @@ export function paintLayer(frame: LayerFrame, asset: Project["assets"][number] |
       width: fullBleed ? "calc(100% + 2px)" : pct(rect.width),
       height: fullBleed ? "calc(100% + 2px)" : pct(rect.height),
       pointerEvents: hidden || asset?.kind === "audio" ? "none" : "",
-      transform: transition.transform ?? "",
+      transform: slide && transition.transform ? slide + " " + transition.transform : slide || transition.transform || "",
       clipPath: transition.clipPath ?? "",
       opacity: opacity === undefined ? "" : String(opacity),
       visibility: hidden && !warm ? "hidden" : "",
