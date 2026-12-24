@@ -25,7 +25,7 @@ export async function loadCursorTracks(p: Project, directory: string): Promise<C
       let hit = cache.get(file);
       if (hit?.stamp !== stamp) {
         const track = buildTrack(parseCursorFile(JSON.parse(await fs.readFile(file, "utf8"))), {
-          assetId: asset.id, startOffset: screen.startOffset, duration: asset.duration,
+          assetId: asset.id, automated: take.capture?.browser?.automated, startOffset: screen.startOffset, duration: asset.duration,
           width: asset.width, height: asset.height, baked: cursor.baked, lost: cursor.lost,
         });
         cache.set(file, (hit = { stamp, track }));

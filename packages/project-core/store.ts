@@ -1,3 +1,4 @@
+import { importBrowserTake, type BrowserTakeRequest } from "./browser-import";
 import { finishPlacement, type PartsFile } from "./parts";
 import { checkOperation, operationScope } from "./operation-scope";
 import type { CaptureRole, TakeCapture } from "./capture-take";
@@ -516,6 +517,9 @@ export class ProjectSession {
       });
     }
     await saveDocument(path.join(this.directory, "project.nami.json"), p);
+  }
+  importBrowserTake(request: BrowserTakeRequest, meta?: ChangeMeta) {
+    return importBrowserTake(this, this.workspace.root, request, meta);
   }
   async importFiles(
     files: string[],

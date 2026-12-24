@@ -3,6 +3,10 @@
 Detailed feature notes, limits and history for people working on the code. The short overview is in the
 [README](../README.md).
 
+## Browser demo engine
+
+[Import and edit a browser recording](browser-demos.md) through a scoped project session. This internal API supports a single page at constant dimensions. The caller supplies the video and any timed events, checks the result on screen, and confirms which waits can be removed. A retake replaces one split clip with an unused take. Different lengths require explicit fitting and ambiguous speech or timing changes require review. Public agent tools and an integrated browser recorder are outside this API.
+
 ## Agent quality review
 
 - When generating captions, skip a word at a cut only if the clip keeps less than 100 ms and less than half of that word in source time. Complete short words and the source transcript remain available. If only fragments remain, generation stops before replacing existing captions. This timing heuristic cannot judge which syllables are audible.

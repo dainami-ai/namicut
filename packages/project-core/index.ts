@@ -11,6 +11,7 @@ import {
 } from "./speech";
 import { cutLayouts, validateLayouts, layoutGaps } from "./layouts";
 import { inferSceneLinks, cleanTakeEdits, useTakeInPlace, insertTakeAt, moveScene, nextRecordingName, sceneSpan, syncScenes, type SceneBoard } from "./scenes";
+import { browserInfo, validateDemoInfo, replaceDemoStep, type ReplaceDemoStep } from "./browser-demo";
 import { validateTakeCapture, type TakeCapture } from "./capture-take";
 import type { LayoutKind, LayoutOptions, LayoutStyle } from "./layout-kinds";
 import { type Zoom, type ZoomStyle, type AutoCandidate, validateZooms, migratePunches, applyAutoZooms, checkZoomChange, ZOOM_LEVEL_RANGE } from "./zooms";
@@ -68,6 +69,8 @@ export type Motion = {
   duration: number;
 };
 export type Clip = {
+  /** Original source boundaries of a browser retake, used only for adjacent zoom joins. */
+  demoJoin?: { assetId: string; start: number; end: number };
   /** One side of an explicitly separated embedded A/V stream. */
   sourceStream?: "picture" | "audio";
   id: string;
@@ -308,6 +311,7 @@ const ROLE_NAMES: Record<LaneRole, string> = { voice: "Voice", music: "Music", s
 /** A sound lane's role; picture and graphics lanes have none. */
 export const laneRole = (t: Pick<Project["tracks"][number], "kind" | "role">): LaneRole | undefined => t.kind === "audio" ? t.role ?? "voice" : undefined;
 export type Command =
+  | ReplaceDemoStep
   | Ramp
   | GradeCommand
   | EffectCommand
@@ -822,7 +826,14 @@ export function validate(p: Project): void {
       assert(/^[a-zA-Z0-9_-]{1,128}$/.test(row.id), "Invalid object ID");
   }
   const assetIds = p.assets.map((a) => a.id);
-  for (const t of p.takes) if (t.capture !== undefined) validateTakeCapture(t.capture, assetIds);
+  for (const t of p.takes) if (t.capture !== undefined) {
+    validateTakeCapture(t.capture, assetIds);
+    if (t.capture.browser) {
+      const asset = p.assets.find(a => a.id === t.capture!.sources[0].assetId);
+      assert(asset?.kind === "video" && asset.takeId === t.id && t.assetIds.length === 1 && t.assetIds[0] === asset.id, "Invalid browser source");
+      validateDemoInfo(t.capture.browser, asset.duration);
+    }
+  }
   for (const c of p.captions || []) validateCaption(c);
   for (const scene of p.scenes || []) {
     assert(
@@ -1544,10 +1555,14 @@ export function apply(
       p.zooms!.sort((a, b) => a.start - b.start);
       break;
     }
-    case "zoomRemove":
-      assert(p.zooms?.some((z) => z.id === command.id), "Zoom not found");
+    case "zoomRemove": {
+      const removed = p.zooms?.find(z => z.id === command.id);
+      assert(removed, "Zoom not found");
+      const info = browserInfo(p, removed.assetId);
+      if (info) (info.omitted ??= []).push({start:removed.start,end:removed.end});
       p.zooms = p.zooms!.filter((z) => z.id !== command.id);
       break;
+    }
     case "zoomSplit": {
       const z = p.zooms?.find((z) => z.id === command.id);
       assert(z, "Zoom not found");
@@ -2141,6 +2156,9 @@ export function apply(
       assert(command.linked.hash===a.linked.hash,"Relink must preserve original media bytes");
       a.linked=copy(command.linked);break;
     }
+    case "replaceDemoStep":
+      replaceDemoStep(p,command,uid);
+      break;
     case "replaceMedia": {
       assert(Array.isArray(command.replacements) && command.replacements.length>0 && command.replacements.length<=10,"Choose 1 to 10 files to replace");
       assert(["carry","clear"].includes(command.transcript),"Transcript must be carry or clear");
@@ -2148,6 +2166,7 @@ export function apply(
       for(const {from,asset,keepVoice} of command.replacements) {
         const old=p.assets.find(a=>a.id===from);
         assert(old,"Media to replace not found");
+        assert(!browserInfo(p,from),"Use a replacement browser take to keep the pointer bound to the right recording");
         assert(asset && asset.id!==from && !p.assets.some(a=>a.id===asset.id),"Replacement needs a new media record");
         assert(asset.kind===old.kind,`${asset.name} is ${asset.kind}; ${old.name} is ${old.kind}`);
         const { voices, linked, problems, speechIds } = replacementVoices(p,from,asset,keepVoice);

@@ -1,8 +1,10 @@
+import type { DemoInfo } from "./browser-demo";
 /** How one native capture becomes a take: file roles, a shared clock and sync offsets. */
 export type CaptureRole = "screen" | "camera" | "microphone" | "systemAudio";
 export type TakeCapture = {
   /** All start offsets are on the native host clock, relative to the moment recording started. */
-  clock: "host";
+  clock: "host" | "browser";
+  browser?: DemoInfo;
   fps?: number;
   sources: { assetId: string; role: CaptureRole; startOffset: number }[];
   /** cursor.json (v2) relative to the project directory. */
@@ -64,7 +66,8 @@ export function captureImport(files: HelperFile[], fps?: unknown) {
 export function validateTakeCapture(c: unknown, assetIds: string[]) {
   const v = c as TakeCapture;
   const ok =
-    !!v && typeof v === "object" && v.clock === "host" &&
+    !!v && typeof v === "object" && ((v.clock === "host" && v.browser === undefined) ||
+      (v.clock === "browser" && !!v.browser && v.sources?.length === 1 && v.sources[0]?.role === "screen" && v.sources[0].startOffset === 0)) &&
     (v.fps === undefined || (Number.isInteger(v.fps) && v.fps >= 1 && v.fps <= 60)) &&
     Array.isArray(v.sources) && v.sources.length <= 8 &&
     v.sources.every((s) => s && assetIds.includes(s.assetId) && ORDER.includes(s.role) &&
