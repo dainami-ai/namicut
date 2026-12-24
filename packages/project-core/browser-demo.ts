@@ -28,8 +28,9 @@ export type DemoInfo = {
   omitted?: { start: number; end: number }[];
 };
 
+export class DemoError extends Error {}
 function requireDemo(ok: unknown, why: string): asserts ok {
-  if (!ok) throw new Error(why);
+  if (!ok) throw new DemoError(why);
 }
 const time = (n: number) => Number.isSafeInteger(n) && n >= 0;
 const point = (n: number) => Number.isFinite(n) && n >= 0 && n <= 1;
@@ -264,19 +265,34 @@ export function planDemoPace(p: Project, clipId: string, idle: Span[], protect: 
   );
   const guard = [
     ...protect,
+    ...p.transcript.filter(w => w.assetId === asset.id),
     ...info.markers.map((e) => ({ start: e.t, end: e.t + 1 })),
     ...(p.zooms ?? []).filter((z) => z.assetId === asset.id && z.origin === "manual"),
   ];
   const blocked = [...(p.captions ?? []), ...p.clips.filter((c) => c.id !== clip.id)].map(span);
   const cuts: Span[] = [];
+  const skipped: { range: Span; reason: string }[] = [];
   for (const r of [...idle].sort((a, b) => a.start - b.start)) {
     const start = r.start + margin,
       end = r.end - margin;
-    if (end <= start || start < clip.in || end > clipSourceEnd(clip)) continue;
-    if (asset.hasAudio && !clip.muted && clip.sourceStream !== "picture") continue;
-    if (guard.some((g) => overlaps(g, { start, end }))) continue;
+    const skip = (reason: string) => skipped.push({ range: r, reason });
+    if (end <= start || start < clip.in || end > clipSourceEnd(clip)) {
+      skip("Outside this placement or shorter than the margins.");
+      continue;
+    }
+    if (asset.hasAudio && !clip.muted && clip.sourceStream !== "picture") {
+      skip("Protecting the original sound.");
+      continue;
+    }
+    if (guard.some((g) => overlaps(g, { start, end }))) {
+      skip("Overlaps a marker, instruction, manual zoom or protected interval.");
+      continue;
+    }
     const cut = { start: toTimeline(clip, start), end: toTimeline(clip, end) };
-    if (cut.end <= cut.start || blocked.some((g) => overlaps(g, cut))) continue;
+    if (cut.end <= cut.start || blocked.some((g) => overlaps(g, cut))) {
+      skip("Check the duration and overlapping captions, narration or layers.");
+      continue;
+    }
     requireDemo(!cuts.some((g) => overlaps(g, cut)), "Overlapping idle intervals");
     cuts.push(cut);
   }
@@ -289,13 +305,13 @@ export function planDemoPace(p: Project, clipId: string, idle: Span[], protect: 
           .map((c) => ({ type: "cutRange", ...c, ripple: true })),
       }
     : null;
-  return { revision: p.revision, cuts, command };
+  return { revision: p.revision, cuts, skipped, command };
 }
 
-export type ReplaceDemoStep = { type: "replaceDemoStep"; clipId: string; from: string; assetId: string; fit: boolean };
+export type ReplaceDemoStep = { type: "replaceDemoStep"; clipId: string; from: string; assetId: string; fit: boolean; preserveText?: boolean };
 /** Swap one whole screen clip. Split a longer source at the two step boundaries first.
  * A fit preserves the timeline and retimes only the replacement picture and its pointer. */
-export function planDemoStep(p: Project, clipId: string, assetId: string, fit = false) {
+export function planDemoStep(p: Project, clipId: string, assetId: string, fit = false, preserveText = false) {
   const c = screenClips(p).find((c) => c.id === clipId);
   const old = p.assets.find((a) => a.id === c?.assetId),
     next = p.assets.find((a) => a.id === assetId);
@@ -303,30 +319,49 @@ export function planDemoStep(p: Project, clipId: string, assetId: string, fit = 
     c && old && next && old.id !== next.id && browserInfo(p, old.id) && browserInfo(p, next.id),
     "Choose a screen step and another imported browser take",
   );
-  requireDemo(next.width === old.width && next.height === old.height, "Reframe a different sized recording explicitly");
+  requireDemo(old.width && old.height && next.width && next.height && next.width * old.height === next.height * old.width,
+    "Different aspect ratio. Recapture at the original aspect ratio or reframe manually.");
   requireDemo(!screenClips(p).some((v) => v.assetId === next.id), "Use a spare take so source zooms remain isolated");
   const speed = next.duration / c.duration;
   const other = p.clips.filter((v) => v.id !== clipId && overlaps(span(c), span(v))).map((v) => v.id);
   const captions = (p.captions ?? []).filter((v) => overlaps(span(c), span(v)));
-  const attached = captions.some((v) => v.clipId === c.id || v.assetId === old.id);
-  requireDemo(
-    !attached &&
-      !p.transcript.some((w) => w.assetId === old.id || w.assetId === next.id) &&
-      (!(old.hasAudio || next.hasAudio) || c.muted || c.sourceStream === "picture"),
-    "Separate narration and review speech alignment before replacing this step",
-  );
+  const attached = (p.captions ?? []).filter(v => v.clipId === c.id ||
+    (!v.clipId && v.assetId === old.id && overlaps(span(c), span(v))));
+  const end = clipSourceEnd(c);
+  const words = p.transcript.filter(w => w.assetId === old.id && w.start < end && w.end > c.in);
+  requireDemo(!(old.hasAudio || next.hasAudio) || c.muted || c.sourceStream === "picture",
+    "Review speech alignment. Replace only a silent or separated picture step.");
+  requireDemo(!p.transcript.some(w => w.assetId === next.id), "Use a spare without competing text.");
+  if (words.length || attached.length) {
+    requireDemo(!old.hasAudio && !next.hasAudio, "Review speech alignment before replacing this step");
+    requireDemo(preserveText === true, "Review the instructions. Set preserveText true only if the same words apply.");
+    const ids = new Set(words.map(w => w.id));
+    requireDemo(!p.clips.some(layer => layer.bindings?.some(b =>
+      b.kind === "word" && b.instanceId === c.instanceId && b.wordId && ids.has(b.wordId))),
+      "Review word-linked motion before replacing this step.");
+    requireDemo(words.every(w => w.start >= c.in && w.end <= end) &&
+      attached.every(v => v.clipId === c.id && v.assetId === old.id && v.start >= c.start &&
+        v.start + v.duration <= c.start + c.duration && v.wordIds?.length && v.wordIds.every(id => ids.has(id))),
+      "Split between instructions. Review crossing words or unbound captions first.");
+  }
   requireDemo(
     !(c.effects?.length || c.masks?.length) || (speed === 1 && !c.in && (c.speed ?? 1) === 1),
     "Review source-timed effects and masks before retiming this step",
   );
+  const manual = (p.zooms ?? []).filter(z => z.assetId === old.id && z.origin === "manual" && z.start < end && z.end > c.in);
   const command: ReplaceDemoStep | null =
     speed === 1 || (fit && speed >= 0.25 && speed <= 4)
-      ? { type: "replaceDemoStep", clipId, from: old.id, assetId, fit }
+      ? { type: "replaceDemoStep", clipId, from: old.id, assetId, fit, ...(preserveText && { preserveText }) }
       : null;
   return {
     revision: p.revision,
     command,
     speed,
+    resized: old.width !== next.width,
+    instructionCount: words.length,
+    reviewZoomIds: manual.map(z => z.id),
+    ...(speed !== 1 && { timing: speed < .25 || speed > 4 ? "Outside 0.25–4×. Trim or recapture." :
+      "Trim or recapture for natural speed. Use fit only after reviewing the timing." }),
     naturalDelta: next.duration - c.duration,
     protectedClips: other,
     protectedCaptions: captions.map((v) => v.id),
@@ -336,7 +371,7 @@ export function planDemoStep(p: Project, clipId: string, assetId: string, fit = 
 
 export function replaceDemoStep(p: Project, request: ReplaceDemoStep, uid: () => string) {
   const { assetId, clipId, fit } = request;
-  const { command, speed } = planDemoStep(p, clipId, assetId, fit);
+  const { command, speed } = planDemoStep(p, clipId, assetId, fit, request.preserveText);
   requireDemo(
     typeof fit === "boolean" && command && command.from === request.from,
     "Review the changed step and explicitly choose fit",
@@ -360,6 +395,23 @@ export function replaceDemoStep(p: Project, request: ReplaceDemoStep, uid: () =>
     p.zooms!.push({ ...structuredClone(z), id: uid(), assetId, start, end });
   }
   const replacement = p.assets.find((a) => a.id === assetId)!;
+  if (command.preserveText) {
+    // Clone source words so other placements and the original remain editable.
+    const ids = new Map<string, string>();
+    const map = (t: number) => Math.min(replacement.duration, Math.round((t - clip.in) * speed / (clip.speed ?? 1)));
+    for (const w of p.transcript.slice()) {
+      if (w.assetId !== clip.assetId || w.start >= sourceEnd || w.end <= clip.in) continue;
+      const id = uid(), start = map(w.start), end = map(w.end);
+      requireDemo(end > start, "Keep the original timing for very short words.");
+      ids.set(w.id, id);
+      p.transcript.push({ ...w, assetId, id, start, end });
+    }
+    for (const cue of p.captions ?? []) {
+      if (cue.clipId !== clip.id || !overlaps(span(cue), span(clip))) continue;
+      cue.assetId = assetId;
+      cue.wordIds = cue.wordIds!.map(id => ids.get(id)!);
+    }
+  }
   if (!replacement.hasAudio) delete clip.sourceStream;
   if (!clip.demoJoin || clip.in || sourceEnd !== p.assets.find((a) => a.id === clip.assetId)!.duration)
     clip.demoJoin = { assetId: clip.assetId!, start: clip.in, end: sourceEnd };

@@ -1,3 +1,4 @@
+import { timelineReview, scanPicture, WIDTH, HEIGHT } from "../packages/project-core/quality";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createProject, apply, type Project, type Command } from "../packages/project-core/index";
@@ -271,4 +272,77 @@ test("demo requests replan reviewed edits from current measured inputs only", ()
   const replace = inspectDemo(q, { revision: q.revision, action: "replace", clipId, assetId: "spare" });
   assert.ok(replace.command);
   assert.equal(change(q, applyDemo(q, replace.command)).clips[0].assetId, "spare");
+});
+
+test("silent screen instructions generate native captions and follow only the reviewed replacement", () => {
+  let p = imported();
+  p = change(p, { type: "insert", assetId: "screen", trackId: "video", start: 20 * M });
+  p = change(p, { type: "transcript", assetId: "screen", words: [
+    { id: "first", assetId: "screen", text: "Read", start: M, end: 2*M },
+    { id: "second", assetId: "screen", text: "report", start: 2*M, end: 3*M },
+  ] });
+  p = change(p, { type: "captions", wordsPerCaption: 2 });
+  assert.equal(p.captions?.length, 2);
+  p = imported(p, "new", 24*M);
+  const spare = p.assets.find(a => a.id === "new")!;
+  Object.assign(spare, {width: 1536, height: 864});
+  const id = p.clips[0].id;
+  const q = { revision: p.revision, action: "replace" as const, assetId: "new", clipId: id, fit: true };
+  assert.throws(() => inspectDemo(p, q), /preserveText/);
+  const cmd = inspectDemo(p, {...q, preserveText: true}).command!;
+  const after = change(p, applyDemo(p, cmd));
+  assert.deepEqual(after.captions![1], p.captions![1]);
+  assert.equal(after.captions![0].assetId, "new");
+  assert.deepEqual(after.captions![0].wordIds, after.transcript.filter(w => w.assetId === "new").map(w => w.id));
+  assert.equal(after.transcript.find(w => w.assetId === "new")!.start, 1.2*M);
+  assert.deepEqual(change(after, {type:"captions",wordsPerCaption:2}).captions!.map(c => [c.text,c.start,c.duration]),
+    p.captions!.map(c => [c.text,c.start,c.duration]));
+  spare.width = 960;
+  assert.throws(() => applyDemo(p,cmd), /aspect/);
+  spare.width = 1536;
+  spare.hasAudio = true;
+  assert.throws(() => applyDemo(p,cmd), /speech/);
+});
+
+
+test("demo review distinguishes missing pointers, unmarked results, tiny controls and tight framing", () => {
+  const p = imported();
+  const info = p.takes.find(t => t.capture?.browser)!.capture!.browser!;
+  p.canvas.width = 960;
+  const w = {start:0,end:20*M};
+  const findings = () => timelineReview(p,w).findings.map(x => x.kind);
+  assert.ok(findings().includes("smallControls"));
+  assert.ok(!findings().includes("resultUnmarked"));
+  p.cursorStyle = { visible: false };
+  info.markers = info.markers.filter(x => x.type!=="result");
+  assert.ok(findings().includes("pointerMissing"));
+  assert.ok(findings().includes("resultUnmarked"));
+  info.baked = true;
+  assert.ok(findings().includes("pointerBaked"));
+  assert.ok(!findings().includes("pointerMissing"));
+  const zoomed=change(p, {type:"zoomAdd",zoom:{assetId:"screen",start:0,end:3*M,level:3,focus:{kind:"point",x:.5,y:.5},animation:"smooth"}});
+  const review=timelineReview(zoomed,w).findings.map(x=>x.kind);
+  assert.ok(review.includes("tightZoom"));
+  assert.ok(!review.includes("smallControls"));
+  const frames=new Uint8Array(WIDTH*HEIGHT*3*16).fill(255);
+  for(let i=frames.length/2;i<frames.length;i+=6)frames[i]=0;
+  const scan=scanPicture(frames,2*M,{x:0,y:0,width:.5,height:.5});
+  assert.deepEqual(scan.intervals.filter(i=>i.kind==="lowDetailRegion"),[{kind:"lowDetailRegion",start:2*M,end:3*M}]);
+  assert.ok(!scanPicture(frames,0).intervals.some(i=>i.kind==="lowDetailRegion"));
+});
+
+test("retakes and idle cuts protect words, crossings, manual edits and competing text", () => {
+  let p=imported(imported(),"spare");
+  const id=p.clips[0].id;
+  p.transcript=[{assetId:"screen",id:"w",text:"Wait",start:5*M,end:8*M}];
+  const plan=planDemoPace(p,id,[{start:4*M,end:10*M}]);
+  assert.equal(plan.command,null);
+  assert.match(plan.skipped[0].reason,/instruction/);
+  p.captions=[{id:"manual",clipId:id,assetId:"screen",text:"Keep this",start:5*M,duration:M}];
+  assert.throws(()=>planDemoStep(p,id,"spare",false,true),/unbound/);
+  p.captions=[];
+  p=change(p,{type:"split",id,at:6*M});
+  assert.throws(()=>planDemoStep(p,id,"spare",true,true),/crossing/);
+  p.transcript.push({assetId:"spare",id:"x",start:0,end:M,text:"Other"});
+  assert.throws(()=>planDemoStep(p,id,"spare",true,true),/competing/);
 });

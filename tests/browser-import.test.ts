@@ -11,6 +11,7 @@ import { operationScope } from "../packages/project-core/operation-scope";
 import { autoZoomFor, loadCursorTracks } from "../packages/project-core/cursor-file";
 import { planSnapshot } from "../packages/export/snapshot";
 import { syncFrameRoot } from "../packages/export/frame";
+import { demoPreflight } from "../apps/desktop/agent-demo";
 import { demoActions, planDemoPace } from "../packages/project-core/browser-demo";
 
 test("browser import checks grants, identity and revision before one reversible registration", async (t) => {
@@ -55,6 +56,20 @@ test("browser import checks grants, identity and revision before one reversible 
   };
   const req = { file, projectId: s.id, requestId: "first", revision: 0, interactions: JSON.stringify(payload) };
   const original = await fs.readdir(media);
+  const scope = { check: () => {}, inputs: [{ id: "source", name: "Shared", path: root }] };
+  const checkFile = (file: string) => operationScope.run(scope, () =>
+    demoPreflight(store, { action: "preflight", revision: 0, file }));
+  const ready = await checkFile(file);
+  assert.equal(ready.file, "source/page.mp4");
+  assert.equal(ready.width, 320);
+  assert.equal(ready.height, 200);
+  assert.deepEqual(await checkFile(ready.file), ready);
+  assert.ok(!JSON.stringify(ready).includes(root));
+  assert.equal(s.project.revision, 0);
+  await assert.rejects(checkFile("source/../page.mp4"), /shared inputs/);
+  await assert.rejects(checkFile("source/.private/file.mp4"), /shared inputs/);
+  await assert.rejects(operationScope.run({ ...scope, inputs: [] }, () =>
+    demoPreflight(store, {action:"preflight",revision:0,file})), /shared inputs/);
   await assert.rejects(
     operationScope.run({ check: () => {}, inputs: [] }, () => s.importBrowserTake(req)),
     /access|shared/,

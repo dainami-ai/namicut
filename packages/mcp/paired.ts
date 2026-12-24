@@ -59,7 +59,7 @@ export function scopedTools(access: ToolAccess) {
       return t;
     }
     switch (TOOL_METHODS[t.name]) {
-      case "state": return { ...t, description: "Read the current timeline. For editable IDs and safe settings, send detail with the current revision and clipIds or zero-based captionOffset and gradeOffset. Each page has up to 50 entries. Send demo {action,revision,...} alone for browser actions or focus, pace and replace plans.",
+      case "state": return { ...t, description: "Read the current timeline. For editable IDs and safe settings, send detail with the current revision and clipIds or zero-based captionOffset and gradeOffset. Each page has up to 50 entries. Send demo {action,revision,...} alone for browser preflight, actions, focus, pace and replace plans.",
         inputSchema: schema({ ...t.inputSchema.properties, detail: schema({
           revision: number, clipIds: { type: "array", items: string, minItems: 1, maxItems: 8 },
           captionOffset: { ...number, minimum: 0 }, gradeOffset: { ...number, minimum: 0 },
@@ -97,6 +97,7 @@ export function accessHelp(access: ToolAccess) {
     ...(access.role !== "viewer" ? { commands: editCommands(full) } : {}),
     ...(full ? { production: [
       "For browser demos use editor_import with browser, editor_state with demo and editor_edit with the returned command. See editor_guide topic browser-demos. Browser access is separate.",
+      ...(access.folder ? ["source/ starts at the approved folder. Include subfolders. Check an exact recording via editor_state demo {action:'preflight',revision,file,eventsFile?} for the import alias and decoded size."] : []),
       "Start editor_transcribe with installed models and read editor_transcript_range once ready.",
       "Compare editor_process_audio with action auto and compareOnly true before creating and applying a voice with audioApply.",
       "Use editor_reference and editor_visual_check before grading. Check the timeline and completed result.exportId with editor_quality.",

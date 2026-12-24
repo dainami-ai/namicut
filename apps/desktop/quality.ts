@@ -50,6 +50,7 @@ async function inspect(store:ProjectStore,dir:string,p:Project,e:ExportRecord,w:
   if(v&&a&&(Math.abs(Number(v.duration)-Number(a.duration))>.08||Math.abs(Number(v.start_time)-Number(a.start_time))>.08))
     warnings.push("Audio and picture stream boundaries differ by over 80 ms");
   const picture=v?scanPicture(await decode(file,offset,length,true),w.start,region):undefined;
+  if(picture?.intervals.some(i=>i.kind==="lowDetailRegion"))warnings.push("Low-detail region for at least 1 s. Verify the panel finished loading and shows the expected result.");
   const active=current?p.clips.filter(c=>audible(p,c)&&inside(c,w)):[];
   if(active.length&&!a)warnings.push("Missing audio stream despite audible timeline clips");
   let sound;
@@ -65,6 +66,8 @@ async function inspect(store:ProjectStore,dir:string,p:Project,e:ExportRecord,w:
     const stats=pcm.length>=1600?speechStats(pcm):undefined;
     const cuts=current?audibleCuts(p,w).filter(t=>t>=w.start+250000 && t<=w.end-250000):[];
     const jumps=cutJumps(decoded,channels,rate,w.start,cuts);
+    if(jumps.length)warnings.push("Level changes of at least 6 dB at edits. Check the reported joins.");
+    if(active.length && facts.silences.some(s=>s.end-s.start>=5e6))warnings.push("At least 5 s of quiet audio. Check for missing speech or intentional pauses.");
     if(facts.clipping.samples)warnings.push("High sample peaks in the decoded export. Check the indicated times.");
     if(active.length&&facts.peakDb< -60)warnings.push("Near silence despite active audio clips");
     if(stats?.humHz)warnings.push(`Persistent ${stats.humHz} Hz tone`);
@@ -136,5 +139,5 @@ export async function quality(store:ProjectStore,id:string,r:Request,render:(t:n
   const parity=times?await visualCheck(store,{revision:r.revision,exportId:e.id,clipIds:[],times:times.map(t=>t-from)},render):undefined;
   check();
   return {...base,encoded,alternative,parity,region,nextStart:end<until?end:undefined,
-    limits:"8 fps samples. Region affects motion only. Holds and colour steps may be deliberate. Levels and peak counts use original channels. 8 kHz mono estimates cannot prove music removal or lip sync. Sync compares a single normal-speed clip with its source when distinctive, otherwise null. Earlier exports have no current timeline checks. Inspect the actual frames and sound before delivery."};
+    limits:"8 fps samples. Region affects motion and low-detail checks. These cannot read UI text or verify outcomes. Holds and colour steps may be deliberate. Levels and peak counts use original channels. 8 kHz mono estimates cannot prove music removal or lip sync. Sync compares a single normal-speed clip with its source when distinctive, otherwise null. Earlier exports have no current timeline checks. Inspect the actual frames and sound before delivery."};
 }

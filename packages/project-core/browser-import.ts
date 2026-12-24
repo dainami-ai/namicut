@@ -4,7 +4,7 @@ import path from "node:path";
 import { approvedFile, assetRoots } from "./asset-roots";
 import { checkOperation } from "./operation-scope";
 import { uid, type Project, type Take } from "./index";
-import { demoCursor, type DemoInput, type DemoInfo } from "./browser-demo";
+import { DemoError, demoCursor, type DemoInput, type DemoInfo } from "./browser-demo";
 import { atomic, confined, copyInto, type ChangeMeta, type ProjectSession } from "./store";
 
 export type BrowserTakeRequest = {
@@ -94,11 +94,14 @@ export async function importBrowserTake(
     if (session.project.revision !== revision) throw new Error("Project changed. Read state before importing.");
   };
   current();
-  const file = await approvedFile(await assetRoots(workspace), req.file);
+  const file = await approvedFile(await assetRoots(workspace), req.file).catch(() => {
+    checkOperation();
+    throw new DemoError("Use demo preflight to check the shared recording path, including subfolders.");
+  });
   const stat = await fs.stat(file);
   const suffix = path.extname(file).toLowerCase();
   if (!stat.isFile() || !stat.size || ![".mp4", ".webm", ".mov", ".mkv"].includes(suffix))
-    throw new Error("Choose a local video recording");
+    throw new DemoError("Choose an MP4, MOV, WebM or MKV recording.");
   const takeId = uid(),
     directory = session.directory;
   const media = await confined(directory, path.join(directory, "media"));
@@ -117,7 +120,7 @@ export async function importBrowserTake(
       !Number.isSafeInteger(asset.duration) ||
       asset.duration <= 0
     )
-      throw new Error(
+      throw new DemoError(
         "Recording needs a known duration and picture size. Index the container or convert it before import.",
       );
     asset.name = path.basename(file);

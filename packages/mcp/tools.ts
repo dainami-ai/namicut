@@ -17,10 +17,11 @@ export const string = { type: "string" },
 const timeUs = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
 const demoSpans = { type: "array", maxItems: 200, items: schema({ start: timeUs, end: timeUs }, ["start", "end"]) };
 export const demoSchema = schema({
-  action: { enum: ["actions", "focus", "pace", "replace"] }, revision: timeUs, assetId: string, clipId: string,
+  action: { enum: ["actions", "focus", "pace", "replace", "preflight"] }, revision: timeUs, assetId: string, clipId: string,
   index: timeUs, offset: timeUs, limit: { ...number, minimum: 1, maximum: 100 }, resultIndex: timeUs,
   level: { type: "number", minimum: 1.1, maximum: 4 }, lead: timeUs, hold: timeUs,
-  idle: demoSpans, protect: demoSpans, margin: timeUs, fit: { type: "boolean" },
+  file: { ...string, maxLength: 4096 }, eventsFile: { ...string, maxLength: 4096 },
+  idle: demoSpans, protect: demoSpans, margin: timeUs, fit: { type: "boolean" }, preserveText: { type: "boolean" },
 }, ["action", "revision"]);
 export const browserSchema = schema({
   id: { ...string, pattern: "^[a-zA-Z0-9_-]{1,128}$", description: "Stable recording ID for retries across reconnects" },

@@ -209,6 +209,31 @@ export type ChangeMeta = {
   /** One agent call; its changes report their changeIds back to it. */
   callId?: string;
 };
+// Resolve only contiguous, exact inverse pairs. Walk backwards so an
+// undo followed by redo leaves the original edit in effect. Gaps, other
+// edits and the requested steps themselves must remain barriers.
+function activeReceipts(receipts: Receipt[], batch: Set<string>) {
+  const kept: Receipt[] = [];
+  for (let i = receipts.length - 1; i >= 0; i--) {
+    const r = receipts[i], ids = r.targets;
+    if (ids?.length && !batch.has(r.id)) {
+      const prev = receipts[i - 1];
+      if (r.action === "redo" && prev?.action === "undo" && prev.revision + 1 === r.revision &&
+          !batch.has(prev.id) && prev.targets?.length === ids.length && prev.targets.every(id => ids.includes(id))) {
+        i--;
+        continue;
+      }
+      if (r.action === "undo" && i >= ids.length && receipts.slice(i - ids.length, i).every((x, j) =>
+        !x.action && !batch.has(x.id) && ids.includes(x.id) && x.revision === r.revision - ids.length + j)) {
+        i -= ids.length;
+        continue;
+      }
+    }
+    kept.push(r);
+  }
+  return kept.reverse();
+}
+
 /** An agent tried to undo a change it has no right to. */
 export class UndoRefused extends Error {
   readonly code = "notYours";
@@ -417,11 +442,23 @@ export class ProjectSession {
     const undos = [...new Set(targets.map((t) => this.undoneBy.get(t.id)!))].map((u) => byId.get(u));
     if (action === "redo" && undos.some((u) => !u)) throw new Error("The undo that took it back is no longer listed, so it can't be redone. Change it by hand.");
     const steps = action === "undo" ? targets : (undos as Receipt[]);
+    // Redo restores a whole grouped inverse even if only one ID was named.
+    // Check current ownership for every member, including after a takeover.
+    if (action === "redo") for (const step of steps) {
+      for (const id of step.targets ?? []) {
+        const member = byId.get(id);
+        if (!member || this.undoneBy.get(id) !== step.id)
+          throw new UndoBlocked("The original group is no longer intact.", []);
+        const denied = undoRight(actor, this.ownerOf(member));
+        if (denied) throw new UndoRefused(denied);
+      }
+    }
     const batch = new Set(steps.map((r) => r.id));
+    const active = activeReceipts(this.receipts, batch);
     let p = this.project;
     for (const step of [...steps].sort((a, b) => b.revision - a.revision)) {
-      const later = this.receipts.filter((r) => r.revision > step.revision && !batch.has(r.id));
-      p = takeBack(p, step, await this.valuesFor(step.id), later, { isMe });
+      const later = active.filter((r) => r.revision > step.revision && !batch.has(r.id));
+      p = takeBack(p, step, await this.valuesFor(step.id), later, { isMe, revertingRipple: steps.some(s => s.revision > step.revision && !!s.touches.ripple) });
     }
     const named = targets.length === 1 ? targets[0].summary : `${targets.length} changes`;
     const summary = `${action === "undo" ? "Undo" : "Redo"}: ${named}`.slice(0, 200);
@@ -661,7 +698,9 @@ export class ProjectSession {
 const FINAL_COMMAND = "forgetAssets";
 /** Records what a change touched, in memory at once (the stale-edit check needs it before the next write). */
 function prepareReceipt(before: Project, after: Project, change: SessionChange) {
-  const t = touches(before, after);
+  // A grouped inverse can combine several different shifts. One ripple
+  // delta cannot represent those intermediate positions on redo.
+  const t = touches(before, after, (change.targets?.length ?? 0) > 1);
   const a = change.meta?.author;
   change.receipt = {
     id: newChangeId(),
@@ -679,7 +718,7 @@ function prepareReceipt(before: Project, after: Project, change: SessionChange) 
     ...(change.action && change.targets?.length ? { action: change.action, targets: change.targets } : {}),
     ...(change.command === FINAL_COMMAND ? { final: true as const } : {}),
   };
-  change.values = { before: touchedValues(before, t), after: touchedValues(after, t) };
+  change.values = { before: touchedValues(before, t, after), after: touchedValues(after, t, before) };
 }
 function receipt(session: ProjectSession, change: SessionChange) {
   if (!change.receipt || !change.values) return;

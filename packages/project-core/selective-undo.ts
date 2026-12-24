@@ -122,7 +122,7 @@ function setValue(p: any, o: TouchedObject, v: any, order?: string[]) {
 function onlySlid(kind: string, a: any, b: any) {
   const f = TIMED[kind];
   if (!f || !a || !b || a[f] === b[f]) return false;
-  const strip = (x: any) => JSON.stringify({ ...x, [f]: 0, ...("linkId" in x ? { linkId: 0 } : {}) });
+  const strip = (x: any) => JSON.stringify({ ...x, [f]: 0 });
   return strip(a) === strip(b);
 }
 
@@ -138,7 +138,7 @@ export function takeBack(
   target: Receipt,
   values: ChangeValues,
   later: Receipt[],
-  options: { now?: number; isMe?: (o: ChangeOwner) => boolean } = {},
+  options: { now?: number; isMe?: (o: ChangeOwner) => boolean; revertingRipple?: boolean } = {},
 ): Project {
   const now = options.now ?? Date.now();
   const who = (o: ChangeOwner) => (options.isMe?.(o) ? "you" : ownerName(o));
@@ -155,6 +155,15 @@ export function takeBack(
     const now_ = valueOf(project, o);
     let back = values.before[o.kind]?.[o.id] ?? null;
     if (o.kind === "order" ? !sameOrder(now_, want) : !same(now_, want)) {
+      // Older ripple receipts omitted fresh link IDs. A renamed singleton
+      // has no peers to detach. Never infer group membership or discard a later edit.
+      if (options.revertingRipple && o.kind === "clip" && now_?.linkId && (want as any)?.linkId &&
+          !later.some(r => r.touches.objects.some(y => key(y) === key(o))) &&
+          same({ ...now_, linkId: (want as any).linkId }, want) &&
+          !project.clips.some(c => c.id !== o.id && (c.linkId === now_.linkId || c.linkId === (want as any).linkId))) {
+        restore.push({ o, v: back });
+        continue;
+      }
       // A later cut or insert only slid it: restore it at its new place.
       if (!ripple && back && onlySlid(o.kind, want, now_)) {
         const f = TIMED[o.kind];

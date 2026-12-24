@@ -717,10 +717,11 @@ export function timelineWords(p: Project, assetId: string, bindings = transcript
     )
     .sort((a, b) => a.start - b.start);
 }
-/** The transcript follows audible timeline occurrences, across recording sources. */
+/** Follow audible occurrences and authored timed instructions on silent screen recordings. */
 export function timelineTranscript(p: Project, assetIds?: string[]) {
   const bindings = transcriptBindings(p);
-  const ids = new Set((assetIds ?? p.assets.filter(a => a.hasAudio).map(a => a.id))
+  const authored = new Set(p.transcript.map(w => w.assetId));
+  const ids = new Set((assetIds ?? p.assets.filter(a => a.hasAudio || (a.kind === "video" && authored.has(a.id))).map(a => a.id))
     .map(id => bindings.get(id) ?? id));
   const audible = new Set(
     p.clips
@@ -1257,10 +1258,13 @@ function cut(p: Project, start: number, end: number, ripple: boolean) {
     if (next) note("clip", c, next, !c.motionId);
   }
   if (pinned.length) record.pinned = pinned;
+  // Only a group spanning the cut needs a new right-hand identity. Moving
+  // a whole group must preserve its links, including across receipt undo.
+  const splitLinks = new Set(p.clips.filter(c => c.start < start).map(c => c.linkId));
   const rightLinks = new Map<string, string>();
   const lineage = new Map<string, string[]>();
   const rightLink = (c: Clip) => {
-    if (!c.linkId) return c.linkId;
+    if (!c.linkId || !splitLinks.has(c.linkId)) return c.linkId;
     if (!rightLinks.has(c.linkId)) rightLinks.set(c.linkId, uid());
     return rightLinks.get(c.linkId);
   };

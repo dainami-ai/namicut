@@ -355,6 +355,14 @@ async function checkPermissions(call, project) {
     await run(manual, "editor_open", { id: demo.id });
     assert.match((await run(manual, "editor_guide", { topic: "browser-demos" })).guide, /eventsFile/);
     assert.match((await named("Demo","editor_guide", { topic: "browser-demos" })).guide, /eventsFile/);
+    const preflight = {action:"preflight",revision:demo.revision,file:video.files[0],eventsFile:video.browser.eventsFile};
+    const selected = await demoCall("editor_state",{demo:preflight});
+    assert.equal(selected.width,320);
+    assert.equal(selected.height,180);
+    assert.equal(selected.file,"source/sample.mp4");
+    assert.ok(!JSON.stringify(selected).includes(sourceDir));
+    assert.equal((await run(manual,"editor_state",{demo:preflight})).eventsFile,"source/pointer.json");
+    await assert.rejects(demoCall("editor_state",{demo:{...preflight,file:"source/../private.mp4"}}));
     await run(manual,"editor_import",{...video,browser:{...video.browser,eventsFile:"source/../pointer.json"}},true);
     await assert.rejects(demoCall("editor_import",{...video, start:0}));
     const take = await run(manual,"editor_import",video);
@@ -392,6 +400,8 @@ async function checkPermissions(call, project) {
       await changeRole("cli",role);
       await run(manual,"editor_import",video,true);
       await assert.rejects(demoCall("editor_import",video));
+      await run(manual,"editor_state",{demo:preflight},true);
+      await assert.rejects(demoCall("editor_state",{demo:preflight}));
       await run(manual,"editor_state",{demo:query},true);
       await assert.rejects(demoCall("editor_state",{demo:query}));
       if(role==="viewer"){

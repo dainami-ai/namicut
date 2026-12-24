@@ -143,7 +143,7 @@ Record the current composed result for a saved review note, drawn in the backgro
 
 **Viewer** · projects
 
-Read the current timeline. For editable IDs and safe settings, send detail with the current revision and clipIds or zero-based captionOffset and gradeOffset. Each page has up to 50 entries. Send demo {action,revision,...} alone for browser actions or focus, pace and replace plans.
+Read the current timeline. For editable IDs and safe settings, send detail with the current revision and clipIds or zero-based captionOffset and gradeOffset. Each page has up to 50 entries. Send demo {action,revision,...} alone for browser preflight, actions, focus, pace and replace plans.
 
 ```json
 {}

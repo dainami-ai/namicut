@@ -9,7 +9,8 @@ import { visualCheck, pictureFix, subjectBackground } from "./visual-check";
 import { matchShots } from "./colour-match";
 import { inspectPicture, originalPicture } from "../../packages/export/original-picture";
 import { operationScope } from "../../packages/project-core/operation-scope";
-import { applyDemo, inspectDemo, importDemo, type DemoApply } from "./agent-demo";
+import { DemoError } from "../../packages/project-core/browser-demo";
+import { applyDemo, inspectDemo, importDemo, demoPreflight, type DemoApply } from "./agent-demo";
 import { inputRoots, sourceFolder, jobReceipt, projectResult, editDetails, ownsExport } from "./agent-production";
 import { permitsMethod } from "../../packages/mcp/roles";
 import { FileDrags, stageFile, type DragSource } from "./file-drag";
@@ -152,6 +153,7 @@ import {
   reviewSpeech,
   prepareReviewSpeech,
   modelStatus,
+  speechToolsReady,
   downloadModel,
   cancelTranscription,
   transcribeLocal,
@@ -414,6 +416,7 @@ function saveSpeechState(id:string,state:SpeechState) {
 const transcriptionQueue = new TranscriptionQueue({
   speechState,
   viewFor,
+  toolsReady: speechToolsReady,
   resolveModel: async preferred => {
     const prefs = await readTranscriptionPrefs();
     return installedModel(preferred ?? prefs.model,prefs.language);
@@ -2046,7 +2049,13 @@ async function dispatch(
       const p = store.project;
       if (!agent || !p) throw Error("Open a project first");
       await speechState(p.id);
-      if (a.action === "status") return transcriptionQueue.status(p.id, ctx.approvalId);
+      if (a.action === "status") {
+        const prefs = await readTranscriptionPrefs();
+        const tools = await speechToolsReady(), model = !!(await installedModel(prefs.model,prefs.language));
+        return { ...transcriptionQueue.status(p.id, ctx.approvalId), readiness: { tools, model,
+          next: !tools ? "Local speech tools missing. Repair the installation or import timed text." :
+            !model ? "Select an installed model or import timed text." : "Select a source with audio." } };
+      }
       ensureIdle(store, true);
       if (a.action !== "start" || !Array.isArray(a.assetIds) || !a.assetIds.length || a.assetIds.length>24 ||
           !a.assetIds.every((id:unknown) => p.assets.some(asset => asset.id===id && asset.hasAudio)))
@@ -4927,7 +4936,9 @@ async function agentHistory(view: ProjectStore, session: AgentSession, a: any, b
     }
     return { revision: s.project.revision, changes };
   }
-  const ids = Array.isArray(a.changeIds) ? a.changeIds.map(String).slice(0, 50) : undefined;
+  if (Array.isArray(a.changeIds) && (!a.changeIds.length || a.changeIds.length > 50))
+    throw new ToolFailure("invalid_input", "Select between 1 and 50 original changes.");
+  const ids = Array.isArray(a.changeIds) ? a.changeIds.map(String) : undefined;
   const r = await s.undoChanges(ids, action, actor, view.meta, undefined, beforeCommit);
   return { revision: r.project.revision, [action === "undo" ? "undone" : "redone"]: r.targets, summary: r.summary };
 }
@@ -5130,6 +5141,13 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         }) : [];
       if (name === "editor_state" && a.demo !== undefined) {
         if (grant.role !== "full" || a.detail !== undefined) return reject();
+        if (a.demo?.action === "preflight") {
+          const inputs = await inputRoots(view.directory, row, store.root, app.getPath("userData"));
+          verify();
+          const result = await operationScope.run({ check: verify, inputs }, () => demoPreflight(view, a.demo));
+          verify();
+          return result;
+        }
         return inspectDemo(s.project, a.demo);
       }
       const detail = name === "editor_state" && grant.role === "full" && a.detail !== undefined
@@ -5281,8 +5299,21 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
       const before = s.project;
       let result;
       if (method === "history") {
-        const { summary, ...receipt } = await agentHistory(view, session, a, verify);
-        result = receipt;
+        try {
+          const { summary, ...receipt } = await agentHistory(view, session, a, verify);
+          result = receipt;
+        } catch (err) {
+          verify();
+          if (!(err instanceof UndoBlocked)) throw err;
+          const blockers = err.blockers.flatMap(({changeId}) => {
+            const row = s.receipts.find(r => r.id === changeId);
+            const o = row && s.ownerOf(row);
+            return o?.kind === "agent" && o.sessionId === session.id ? [{changeId}] : [];
+          });
+          throw new ToolFailure("blocked", blockers.length ?
+            "Include your later dependent changes or undo them first." : "Check for other edits, missing history or incompatible timeline changes.",
+            { blockers });
+        }
       } else if (method === "partPlace") {
         result = await partsHelpers.place(view, a, a.revision, { version: a.partsVersion, check: verify });
       } else {
@@ -5413,11 +5444,29 @@ async function enableMcp() {
       } catch (e) {
         res.writeHead(400, { "content-type": "application/json" });
         if (pairs) {
+          // Only fixed, path-free messages. Never echo raw errors, hidden owners or summaries.
+          if (e instanceof ToolFailure && e.code === "blocked" && e.details.blockers) {
+            res.end(JSON.stringify(failure(e)));
+            return;
+          }
+          if (e instanceof DemoError || (e instanceof Error && [
+            "Transcribe a source on the timeline first", "Only short word fragments remain. Extend the cut to include speech.",
+            "Local speech tools missing. Repair the installation or import timed text.",
+            "Download a local transcription model first", "Select 1–24 project sources with audio",
+            "Invalid event JSON. Correct the events or retry with video only.",
+            "Recording request ID already used with different input",
+          ].includes(e.message))) {
+            const code = e.message.startsWith("Project changed.") || e.message.startsWith("Refresh the revision") ? "changed" : "invalid_input";
+            res.end(JSON.stringify(failure(new ToolFailure(code, e.message))));
+            return;
+          }
           const partsChanged = e instanceof Error && e.message.startsWith("Parts changed.");
           const code = partsChanged || e instanceof ChangedError || (e instanceof ToolFailure && e.code === "changed") ? "changed"
             : e instanceof ToolFailure && e.code === "request_conflict" ? "request_conflict"
             : e instanceof UndoRefused ? "notYours" : e instanceof UndoBlocked ? "blocked" : "denied";
           res.end(JSON.stringify(failure(new ToolFailure(code, partsChanged ? "Refresh parts with editor_parts_read." : code === "changed" ? "Refresh the project revision."
+            : code === "blocked" ? "Later changes or timeline constraints prevent this rollback. Check editor_history status and group only your dependent edits."
+            : code === "notYours" ? "Select only changes you own or manage."
             : "This connection cannot perform that action."))));
           return;
         }
