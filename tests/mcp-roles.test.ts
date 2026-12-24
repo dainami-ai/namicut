@@ -25,8 +25,9 @@ test("every MCP method has a role, a valid example, and a current reference", as
     const auth = "Bearer " + token;
     const job = { jobId: "job-id", grantId: id, workspace: "one", projectId: "project-id" };
     const context = { workspace: "one", pinnedId: job.projectId, job };
-    const tools = scopedTools(grants.authenticate(auth)).map(t => t.name);
-    return { tools, call: (name: string, args: unknown, workspace = "one") =>
+    const definitions = scopedTools(grants.authenticate(auth));
+    const tools = definitions.map(t => t.name);
+    return { tools, definitions, call: (name: string, args: unknown, workspace = "one") =>
       grants.authorize(auth, { ...context, workspace }, name, args) };
   }
   const viewer = connection("viewer", ["project-id"]);
@@ -48,6 +49,15 @@ test("every MCP method has a role, a valid example, and a current reference", as
   for (const name of ["editor_transcribe", "editor_process_audio", "editor_reference", "editor_visual_check", "editor_quality"]) {
     assert.ok(full.tools.includes(name) && !viewer.tools.includes(name) && !editor.tools.includes(name));
   }
+  const demo = { action: "actions", revision: 1, assetId: "screen" };
+  for (const role of [viewer, editor, full]) {
+    const state = role.definitions.find(t => t.name === "editor_state")!;
+    assert.equal("demo" in state.inputSchema.properties, role === full);
+    if (role !== full) assert.throws(() => role.call("editor_state", { demo }));
+  }
+  assert.doesNotThrow(() => full.call("editor_state", { demo }));
+  assert.throws(() => full.call("editor_state", { demo, projectId: "other" }));
+  assert.throws(() => full.call("editor_state", { demo: { ...demo, url: "private" } }));
   const detail = { revision: 1, clipIds: ["picture"], captionOffset: 0 };
   for (const role of [viewer, editor]) assert.throws(() => role.call("editor_state", { detail }));
   assert.doesNotThrow(() => full.call("editor_state", { detail }));
@@ -55,7 +65,7 @@ test("every MCP method has a role, a valid example, and a current reference", as
   const effect = { type: "maskRemove", id: "mask" };
   const batch = (...commands: unknown[]) => ({ revision: 1, command: { type: "batch", commands } });
   for (const type of ["gradeApply", "gradeRemove", "gradeSave", "speedRamp", "audioApply",
-    "pictureFix", "gradeMatch", "trackMask", "cutTransition", "subjectBackground", "zoomAuto"]) {
+    "pictureFix", "gradeMatch", "trackMask", "cutTransition", "subjectBackground", "zoomAuto", "demoApply"]) {
     const args = { revision: 1, command: { type } };
     assert.doesNotThrow(() => full.call("editor_edit", args));
     assert.throws(() => editor.call("editor_edit", args));

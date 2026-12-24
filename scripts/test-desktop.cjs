@@ -337,6 +337,100 @@ async function checkPermissions(call, project) {
       assert.deepEqual(sdk.inputSchema, command.inputSchema, name);
       assert.deepEqual(sdk.example, command.example, name);
     }
+    // A browser take survives reconnect, with the same approved inputs in MCP and CLI.
+    const demo = (await run(manual, "editor_create", { name: "Browser demo" })).project;
+    await permit(manualSlot, [demo.id], { folder: sourceDir });
+    await permit("cli", [demo.id], { folder: sourceDir });
+    const demoCall = (name, input) => named("Demo", name, { ...input, projectId: demo.id });
+    const changeRole = async (slot, role) => change("approve", {
+      id: (await read()).approvals.find(row => row.slot === slot).id, role, projects:[demo.id],
+    });
+    const video = { files: ["source/sample.mp4"], revision: demo.revision,
+      browser: { id: "take-1", eventsFile: "source/pointer.json" } };
+    const sha256 = require("node:crypto").createHash("sha256").update(fs.readFileSync(clip)).digest("hex");
+    fs.writeFileSync(path.join(sourceDir, "pointer.json"), JSON.stringify({
+      version: 1, clock: "media-us", width: 320, height: 180, sha256, baked: false, automated: true,
+      events: [{ type: "move", t: 0, x: 0.3, y: 0.2 }, { type: "down", t: 600000, x: 0.3, y: 0.2 }],
+    }));
+    await run(manual, "editor_open", { id: demo.id });
+    assert.match((await run(manual, "editor_guide", { topic: "browser-demos" })).guide, /eventsFile/);
+    assert.match((await named("Demo","editor_guide", { topic: "browser-demos" })).guide, /eventsFile/);
+    const preflight = {action:"preflight",revision:demo.revision,file:video.files[0],eventsFile:video.browser.eventsFile};
+    const selected = await demoCall("editor_state",{demo:preflight});
+    assert.equal(selected.width,320);
+    assert.equal(selected.height,180);
+    assert.equal(selected.file,"source/sample.mp4");
+    assert.ok(!JSON.stringify(selected).includes(sourceDir));
+    assert.equal((await run(manual,"editor_state",{demo:preflight})).eventsFile,"source/pointer.json");
+    await assert.rejects(demoCall("editor_state",{demo:{...preflight,file:"source/../private.mp4"}}));
+    await run(manual,"editor_import",{...video,browser:{...video.browser,eventsFile:"source/../pointer.json"}},true);
+    await assert.rejects(demoCall("editor_import",{...video, start:0}));
+    const take = await run(manual,"editor_import",video);
+    assert.ok(take.changeId && take.assetId && take.takeId);
+    assert.equal(take.clicks,1);
+    assert.equal((await demoCall("editor_import",video)).replay,true);
+    const reconnected = await connect("Fresh demo reader", setup);
+    try {
+      for (const request of [
+        (tool, args) => run(reconnected, tool, args),
+        (tool, args) => named("Restart", tool, args),
+      ]) {
+        await request("editor_open", { id: demo.id });
+        assert.equal((await request("editor_import", video)).replay, true);
+        const state = await request("editor_state", {
+          demo: { action: "actions", revision: take.revision, assetId: take.assetId },
+        });
+        assert.equal(state.rows[0].timeline, 600000);
+      }
+    } finally { await reconnected.close(); }
+    const spare = await demoCall("editor_import",{...video,revision:take.revision,browser:{id:"take-2",insert:false}});
+    assert.equal(spare.project.clips.length,1);
+    const query = {action:"actions",revision:spare.revision,assetId:take.assetId};
+    assert.equal((await demoCall("editor_state",{demo:query})).rows[0].timeline,600000);
+    const focus = await run(manual,"editor_state",{demo:{...query,action:"focus",index:0}});
+    const apply = {revision:focus.revision,command:focus.command};
+    const applied = await demoCall("editor_edit",apply);
+    await run(manual,"editor_edit",{...apply,revision:applied.project.revision},true);
+    const demoDetail = await run(manual,"editor_state",{detail:{revision:applied.project.revision,clipIds:[take.project.clips[0].id]}});
+    const zoom = demoDetail.project.detail.clips[0].zooms[0];
+    assert.ok(zoom.id);
+    const patchZoom = {revision:applied.project.revision,command:{type:"zoomUpdate",id:zoom.id,value:{level:1.4}}};
+    for (const role of ["viewer","editor"]) {
+      await changeRole(manualSlot,role);
+      await changeRole("cli",role);
+      await run(manual,"editor_import",video,true);
+      await assert.rejects(demoCall("editor_import",video));
+      await run(manual,"editor_state",{demo:preflight},true);
+      await assert.rejects(demoCall("editor_state",{demo:preflight}));
+      await run(manual,"editor_state",{demo:query},true);
+      await assert.rejects(demoCall("editor_state",{demo:query}));
+      if(role==="viewer"){
+        await run(manual,"editor_edit",patchZoom,true);
+        await assert.rejects(demoCall("editor_edit",patchZoom));
+      }else{
+        await run(manual,"editor_open",{id:demo.id});
+        assert.equal((await demoCall("editor_state",{})).project.zooms[0].id,zoom.id);
+        await run(manual,"editor_edit",patchZoom);
+        assert.equal((await demoCall("editor_state",{})).project.zooms[0].level,1.4);
+      }
+    }
+    await permit(manualSlot, [demo.id], { folder: sourceDir });
+    await run(manual, "editor_open", { id: demo.id });
+    const pointerFrame = async revision => {
+      const result = await manual.callTool({ name: "editor_frame", arguments: { time: 650000, revision } });
+      assert.equal(result.content[1]?.type, "image");
+      return result.content[1].data;
+    };
+    const active = (await run(manual, "editor_state")).project;
+    const shownPointer = await pointerFrame(active.revision);
+    const noPointer = await run(manual, "editor_edit", {
+      revision: active.revision, command: { type: "cursorStyle", value: { visible: false } },
+    });
+    assert.ok(shownPointer !== await pointerFrame(noPointer.project.revision), "Pointer missing from rendered frame");
+    await permit(manualSlot,"workspace",{folder:sourceDir,library:true,posting:true});
+    await permit("cli","workspace",{library:true,posting:true});
+    console.log("Browser import, actions, scoped focus, stale refusal, role changes and cross-client retry verified");
+
     const film = (await run(manual, "editor_create", { name: "Production" })).project;
     await permit(manualSlot, [film.id], { folder: sourceDir });
     const catalogue = await tools(manual);
@@ -509,6 +603,10 @@ async function checkPermissions(call, project) {
     assert.equal(unchanged.revision, beforeLoss.revision);
     await run(manual, "editor_projects", {}, true);
     await assert.rejects(named("B", "editor_state"));
+    await run(manual, "editor_import", { ...video, projectId: demo.id }, true);
+    await assert.rejects(demoCall("editor_import", video));
+    await run(manual, "editor_state", { projectId: demo.id, demo: query }, true);
+    await assert.rejects(demoCall("editor_state", { demo: query }));
     assert.deepEqual((await read()).approvals, []);
     console.log("Restricted CLI, desktop extension, manual approval, composed frame, edit, downgrade and revoke verified");
     console.log("Undo retry across team creation, distinct long CLI names and live approval loss verified");

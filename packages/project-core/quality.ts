@@ -1,4 +1,6 @@
 import { duration, laneRole, timelineTranscript, type Clip, type Project, type Rect } from "./index";
+import { browserInfo } from "./browser-demo";
+import { toTimeline, zoomPieces } from "./zooms";
 import { flags, pictureStats } from "./picture";
 
 export type WindowUs = {start:number; end:number};
@@ -19,6 +21,33 @@ export function timelineReview(p:Project, w:WindowUs) {
   }
   const clips=p.clips.filter(c=>inside(c,w)).sort((a,b)=>a.start-b.start);
   const sound=clips.filter(c=>audible(p,c));
+  const demos=p.tracks.find(t=>t.id==="video")?.hidden ? [] : clips.filter(c=>c.trackId==="video" && c.assetId && browserInfo(p,c.assetId));
+  if(demos.length) {
+    const pieces=zoomPieces(p);
+    for(const c of demos){
+      const info=browserInfo(p,c.assetId!)!,at=Math.max(w.start,c.start);
+      const markers=info.markers.map(m=>({type:m.type,at:toTimeline(c,m.t)}))
+        .filter(m=>m.at>=at && m.at<Math.min(w.end,endOf(c)));
+      if(!info.baked && (!info.moves || p.cursorStyle?.visible===false))
+        note("pointerMissing",at,"No visible pointer from the recording metadata. Check the picture or add an editable highlight.",c.id);
+      if(info.baked && info.moves)
+        note("pointerBaked",at,"Pointer is baked in. Check for duplicate highlights before adding overlays.",c.id);
+      const click=markers.findLast(m=>m.type==="down");
+      if(click && !markers.some(m=>m.type==="result" && m.at>click.at))
+        note("resultUnmarked",click.at,"No later result marker in this step and review window. Check the actual result or opened download.",c.id);
+      const zooms=pieces.filter(z=>z.clip.id===c.id && z.start<w.end && z.end>w.start);
+      for(const z of zooms)if(z.zoom.level>2.5)
+        note("tightZoom",Math.max(w.start,z.start),"Above 2.5×. Check edge controls, lost context and pixelation.",c.id,z.zoom.id);
+      const asset=p.assets.find(a=>a.id===c.assetId);
+      if(click && asset?.width && asset.width>p.canvas.width*1.5 &&
+        !zooms.some(z=>z.start<=click.at && z.end>click.at))
+        note("smallControls",click.at,"Downscaled screen without focus at this click. Check control text at delivery size.",c.id);
+    }
+    if(sound.length){
+      const last=Math.max(...sound.map(endOf));
+      if(Math.min(duration(p),w.end)-last>=5e6)note("silentTail",last,"Audio ends at least 5 s before the picture. Confirm this pause is intended.");
+    }
+  }
   const words=timelineTranscript(p).filter(v=>v.start<w.end && v.end>w.start);
   const spoken=new Set(words.map(v=>v.clipId));
   const voice=new Set(words.map(v=>v.assetId));
@@ -132,13 +161,29 @@ export function scanPicture(data:Uint8Array,start:number,region?:Rect) {
   const changes:{at:number;shift:number;castShift:number|null}[]=[];
   const warnings=new Set<string>();
   const at=(i:number)=>start+Math.round(i*1e6/SAMPLE_FPS);
-  let still=-1,black=-1,prev:ReturnType<typeof pictureStats>|undefined;
+  let panelMean=0,flat=-1,still=-1,black=-1,prev:ReturnType<typeof pictureStats>|undefined;
   let brightness=0,variation=0;
   for(let i=0;i<n;i++){
     const frame=data.subarray(i*frameSize,(i+1)*frameSize);
     const stats=pictureStats(frame,WIDTH);
     for(const f of flags(stats)) warnings.add(f);
     brightness+=stats.median;
+    if(region){
+      // A sustained flat panel is a prompt to inspect a chart or loading state.
+      // It cannot identify a successful download or read text.
+      let sum=0,squares=0;
+      const count=(right-left)*(bottom-top);
+      for(let y=top;y<bottom;y++)for(let x=left;x<right;x++){
+        const j=3*(y*WIDTH+x),v=(frame[j]+2*frame[j+1]+frame[j+2])/4;
+        sum+=v;squares+=v*v;
+      }
+      const mean=sum/count, uniform=count>=16 && squares/count-mean**2<16;
+      if(flat>=0 && (!uniform || Math.abs(mean-panelMean)>=8)){
+        if(i-flat>=SAMPLE_FPS)intervals.push({kind:"lowDetailRegion",start:at(flat),end:at(i)});
+        flat=-1;
+      }
+      if(uniform && flat<0){flat=i;panelMean=mean;}
+    }
     if(prev){
       const shift=Math.abs(stats.median-prev.median);
       const cast=(s:typeof stats)=>s.neutral?s.neutral[0]-s.neutral[2]:null;
@@ -163,6 +208,7 @@ export function scanPicture(data:Uint8Array,start:number,region?:Rect) {
     }
     prev=stats;
   }
+  if(flat>=0&&n-flat>=SAMPLE_FPS)intervals.push({kind:"lowDetailRegion",start:at(flat),end:at(n)});
   if(still>=0&&n-still>=4)intervals.push({kind:"nearStill",start:at(still),end:at(n)});
   if(black>=0&&n-black>=2)intervals.push({kind:"black",start:at(black),end:at(n)});
   return {samples:n,meanMedianLuma:Math.round(brightness/n),meanFrameDelta:n>1?Math.round(100*variation/(n-1))/100:null,

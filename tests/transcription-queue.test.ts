@@ -312,3 +312,18 @@ test("excluding a parent while a model loads stops the requested derivative",asy
     transcribe:async()=>assert.fail("Skipped sources must not reach the model"),emit(){}});
   await assert.rejects(q.enqueue(p.id,["voice"],{owner:"agent",onlyMissing:true}),/excluded/);
 });
+
+test("missing local speech tools stop new work before the worker starts", async () => {
+  const p = createProject("Missing tools");
+  p.assets.push({ id:"recording", name:"demo", kind:"video", path:"media/demo.mp4", duration:4_000_000, hasAudio:true });
+  const {store} = makeStore(p);
+  const queue = new TranscriptionQueue({
+    viewFor: async () => store as any, resolveModel: async () => "small",
+    toolsReady: async () => false, emit() {},
+    transcribe: async () => assert.fail("No worker without speech tools"),
+  });
+  assert.equal((await queue.enqueue(p.id, ["recording"], {auto:true})).queued, 0);
+  await assert.rejects(queue.enqueue(p.id, ["recording"]), /import timed text/);
+  p.transcript.push({ assetId:"recording", id:"word", start:0, end:500_000, text:"Ready" });
+  assert.equal((await queue.enqueue(p.id, ["recording"], {onlyMissing:true})).queued, 0);
+});

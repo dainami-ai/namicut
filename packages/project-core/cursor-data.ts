@@ -52,6 +52,7 @@ export function parseCursorFile(v: any): CursorFileV2 {
 
 export type CursorType = { type: string; hotspot?: { x: number; y: number }; size?: { width: number; height: number }; image?: string };
 export type CursorTrack = {
+  automated?: boolean;
   assetId: string;
   /** The cursor is part of the recorded pixels. */
   baked: boolean;
@@ -70,7 +71,7 @@ export type CursorTrack = {
 
 /** Clean a parsed file into a track for one screen asset. */
 export function buildTrack(file: CursorFileV2, o: {
-  assetId: string; startOffset: number; duration: number; width?: number; height?: number; baked?: boolean; lost?: boolean;
+  assetId: string; automated?: boolean; startOffset: number; duration: number; width?: number; height?: number; baked?: boolean; lost?: boolean;
 }): CursorTrack {
   const shift = o.startOffset / 1e6, sec = (t: number) => t / 1e6 - shift;
   const pt = { w: file.area.width, h: file.area.height };
@@ -102,7 +103,7 @@ export function buildTrack(file: CursorFileV2, o: {
   const lastSample = n ? track.t[n - 1] : 0;
   const end = file.end !== undefined ? sec(file.end) : o.lost ? lastSample : Infinity;
   return {
-    assetId: o.assetId, baked: o.baked ?? file.baked !== false, px, pt, duration: o.duration / 1e6, end,
+    assetId: o.assetId, ...(o.automated ? { automated: true } : {}), baked: o.baked ?? file.baked !== false, px, pt, duration: o.duration / 1e6, end,
     moves: track, clicks, keys: file.keys.map((k) => sec(k.t)).sort((a, b) => a - b), types,
   };
 }
@@ -125,7 +126,7 @@ const cleaned = new WeakMap<CursorTrack, Path>();
  * and movement under 3 px from the last kept point is held still.
  */
 export function cleanPath(track: CursorTrack, removeShakes: boolean): Path {
-  if (!removeShakes) return track.moves;
+  if (!removeShakes || track.automated) return track.moves;
   let path = cleaned.get(track);
   if (path) return path;
   const { t, x, y } = track.moves, n = t.length, keep: number[] = [];

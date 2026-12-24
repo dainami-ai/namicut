@@ -87,6 +87,13 @@ async function hash(file: string) {
   verified.set(key,digest);
   return digest;
 }
+export async function speechToolsReady() {
+  const readable = async (file: string, mode: number) => {
+    try { await fs.access(file, mode); return (await fs.stat(file)).isFile(); } catch { return false; }
+  };
+  return await readable(runtime(), fs.constants.X_OK) && await readable(speechRuntime(), fs.constants.X_OK)
+    && await readable(speechModel(), fs.constants.R_OK);
+}
 export async function modelStatus() {
   return {
     models: await Promise.all(

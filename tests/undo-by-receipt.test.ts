@@ -277,3 +277,72 @@ test("pure: unchanged project round-trips", () => {
   for (const c of fixture()) p = apply(p, c, p.revision);
   validate(p);
 });
+
+test("group rollback crosses cancelled ripple and undo/redo pairs after reopen, never another editor", async () => {
+  const w = await workspace();
+  try {
+    const meta = agent("Agent", "s1"), actor = as("s1");
+    const view = w.view(meta);
+    const original = w.store.project!;
+    await view.commit({ type: "cutRange", start: ticks(12), end: ticks(14), ripple: true }, original.revision);
+    const cut = last(w.store).id;
+    await view.commit({ type: "cutRange", start: ticks(22), end: ticks(23), ripple: true }, w.store.project!.revision);
+    await w.session().undoChanges([last(w.store).id], "undo", actor, meta);
+    const id = screenClips(w.store.project!).at(-1)!.id;
+    await view.commit({ type: "patch", id, value: { rect: rect(0.1) } }, w.store.project!.revision);
+    const frame = last(w.store).id;
+    await w.session().undoChanges([frame], "undo", actor, meta);
+    await w.session().undoChanges([frame], "redo", actor, meta);
+    const edited = w.store.project!;
+    const again = await w.reopen();
+    await again.session!.undoChanges([cut, frame], "undo", actor, meta);
+    assert.deepEqual(screenClips(again.project!), screenClips(original));
+    await again.session!.exclusive(async () => {});
+    const third = await w.reopen();
+    await third.session!.undoChanges([cut, frame], "redo", actor, meta);
+    assert.deepEqual(screenClips(third.project!), screenClips(edited));
+    await third.view(w.id, agent("Second", "s2")).commit({ type: "patch", id, value: { rect: rect(0.2) } }, third.project!.revision);
+    const before = third.project!;
+    await assert.rejects(third.session!.undoChanges([cut, frame], "undo", actor, meta), UndoBlocked);
+    assert.deepEqual(third.project, before);
+    await third.session!.exclusive(async () => {});
+  } finally { await w.done(); }
+});
+
+test("redo via one member cannot restore someone else's changes in a user group", async () => {
+  const w = await workspace();
+  try {
+    const [a,b] = screenClips(w.store.project!);
+    await w.view(agent("A","a")).commit({type:"patch", id:a.id,value:{rect:rect(.2)}},w.store.project!.revision);
+    const first = last(w.store).id;
+    await w.view(agent("B","b")).commit({type:"patch", id:b.id,value:{rect:rect(.1)}},w.store.project!.revision);
+    const second = last(w.store).id;
+    await w.session().undoChanges([first,second],"undo",USER);
+    const before = w.store.project!;
+    await assert.rejects(w.session().undoChanges([first],"redo",as("a")), UndoRefused);
+    assert.deepEqual(w.store.project,before);
+    await w.session().undoChanges([first,second],"redo",USER);
+    assert.deepEqual(screenClips(w.store.project!)[1].rect,rect(.1));
+  } finally { await w.done(); }
+});
+
+test("two different ripple offsets survive grouped undo and repeated redo", async () => {
+  const w = await workspace();
+  try {
+    const meta = agent("Agent", "same"), owner = as("same"), view = w.view(meta);
+    const original = w.store.project!, ids: string[] = [];
+    for (const [start,end] of [[32,33],[12,14]]) {
+      await view.commit({ type:"cutRange", start:ticks(start), end:ticks(end), ripple:true }, w.store.project!.revision);
+      ids.push(last(w.store).id);
+    }
+    const revised = w.store.project!;
+    for (let cycle=0; cycle<2; cycle++) {
+      await w.session().undoChanges(ids,"undo",owner,meta);
+      assert.deepEqual(w.store.project!.clips,original.clips);
+      assert.deepEqual(w.store.project!.captions,original.captions);
+      await w.session().undoChanges(ids,"redo",owner,meta);
+      assert.deepEqual(w.store.project!.clips,revised.clips);
+      assert.deepEqual(w.store.project!.captions,revised.captions);
+    }
+  } finally { await w.done(); }
+});

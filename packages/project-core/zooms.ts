@@ -59,7 +59,7 @@ export function autoZoomCandidates(track: CursorTrack, defaultLevel = 2): AutoCa
   const path = cleanPath(track, false);
   const clicks: CursorTrack["clicks"] = [];
   for (const c of track.clicks) {
-    if (c.t >= end - 1 || c.t < 0) continue; // the stop click
+    if (c.t >= end - (track.automated ? 0.4 : 1) || c.t < 0) continue; // the stop click
     const prev = clicks[clicks.length - 1];
     if (prev && c.t - prev.t < 0.4 && Math.hypot((c.x - prev.x) * px.w, (c.y - prev.y) * px.h) < 8) continue; // double-click
     // Shake: the cursor jumped more than 500 px in the 50 ms before the click.
@@ -67,12 +67,12 @@ export function autoZoomCandidates(track: CursorTrack, defaultLevel = 2): AutoCa
     let shaken = false;
     for (let i = from + 1; i < path.t.length && path.t[i] <= c.t; i++)
       if (Math.abs((path.x[i] - path.x[i - 1]) * px.w) + Math.abs((path.y[i] - path.y[i - 1]) * px.h) > 500) shaken = true;
-    if (shaken) continue;
+    if (shaken && !track.automated) continue;
     clicks.push(c);
   }
-  const limit = end - 0.8;
+  const limit = track.automated ? end : end - 0.8;
   type R = { start: number; end: number; clicks: typeof clicks; typing: boolean; typingFrom?: number };
-  const ranges: R[] = clicks.map((c) => ({ start: Math.max(0, c.t - 0.3), end: Math.min(limit, c.t + 2.5), clicks: [c], typing: false }))
+  const ranges: R[] = clicks.map((c) => ({ start: Math.max(0, Math.min(c.t - 0.3, track.automated ? end - 1.2 : end)), end: Math.min(limit, c.t + 2.5), clicks: [c], typing: false }))
     .filter((r) => r.end > r.start);
   for (const r of ranges) {
     let last: number | null = null;
@@ -208,12 +208,20 @@ function plan(p: Project): Plan {
       Math.abs(clipSourceEnd(previous) - c.in) <= 2000 && sourceSpeed(previous) === sourceSpeed(c);
     if (previous && !continuous && previous.start + previous.duration < c.start)
       push(previous.start + previous.duration, IDENTITY, true);
+    // A replacement inside a continuous browser page changes the asset, but the
+    // camera may still be settling. Only bridge the original matching source edges.
+    const join = previous && previous.start + previous.duration === c.start && (
+      (c.demoJoin && c.in === 0 && c.demoJoin.assetId === previous.assetId && c.demoJoin.start === clipSourceEnd(previous)) ||
+      (previous.demoJoin && previous.demoJoin.assetId === c.assetId && previous.demoJoin.end === c.in &&
+        clipSourceEnd(previous) === p.assets.find(a => a.id === previous!.assetId)?.duration)
+    );
     const zooms = (p.zooms || []).filter((z) => z.assetId === c.assetId && z.end > c.in && z.start < clipSourceEnd(c))
       .sort((a, b) => a.start - b.start);
     const at = zooms.find((z) => z.start <= c.in);
     if (!continuous) {
       const t = at ? followTargets(at, cursorTrack(at.assetId), style.follow).filter((g) => g.t * 1e6 <= c.in).at(-1) : undefined;
-      push(c.start, at && t ? [at.level, t.x, t.y, 1] : at ? [at.level, 0.5, 0.5, 1] : IDENTITY, c.start > 0);
+      push(c.start, at && t ? [at.level, t.x, t.y, 1] : at ? [at.level, 0.5, 0.5, 1] :
+        join ? [1, last[1], last[2], 0] : IDENTITY, c.start > 0 && !join);
     }
     for (const z of zooms) {
       const targets = followTargets(z, cursorTrack(z.assetId), style.follow);
@@ -424,7 +432,8 @@ export function applyAutoZooms(p: Project, candidates: AutoCandidate[], uid: () 
       const a = Math.max(cand.start, s.start), b = Math.min(cand.end, s.end);
       if (b - a < MIN_ZOOM) continue;
       const kept = p.zooms.filter((z) => z.assetId === cand.assetId);
-      for (const part of subtract(a, b, kept)) {
+      const omitted = p.takes.find(t => t.capture?.browser && t.assetIds.includes(cand.assetId))?.capture?.browser?.omitted ?? [];
+      for (const part of subtract(a, b, [...kept, ...omitted])) {
         if (part.end - part.start < MIN_ZOOM) continue;
         p.zooms.push({ ...structuredClone(cand), id: uid(), start: part.start, end: part.end });
       }

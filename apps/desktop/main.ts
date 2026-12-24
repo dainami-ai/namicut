@@ -9,6 +9,8 @@ import { visualCheck, pictureFix, subjectBackground } from "./visual-check";
 import { matchShots } from "./colour-match";
 import { inspectPicture, originalPicture } from "../../packages/export/original-picture";
 import { operationScope } from "../../packages/project-core/operation-scope";
+import { DemoError } from "../../packages/project-core/browser-demo";
+import { applyDemo, inspectDemo, importDemo, demoPreflight, type DemoApply } from "./agent-demo";
 import { inputRoots, sourceFolder, jobReceipt, projectResult, editDetails, ownsExport } from "./agent-production";
 import { permitsMethod } from "../../packages/mcp/roles";
 import { FileDrags, stageFile, type DragSource } from "./file-drag";
@@ -151,6 +153,7 @@ import {
   reviewSpeech,
   prepareReviewSpeech,
   modelStatus,
+  speechToolsReady,
   downloadModel,
   cancelTranscription,
   transcribeLocal,
@@ -413,6 +416,7 @@ function saveSpeechState(id:string,state:SpeechState) {
 const transcriptionQueue = new TranscriptionQueue({
   speechState,
   viewFor,
+  toolsReady: speechToolsReady,
   resolveModel: async preferred => {
     const prefs = await readTranscriptionPrefs();
     return installedModel(preferred ?? prefs.model,prefs.language);
@@ -1719,7 +1723,7 @@ async function deliveryDestination(store: ProjectStore, file: string) {
       );
   return target;
 }
-type EditRequest = Command
+type EditRequest = Command | DemoApply
   | ({ type: "trackMask" } & Parameters<typeof trackMask>[2])
   | ({ type: "pictureFix" } & Parameters<typeof pictureFix>[2])
   | ({ type: "gradeMatch" } & Parameters<typeof matchShots>[2])
@@ -1736,6 +1740,7 @@ async function prepareEdit(view: ProjectStore, revision: number, request: EditRe
   };
   let command: Command;
   switch (request?.type) {
+    case "demoApply": return applyDemo(current(), request);
     case "trackMask": command = await slots.run(() => trackMask(view, revision, request)); break;
     case "pictureFix": command = await slots.run(() => pictureFix(view, revision, request)); break;
     case "gradeMatch": command = await slots.run(() => matchShots(view, revision, request)); break;
@@ -2044,7 +2049,13 @@ async function dispatch(
       const p = store.project;
       if (!agent || !p) throw Error("Open a project first");
       await speechState(p.id);
-      if (a.action === "status") return transcriptionQueue.status(p.id, ctx.approvalId);
+      if (a.action === "status") {
+        const prefs = await readTranscriptionPrefs();
+        const tools = await speechToolsReady(), model = !!(await installedModel(prefs.model,prefs.language));
+        return { ...transcriptionQueue.status(p.id, ctx.approvalId), readiness: { tools, model,
+          next: !tools ? "Local speech tools missing. Repair the installation or import timed text." :
+            !model ? "Select an installed model or import timed text." : "Select a source with audio." } };
+      }
       ensureIdle(store, true);
       if (a.action !== "start" || !Array.isArray(a.assetIds) || !a.assetIds.length || a.assetIds.length>24 ||
           !a.assetIds.every((id:unknown) => p.assets.some(asset => asset.id===id && asset.hasAudio)))
@@ -3262,6 +3273,10 @@ async function dispatch(
       return a.client === "cli" ? agentCommand() : setupText(a.client, c);
     }
     case "state":
+      if (agent && a.demo !== undefined) {
+        if (!store.project || a.detail !== undefined) throw Error("Open a project and request demo separately.");
+        return inspectDemo(store.project, a.demo);
+      }
       return {...state(store), assetRoots: store.root ? await assetRoots(store.root) : [],
         // Agents see the same buckets as Media: Film, Materials (used or not, who added them), app files unlisted.
         ...(agent && store.project ? { media: await materials.summary(store).catch(() => undefined) } : {})};
@@ -3627,6 +3642,7 @@ async function dispatch(
       return state(store);
     case "import": {
       ensureIdle(store, agent);
+      if (agent && a.browser !== undefined) return importDemo(store, a);
       if(a.mode!==undefined && !["copy","linked"].includes(a.mode))throw new Error("Import mode must be copy or linked");
       let files = a.files;
       if (!agent && !files) {
@@ -4920,7 +4936,9 @@ async function agentHistory(view: ProjectStore, session: AgentSession, a: any, b
     }
     return { revision: s.project.revision, changes };
   }
-  const ids = Array.isArray(a.changeIds) ? a.changeIds.map(String).slice(0, 50) : undefined;
+  if (Array.isArray(a.changeIds) && (!a.changeIds.length || a.changeIds.length > 50))
+    throw new ToolFailure("invalid_input", "Select between 1 and 50 original changes.");
+  const ids = Array.isArray(a.changeIds) ? a.changeIds.map(String) : undefined;
   const r = await s.undoChanges(ids, action, actor, view.meta, undefined, beforeCommit);
   return { revision: r.project.revision, [action === "undo" ? "undone" : "redone"]: r.targets, summary: r.summary };
 }
@@ -5020,6 +5038,8 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         target: p && includesProject(grant, p.id) ? { id: p.id, name: p.name, revision: p.revision } : null,
         next: "Use editor_projects, then editor_open with an approved ID. Read editor_state before editing." };
     }
+    if (name === "editor_guide" && grant.role === "full" && a.topic === "browser-demos")
+      return { guide: guide(a.topic), access };
     if (name === "editor_guide") return { guide: "Choose a video with editor_projects and editor_open. Read editor_state for the revision. Times are in microseconds. Use editor_discover for your permitted tools." +
       (grant.role !== "viewer" ? " " + teamGuide : "") +
       (grant.role === "full" ? " Use copy imports from media/ or, when shared, source/clip.mp4. Export to the project’s exports folder. Posting requires separate access and review." : "") +
@@ -5105,6 +5125,9 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
           motions: p.motions.map(({ id, name, duration }) => ({ id, name, duration })),
         } : {}),
         clips: p.clips.map(({ id, trackId, start, duration, assetId }) => ({ id, trackId, start, duration, assetId })),
+        ...(grant.role === "editor" && p.zooms?.length ? {
+          zooms: p.zooms.map(({ id, assetId, start, end, level }) => ({ id, assetId, start, end, level })),
+        } : {}),
         tracks: p.tracks.map(({ id, name }) => ({ id, name })) };
     };
     if (name === "editor_open" || name === "editor_state") {
@@ -5116,6 +5139,17 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
           return { ...agents.identity(member), lead: r.id === agents.team(team.code)?.lead,
             area: agents.area(member), state: member.state };
         }) : [];
+      if (name === "editor_state" && a.demo !== undefined) {
+        if (grant.role !== "full" || a.detail !== undefined) return reject();
+        if (a.demo?.action === "preflight") {
+          const inputs = await inputRoots(view.directory, row, store.root, app.getPath("userData"));
+          verify();
+          const result = await operationScope.run({ check: verify, inputs }, () => demoPreflight(view, a.demo));
+          verify();
+          return result;
+        }
+        return inspectDemo(s.project, a.demo);
+      }
       const detail = name === "editor_state" && grant.role === "full" && a.detail !== undefined
         ? editDetails(s.project, a.detail) : undefined;
       return { project: { ...snapshot(), ...(detail && { detail }) }, access, team: team ?? null, onThisVideo };
@@ -5232,6 +5266,8 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         }
         const ids = s.changesFor(callId);
         const receipt = ids.length ? { changeId: ids.at(-1), changeIds: ids, revision: s.project.revision } : {};
+        if (method === "import" && args.browser !== undefined)
+          return { ...projectResult(result), ...receipt, project: snapshot() };
         if (["import","motion","motionRefresh","transcriptImport"].includes(method) && !result?.needsChoice)
           return { project: snapshot(), ...receipt };
         if (method === "replaceMedia" && !a.dryRun && !result?.needsChoice) return { project: snapshot(), ...receipt };
@@ -5263,8 +5299,21 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
       const before = s.project;
       let result;
       if (method === "history") {
-        const { summary, ...receipt } = await agentHistory(view, session, a, verify);
-        result = receipt;
+        try {
+          const { summary, ...receipt } = await agentHistory(view, session, a, verify);
+          result = receipt;
+        } catch (err) {
+          verify();
+          if (!(err instanceof UndoBlocked)) throw err;
+          const blockers = err.blockers.flatMap(({changeId}) => {
+            const row = s.receipts.find(r => r.id === changeId);
+            const o = row && s.ownerOf(row);
+            return o?.kind === "agent" && o.sessionId === session.id ? [{changeId}] : [];
+          });
+          throw new ToolFailure("blocked", blockers.length ?
+            "Include your later dependent changes or undo them first." : "Check for other edits, missing history or incompatible timeline changes.",
+            { blockers });
+        }
       } else if (method === "partPlace") {
         result = await partsHelpers.place(view, a, a.revision, { version: a.partsVersion, check: verify });
       } else {
@@ -5395,11 +5444,29 @@ async function enableMcp() {
       } catch (e) {
         res.writeHead(400, { "content-type": "application/json" });
         if (pairs) {
+          // Only fixed, path-free messages. Never echo raw errors, hidden owners or summaries.
+          if (e instanceof ToolFailure && e.code === "blocked" && e.details.blockers) {
+            res.end(JSON.stringify(failure(e)));
+            return;
+          }
+          if (e instanceof DemoError || (e instanceof Error && [
+            "Transcribe a source on the timeline first", "Only short word fragments remain. Extend the cut to include speech.",
+            "Local speech tools missing. Repair the installation or import timed text.",
+            "Download a local transcription model first", "Select 1–24 project sources with audio",
+            "Invalid event JSON. Correct the events or retry with video only.",
+            "Recording request ID already used with different input",
+          ].includes(e.message))) {
+            const code = e.message.startsWith("Project changed.") || e.message.startsWith("Refresh the revision") ? "changed" : "invalid_input";
+            res.end(JSON.stringify(failure(new ToolFailure(code, e.message))));
+            return;
+          }
           const partsChanged = e instanceof Error && e.message.startsWith("Parts changed.");
           const code = partsChanged || e instanceof ChangedError || (e instanceof ToolFailure && e.code === "changed") ? "changed"
             : e instanceof ToolFailure && e.code === "request_conflict" ? "request_conflict"
             : e instanceof UndoRefused ? "notYours" : e instanceof UndoBlocked ? "blocked" : "denied";
           res.end(JSON.stringify(failure(new ToolFailure(code, partsChanged ? "Refresh parts with editor_parts_read." : code === "changed" ? "Refresh the project revision."
+            : code === "blocked" ? "Later changes or timeline constraints prevent this rollback. Check editor_history status and group only your dependent edits."
+            : code === "notYours" ? "Select only changes you own or manage."
             : "This connection cannot perform that action."))));
           return;
         }

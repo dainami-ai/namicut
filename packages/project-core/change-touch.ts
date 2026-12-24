@@ -52,13 +52,10 @@ function changedSpan(kind: string, a: Item, b: Item): Span | undefined {
   return { start: Math.min(x.start, y.start), end: Math.max(x.end, y.end) };
 }
 
-/** Cuts regroup linked clips with fresh link ids; that alone is not an edit of the clip. */
-const unlinked = (kind: string, x: Item) => (kind === "clips" && "linkId" in x ? { ...x, linkId: 0 } : x);
-/** True when the only difference is the timed start (or time) field (and a fresh link id). */
 function onlySlid(kind: string, a: Item, b: Item) {
   const field = TIMED[kind];
   if (!field || a[field] === b[field]) return false;
-  return JSON.stringify({ ...unlinked(kind, a), [field]: 0 }) === JSON.stringify({ ...unlinked(kind, b), [field]: 0 });
+  return JSON.stringify({ ...a, [field]: 0 }) === JSON.stringify({ ...b, [field]: 0 });
 }
 
 /** Ids of a list in stored order. */
@@ -78,11 +75,10 @@ function byId(list: unknown): Map<string, Item> {
   return m;
 }
 
-export function touches(before: Project, after: Project): Touches {
+export function touches(before: Project, after: Project, exactMoves = false): Touches {
   const objects: TouchedObject[] = [];
   const spans: Span[] = [];
   const slid: { kind: string; a: Item; b: Item }[] = [];
-  const relinked: { kind: string; a: Item; b: Item }[] = [];
   let wholeVideo = false;
   const b = before as any, f = after as any;
   for (const key of new Set([...Object.keys(b), ...Object.keys(f)])) {
@@ -116,9 +112,7 @@ export function touches(before: Project, after: Project): Touches {
       if (a === n) continue;
       const sa = JSON.stringify(a), sb = JSON.stringify(n);
       if (sa === sb) continue;
-      if (key === "clips" && a.linkId !== n.linkId && JSON.stringify(unlinked(key, a)) === JSON.stringify(unlinked(key, n)))
-        relinked.push({ kind: key, a, b: n });
-      else if (onlySlid(key, a, n)) slid.push({ kind: key, a, b: n });
+      if (onlySlid(key, a, n)) slid.push({ kind: key, a, b: n });
       else {
         objects.push({ kind, id });
         const s = changedSpan(key, a, n);
@@ -132,16 +126,10 @@ export function touches(before: Project, after: Project): Touches {
       if (s) spans.push(s);
     }
   }
-  // Regrouping alone (the link command) touches the clips; alongside a cut it is bookkeeping.
-  if (!objects.length && !slid.length)
-    for (const r of relinked) {
-      objects.push({ kind: "clip", id: r.a.id });
-      spans.push(changedSpan(r.kind, r.a, r.b)!);
-    }
   // Items that only moved count as a ripple when something else really changed (a cut or an insert).
   // A move on its own (dragging one clip) is a real change to that clip.
   let ripple: Touches["ripple"];
-  if (slid.length && objects.some((o) => o.kind !== "setting")) {
+  if (!exactMoves && slid.length && objects.some((o) => o.kind !== "setting")) {
     let at = Infinity, last = slid[0];
     for (const s of slid) {
       const field = TIMED[s.kind];
@@ -152,11 +140,14 @@ export function touches(before: Project, after: Project): Touches {
     if (spans.length) at = Math.min(at, Math.min(...spans.map((s) => s.start)));
     const lf = TIMED[last.kind];
     ripple = { at: Math.max(0, at), delta: last.b[lf] - last.a[lf] };
-  } else {
-    for (const s of slid) {
-      objects.push({ kind: COLLECTIONS[s.kind], id: s.a.id });
-      spans.push(changedSpan(s.kind, s.a, s.b)!);
-    }
+  }
+  // A batch can cut several gaps. Keep the trailing ripple for stale-edit
+  // checks, but save exact positions for items that moved by a different amount.
+  for (const s of slid) {
+    const field = TIMED[s.kind];
+    if (ripple && s.b[field] - s.a[field] === ripple.delta) continue;
+    objects.push({ kind: COLLECTIONS[s.kind], id: s.a.id });
+    spans.push(changedSpan(s.kind, s.a, s.b)!);
   }
   const range = spans.length
     ? { start: Math.min(...spans.map((s) => s.start)), end: Math.max(...spans.map((s) => s.end)) }
@@ -165,7 +156,7 @@ export function touches(before: Project, after: Project): Touches {
 }
 
 /** The saved before/after of only the objects a change touched (settings by key), for later undo. */
-export function touchedValues(project: Project, t: Touches) {
+export function touchedValues(project: Project, t: Touches, other?: Project) {
   const out: Record<string, Record<string, unknown>> = {};
   const p = project as any;
   const field = Object.fromEntries(Object.entries(COLLECTIONS).map(([k, v]) => [v, k]));
@@ -175,6 +166,15 @@ export function touchedValues(project: Project, t: Touches) {
     else if (o.kind === "spacing") bucket[o.id] = p.transcriptSpacing?.[o.id] ?? null;
     else if (o.kind === "order") bucket[o.id] = idsOf(p[o.id]);
     else bucket[o.id] = (p[field[o.kind]] as Item[] | undefined)?.find((x) => x.id === o.id) ?? null;
+  }
+  // Keep the original slots for removed items. In particular, grouped redo
+  // must not append an earlier zoom after a later overlapping one.
+  if (other) {
+    const all = other as any;
+    for (const f of new Set(t.objects.map(o => field[o.kind]).filter(Boolean))) {
+      const here = idsOf(p[f]), there = new Set(idsOf(all[f]));
+      if (here.some(id => !there.has(id))) (out.order ??= {})[f] = here;
+    }
   }
   // A lane that comes back (undo of a delete, redo of an add) needs its old place: keep the lane order with it.
   for (const f of ORDERED)

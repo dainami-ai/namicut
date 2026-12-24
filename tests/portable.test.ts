@@ -15,6 +15,8 @@ import "./frame-step.test";
 import "./preview-budget.test";
 import "./player-engine.test";
 import "./editing-engine.test";
+import "./browser-demo.test";
+import "./browser-queue.test";
 import "./time-stretch.test";
 import "./caption-linkage.test";
 import "./transcript-editing.test";

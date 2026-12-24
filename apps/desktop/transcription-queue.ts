@@ -26,6 +26,7 @@ export type TranscriptionQueueSnapshot = {
 export type QueueDeps = {
   speechState?: (projectId: string) => Promise<{ excluded: string[] }>;
   viewFor: (projectId: string) => Promise<ProjectStore>;
+  toolsReady?: () => Promise<boolean>;
   resolveModel: (preferred: string | undefined, strict: boolean) => Promise<string | null>;
   transcribe: (
     file: string,
@@ -250,6 +251,10 @@ export class TranscriptionQueue {
       throw new Error("Download a local transcription model first");
     }
 
+    if (this.deps.toolsReady && !(await this.deps.toolsReady())) {
+      if (opts.auto) return { queued: 0, snapshot: this.status(projectId, opts.owner) };
+      throw new Error("Local speech tools missing. Repair the installation or import timed text.");
+    }
     subscriber.check?.();
     // The user can skip a source while the model is being resolved.
     const stillAllowed = allowed();
