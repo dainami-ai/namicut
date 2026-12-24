@@ -4,6 +4,16 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.11.0 — 2026-12-24 — Editable browser demos
+
+1. Turn browser recordings into editable product demos with smooth cursor movements and automatic zooms.
+2. Let agents trim pauses while preserving important actions and reading time.
+3. Add editable captions to silent screen recordings.
+4. Replace individual demo steps without rebuilding the entire video.
+5. Undo and redo multiple edits together with more accurate caption timing.
+
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.11.0)
+
 ## 0.10.0 — 2026-12-23 — Agent-powered editing
 
 1. Choose which projects each agent can access and let multiple agents work together on one edit.
