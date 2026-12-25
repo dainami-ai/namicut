@@ -87,6 +87,8 @@ export function StyleDetail({browse,setBrowse,item,project,onState,open,onFile,t
     }catch(e){setError(errorText(e));}finally{setBusy(false);}
   }
   if(!style)return error?<div role="alert">{error} <button onClick={()=>retry(v=>v+1)}>Retry</button></div>:<p>Reading style…</p>;
+  const isCurrent=!!current && current.ref.digest===style.digest && current.ref.itemId===item.itemId
+    && current.ref.collectionId===item.collectionId.slice(item.rootId.length+1) && current.ref.version===(item.version||"0.0.0");
   const showRules=active==="Editing rules"||!sections.length;
   const example=item.previewPath&&!browse.preview;
   const main=preview?<><GraphicDetail previewOnly key={preview.id} item={preview} project={null} start={0} trackId="" onAdded={onState} onFile={onFile}/>
@@ -99,7 +101,7 @@ export function StyleDetail({browse,setBrowse,item,project,onState,open,onFile,t
       {example?<StyleFilm item={item}>{main}</StyleFilm>:main}
     </div>
     <div className="lib-parts">
-      {project&&<div className="library-browser-actions"><button className="primary" disabled={busy||current?.ref.digest===style.digest} onClick={()=>apply()}>{current?.ref.digest===style.digest?"Current style":"Use this style"}</button>
+      {project&&<div className="library-browser-actions"><button className="primary" disabled={busy||isCurrent} onClick={()=>apply()}>{isCurrent?"Current style":"Use this style"}</button>
         {style.parts?.screenLook&&<button disabled={busy} onClick={()=>apply(true)}>Use screen look</button>}</div>}
       {(preview||example)&&!showRules&&<p className="lib-prose">{!browse.preview?style.text:preview?.description||preview?.name}</p>}
       <div className="lib-tabs">{[...sections,"Editing rules"].map(k=><button key={k} aria-pressed={(active||"Editing rules")===k} onClick={()=>{setTab(k);setBrowse({preview:browse.preview});}}>{k}</button>)}</div>

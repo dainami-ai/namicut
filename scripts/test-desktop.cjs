@@ -784,6 +784,57 @@ async function checkSetupCopy(call) {
   console.log("Async setup copy verified");
 }
 
+async function verifyLibrarySelection(win, call, evaluate, waitFor) {
+  const { workspace, project } = await call("state");
+  assert.ok(!project.library?.style);
+  const folder = path.join(workspace, ".nami-editor", "packs", "preview-check");
+  fs.mkdirSync(folder, { recursive: true });
+  const write = (name, data) => fs.writeFileSync(path.join(folder, name), typeof data === "string" ? data : JSON.stringify(data));
+  const version = "1.0.0", root = "private:preview-check:";
+  const items = [["old", "style"], ["bundle", "style"], ["rules", "instruction"], ["title", "graphic"]]
+    .map(([id, kind]) => ({ id, kind, version, manifest: id + ".json" }));
+  write("collection.json", { schema: "namicut.collection/1", id: "preview-check", name: "Preview check", version, items });
+  write("STYLE.md", "Keep titles brief.");
+  write("SKILL.md", "Use a title.");
+  write("rules.json", { schema: "namicut.instruction/1", id: "rules", name: "Rules", version, entry: "SKILL.md" });
+  const style = { schema: "namicut.style/1", version, guide: "STYLE.md" };
+  write("old.json", { ...style, id: "old", name: "Original style" });
+  write("bundle.json", { ...style, id: "bundle", name: "Updated style", instructions: ["rules"], entryInstruction: "rules", graphics: ["title"] });
+  function title(text) {
+    const html = '<html><body><main data-composition-id="main" data-width="320" data-height="180" data-duration="1">' + text +
+      '</main><script>window.__timelines={main:{seek(){},duration(){return 1},pause(){}}}</script></body></html>';
+    write("index.html", html);
+    write("title.json", { schema: "namicut.graphic/1", id: "title", name: "Title", version, entry: "index.html",
+      engine: "hyperframes/1", width: 320, height: 180, duration: 1000000, variables: [], parameters: {},
+      files: [{ path: "index.html", bytes: Buffer.byteLength(html), hash: require("node:crypto").createHash("sha256").update(html).digest("hex") }] });
+  }
+  title("Original title");
+  const projectId = project.id;
+  win.webContents.send("nami:event", { type: "showStyles", workspace, projectId, ids: [root + "old"], key: "legacy" });
+  const button = 'document.querySelector(".library-style-detail button.primary")';
+  await waitFor(button);
+  assert.equal(await evaluate(button + ".disabled"), false, "An unstyled video must allow the first legacy selection");
+  await evaluate(button + ".click()");
+  await waitFor(button + '?.textContent === "Current style"');
+  const selected = (await call("state")).project;
+  assert.equal(selected.library.style.ref.itemId, "old");
+  assert.deepEqual(selected.clips, project.clips);
+  const id = root + "title", pack = await call("libraryStyle", { id: root + "bundle" });
+  const pinned = (await call("selectGuidance", { projectId, revision: selected.revision, style: root + "bundle", styleDigest: pack.digest })).project;
+  const preview = () => call("libraryGraphicPreview", { id });
+  const old = await preview();
+  title("Revised title");
+  const updated = await preview();
+  assert.match(updated.motion.source, /Revised title/);
+  assert.notEqual(old.digest, updated.digest);
+  const add = value => call("libraryGraphicAdd", { projectId, revision: pinned.revision, previewId: value.motion.id, start: 0, fitToCanvas: true });
+  await assert.rejects(add(old), /changed since preview/);
+  const result = (await add(updated)).project;
+  assert.ok(result.motions.some(m => m.source.includes("Revised title")));
+  assert.deepEqual(result.library.style, pinned.library.style);
+  console.log("First legacy selection and updated Library preview and placement verified");
+}
+
 async function exercise(win) {
   const evaluate = code => win.webContents.executeJavaScript(code);
   const call = (name, args = {}) => evaluate(`window.nami.call(${JSON.stringify(name)}, ${JSON.stringify(args)})`);
@@ -880,6 +931,7 @@ async function exercise(win) {
     assert.ok(graphic && await graphic.executeJavaScript("window.initialWidth > 0"),"Graphic initialized before text could be measured");
     console.log("Graphic measured text on first load");
     if (process.env.TEST_RUNTIME) await verifyRuntime(call, measured.project, evaluate);
+    await verifyLibrarySelection(win, call, evaluate, waitFor);
   }
   fs.writeFileSync(path.join(process.env.NAMI_USER_DATA, phase + ".ok"), "passed");
   console.log("Editor verified", phase);

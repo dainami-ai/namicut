@@ -162,19 +162,20 @@ export async function readLibraryStyle(workspace:string,id:string, standaloneSce
   const bundle = standaloneScene ? undefined : await collectPack(workspace, item, manifest);
   if (initial !== undefined && (files.find(f => f.path === item.path)?.hash !== hash(initial) || initial !== await fs.readFile(file, "utf8")))
     throw new Error("Style changed while reading. Retry.");
-  if (!bundle) return {item,guide,text,files,parts,sounds,pack:undefined,digest:undefined};
-  const all = [...files, ...bundle.files];
-  if (all.length > 1000 || files.some(f => f.path.split("/").includes("pack-items")))
+  // Legacy styles also need a stable identity for the Library selection button.
+  const all = bundle ? [...files, ...bundle.files] : files;
+  if (bundle && (all.length > 1000 || files.some(f => f.path.split("/").includes("pack-items"))))
     throw new Error("Pack exceeds 1,000 files or uses the reserved pack-items folder.");
-  const result = {item,guide,text,files:all,parts,sounds,pack:bundle.pack};
+  const result = {item,guide,text,files:all,parts,sounds,pack:bundle?.pack};
   return {...result, digest:hash(pinMetadata({name:item.name, guide, files:all.map(({source,...f})=>f),
-    provenance:item.provenance, pack:bundle.pack}))};
+    provenance:item.provenance, pack:bundle?.pack}))};
 }
 export async function pinLibraryStyle(workspace: string, id: string, projectRoot: string,
     options: { expectedDigest?: string; standaloneScene?: boolean; existing?: GuidancePin } = {}): Promise<GuidancePin> {
   const { existing, expectedDigest, standaloneScene } = options;
   const selection = await readLibraryStyle(workspace, id, standaloneScene);
-  if (selection.digest !== expectedDigest)
+  // Older clients can still select a standalone style without a digest.
+  if ((selection.pack || expectedDigest !== undefined) && selection.digest !== expectedDigest)
     throw new Error("Read the complete style with editor_library_get and supply the current styleDigest before selecting.");
   const pin = await pinGuidance(selection, projectRoot);
   // Reusing a walkthrough in the same project keeps its snapshot, even after a preference changes.

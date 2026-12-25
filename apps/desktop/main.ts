@@ -541,10 +541,11 @@ async function prepareMotion(motion: Motion, parameters: Motion["parameters"] | 
   return prepareCompositionMedia(next, destination);
 }
 
-async function graphicCommand(request: any, view: ProjectStore, project: Project, destination: string) {
+async function graphicCommand(request: any, view: ProjectStore, project: Project, destination: string, source: "library" | "project") {
   if (!request || typeof request.id !== "string" || !request.digest || !Number.isSafeInteger(request.start) || request.start < 0)
     throw new Error("Use the full graphic ID and digest from editor_library_get and a start time in µs.");
-  const loaded = await loadLibraryGraphic(view.root, request.id, destination, project.library?.style, view.directory);
+  // The Library must add the same source it previewed. Project operations keep their offline copy.
+  const loaded = await loadLibraryGraphic(view.root, request.id, destination, source === "project" ? project.library?.style : undefined, view.directory);
   try {
     const checked = checkGraphic(loaded, request, project.canvas, project.library?.style);
     const motion = await prepareMotion(checked, undefined, view, destination);
@@ -3747,9 +3748,11 @@ async function dispatch(
     case "libraryGraphicPreview": {
       if(agent)throw new Error("Preview library graphics in the app");
       const workspace=store.root, cache=path.join(app.getPath("userData"),"graphic-previews");
-      await fs.mkdir(cache,{recursive:true});const directory=await fs.mkdtemp(path.join(cache,"library-"));
+      await fs.mkdir(cache,{recursive:true});
+      // Match the resolved paths checked by the graphic importer, including macOS temporary folders.
+      const directory=await fs.mkdtemp(path.join(await fs.realpath(cache),"library-"));
       try {
-        const result=await loadLibraryGraphic(workspace,a.id,directory,store.project?.library?.style,store.directory);
+        const result=await loadLibraryGraphic(workspace,a.id,directory);
         if(store.root!==workspace)throw new Error("Workspace changed. Reopen the library.");
         const defaults = store.project?.library?.style?.graphicDefaults;
         result.motion = withGraphicDefaults(result.motion, defaults);
@@ -3781,7 +3784,7 @@ async function dispatch(
           throw new Error("Graphic defaults changed. Reopen the preview before adding.");
         request = { ...a, id: preview.libraryItem, digest: preview.digest, parameters: preview.motion.parameters, start: a.start ?? 0 };
       }
-      const command = await graphicCommand(request, store, project, directory);
+      const command = await graphicCommand(request, store, project, directory, agent ? "project" : "library");
       const saved = await store.commit(command, a.revision, { projectId: project.id, directory });
       if (agent) return {
         projectId: project.id, revision: saved.revision,
@@ -4610,7 +4613,7 @@ async function dispatch(
           draft = { motionIds: prepared.command.graphics.map(g => g.motion.id), directory: temp };
           walkthrough = { ...prepared.summary, review: prepared.review };
         } else if (temp) {
-          const command = await graphicCommand(a.graphic, store, snapshot, temp);
+          const command = await graphicCommand(a.graphic, store, snapshot, temp, "project");
           p = apply(p, command, p.revision);
           draft = { motionIds: [command.motion.id], directory: temp };
         }
