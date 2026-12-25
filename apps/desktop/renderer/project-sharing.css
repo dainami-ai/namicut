@@ -1,0 +1,23 @@
+.project-share {
+  width: min(420px,94vw); max-height: 88vh; overflow: auto; padding: 22px;
+  color: var(--color-text); border: 1px solid var(--color-border-strong);
+  border-radius: 18px; background: var(--color-panel); font-size: 13px;
+}
+.project-share::backdrop { background: var(--black-a60); }
+.project-share[open] { display: grid; gap: 20px; }
+.project-share header, .share-line { display: flex; gap: 10px; align-items: center; }
+.project-share header { justify-content: space-between; align-items: flex-start; }
+.project-share h2 { margin: 0; font-size: 20px; letter-spacing: -.5px; }
+.project-share small { display: block; font-size: 12px; line-height: 1.45; color: var(--color-text-2); overflow-wrap: anywhere; }
+.project-share section { display: grid; gap: 8px; min-width: 0; }
+.project-share section > strong { color: var(--gray-26); }
+.share-line { min-height: 38px; }
+.share-line + .share-line { border-top: 1px solid var(--color-border); padding-top: 8px; }
+.share-line > div,.share-line > b,.share-line select:first-of-type:not(:last-child) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.project-share button,.project-share select { background: var(--color-field); border-radius: 9px; min-height: 35px; padding: 0 12px; color: inherit; font: inherit; border: 1px solid var(--color-border-strong); }
+.project-share button:hover,.project-share select:hover { background-color: var(--color-hover); }
+.project-share select { color-scheme: dark; max-width: 100%; cursor:pointer; }
+.share-line select:only-of-type { width: 124px; }
+.project-share header button { min-height: 28px; padding: 5px; background: transparent; color: var(--gray-25); border: none; }
+.project-share button.primary { background: var(--accent); color: var(--gray-1); font-weight: 650; border: none; }
+.project-share .share-add { margin-top: 4px; }

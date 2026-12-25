@@ -1,10 +1,10 @@
-import { isRole, permitsMethod, type AccessOptions } from "../../packages/mcp/roles";
+import { resolvedAccess, type ToolAccess, isRole, permitsMethod, type AccessOptions } from "../../packages/mcp/roles";
 import { TOOL_METHODS } from "../../packages/mcp/tools";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { ToolFailure } from "../../packages/mcp/failures";
 import { scopedTools } from "../../packages/mcp/paired";
-import { authorizeTool, type AgentGrant, type JobOwner } from "../../packages/mcp/permissions";
+import { includesProject, authorizeTool, type AgentGrant, type JobOwner } from "../../packages/mcp/permissions";
 import { validateRequest } from "./agent-discovery";
 
 const validator = new AjvJsonSchemaValidator();
@@ -23,15 +23,16 @@ function denied(): never {
 export class AgentGrants {
   private readonly active = new Map<string, AgentGrant>();
   private closed = false;
-  constructor(private readonly workspace: string) {}
+  constructor(private readonly workspace: string, private readonly policy?: (id: string) => ToolAccess) {}
 
   issue(projects: AgentGrant["projects"], role: AgentGrant["role"] = "viewer", extras: AgentGrant["extras"] = [], options: AccessOptions = {}) {
     if (this.closed || !this.workspace || !isRole(role) ||
-        (projects !== "workspace" && (!Array.isArray(projects) || !projects.length ||
+        (projects !== "workspace" && (!Array.isArray(projects) || (!projects.length && !options.policyVersion && !options.createProjects) ||
           projects.some(p => typeof p !== "string" || !p.trim()))) || !Array.isArray(extras)) denied();
     const grant: AgentGrant = Object.freeze({
       id: randomUUID(), version: 1, workspace: this.workspace, role,
       projects: projects === "workspace" ? projects : Object.freeze([...new Set(projects)]),
+      createProjects: options.createProjects, rules: options.rules, policyVersion: options.policyVersion,
       library: role === "full" && !!options.library, posting: role === "full" && !!options.posting,
       extras: Object.freeze([...new Set(extras)]),
     });
@@ -69,7 +70,15 @@ export class AgentGrants {
   // ownership must be looked up privately, never supplied by the remote client.
   authorize(authorization: string, context: { workspace: string; pinnedId?: string; job?: JobOwner },
             name: string, args: unknown) {
-    const grant = this.authenticate(authorization);
+    const base = this.authenticate(authorization);
+    const policy = this.policy?.(base.id);
+    const input = args as {id?: string; projectId?: string} | null;
+    const project = context.job?.projectId ?? (name === "editor_open" ? input?.id : input?.projectId ?? context.pinnedId);
+    const resolve = (access?: ToolAccess) => {
+      const scoped = access ? { ...base, ...access, id: base.id } : base;
+      return resolvedAccess(scoped, name === "editor_create" || name === "editor_export_list" ? undefined : project);
+    };
+    const grant = resolve(policy);
     if (!permitsMethod(grant, TOOL_METHODS[name])) denied();
     const target = authorizeTool(grant, context, name, args);
     // Restricted callers must use the current shape, even with cached MCP tools.
@@ -78,7 +87,13 @@ export class AgentGrants {
     checks.set(name, check);
     validateRequest(name, args);
     const assertCurrent = () => {
-      if (this.authenticate(authorization) !== grant || context.workspace !== grant.workspace) denied();
+      if (this.authenticate(authorization) !== base || context.workspace !== grant.workspace) denied();
+      const live = this.policy?.(base.id);
+      if (policy !== live) {
+        if (target.scope === "workspace" && name === "editor_create" && permitsMethod(resolve(live), "create")) return;
+        if (!target.projectId || !live || resolve(live).role !== grant.role ||
+            !includesProject(live, target.projectId)) denied();
+      }
     };
     // Call before commits and external effects and again before returning
     // any response, including a cache hit or a failure with private details.

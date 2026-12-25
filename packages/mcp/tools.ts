@@ -70,7 +70,7 @@ const BASE_TOOLS = [
       name: "editor_create",
       description:
         "Create and select a new video project in the selected workspace.",
-      inputSchema: schema({ name: string }, ["name"]),
+      inputSchema: schema({ name: string, requestId: { type: "string", maxLength: 120 } }, ["name"]),
     },
     {
       name: "editor_open",

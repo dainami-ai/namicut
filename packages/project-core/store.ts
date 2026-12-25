@@ -848,8 +848,8 @@ export class ProjectStore {
     return bound;
   }
   /** Creates a project without showing it and returns a store bound to it. */
-  async createHidden(name: string, meta: ChangeMeta | undefined = this.meta) {
-    const created = await new ProjectStore(this.ws, "\0hidden").create(name);
+  async createHidden(name: string, meta: ChangeMeta | undefined = this.meta, reserve?: (id: string) => Promise<void>) {
+    const created = await new ProjectStore(this.ws, "\0hidden").create(name, reserve);
     return this.view(created!.id, meta);
   }
   exclusive<T>(fn: () => Promise<T>): Promise<T> {
@@ -1008,7 +1008,7 @@ export class ProjectStore {
     this.ws.trim(this.keep);
     this.ws.onChange();
   }
-  async create(name: string) {
+  async create(name: string, reserve?: (id: string) => Promise<void>) {
     const session = await this.ws.exclusive(async () => {
       const root = this.ws.root;
       if (!root) throw new Error("Choose a workspace folder first");
@@ -1033,6 +1033,7 @@ export class ProjectStore {
       await fs.mkdir(path.join(d, "exports"), { recursive: true });
       // The app adds its default background (copied into the project) before the first save.
       await newProjectSetup?.(d, p);
+      await reserve?.(p.id);
       checkOperation();
       await saveDocument(path.join(d, "project.nami.json"), p);
       await registerLocation(root, p.id, d);

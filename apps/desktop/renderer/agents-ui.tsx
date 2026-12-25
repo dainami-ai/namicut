@@ -1,4 +1,4 @@
-import { roles, type AgentRole, type AccessOptions } from "../../../packages/mcp/roles";
+import { canCreate, roles, type AgentRole, type AccessOptions } from "../../../packages/mcp/roles";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import "./agents.css";
@@ -64,10 +64,10 @@ type AgentApp = Omit<import("../agent-apps").AgentApp, "setupId"> & {
   restart: boolean;
   manual?: false;
 } & import("../agent-access").ConnectionStatus;
-const roleLabels = { viewer: "Viewer", editor: "Editor", full: "Full access" };
+export const roleLabels = { viewer: "Viewer", editor: "Timeline only", full: "Editor" };
 const roleHelp = { viewer: "Inspect timelines, transcripts and previews", editor: "Edit the timeline and work with helpers",
-  full: "Also import media, create graphics and export" };
-type Permission = AccessOptions & { id: string; slot: string; name: string; role?: AgentRole; projects?: string[] | "workspace"; sessions?: string[]; live?: boolean };
+  full: "Edit, import media, create graphics and export" };
+export type Permission = AccessOptions & { managed?: string; revision?: string;  id: string; slot: string; name: string; role?: AgentRole; projects?: string[] | "workspace"; sessions?: string[]; live?: boolean };
 type Connection = AgentApp | import("../agent-access").ManualConnection;
 type Send = (method: string, args?: any) => Promise<any>;
 
@@ -428,7 +428,7 @@ function mark(icon: keyof typeof connectionIcons) {
     strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={connectionIcons[icon]} /></svg>;
 }
 
-function useConnections(listen: boolean, workspace = "") {
+export function useConnections(listen: boolean, workspace = "") {
   const [apps, setApps] = useState<Connection[]>([]);
   const [permissions, setPermissions] = useState<Permission[] | null>();
   const [handoffs, setHandoffs] = useState<SetupHint[]>([]);
@@ -477,7 +477,8 @@ function statusFor(a: Connection, enabled: boolean) {
   return "Ready";
 }
 
-export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
+export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initialProject }: {
+  initialProject?: string;
   enabled: boolean;
   workspace: string;
   send: Send;
@@ -485,6 +486,10 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
 }) {
   const { apps, handoffs, permissions, refresh } = useConnections(true, workspace);
   const [projects, setProjects] = useState<{id:string; name:string}[]>([]);
+  const [search, setSearch] = useState("");
+  const [allowCreate, setAllowCreate] = useState(false);
+  const anchor = useRef("");
+  const matches = projects.filter(p => p.name.toLowerCase().includes(search.trim().toLowerCase()));
   const [selected, setSelected] = useState<string[]>([]);
   const [all, setAll] = useState(false);
   const [newName, setNewName] = useState("");
@@ -524,23 +529,30 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
   const configured = managed.filter(a => a.connected && a.id !== target?.id).map(a => a.name);
   const action = sheet?.action;
   const reference = (slot: string) => setupReference(slot, permissions ?? []);
-  const identify = (p: Permission) => !p.role || permissions?.some(other => other.id !== p.id && other.name === p.name);
+  const identify = (p: Permission) => (!p.role && !p.managed) || permissions?.some(other => other.id !== p.id && other.name === p.name);
   const permission = sheet && "permission" in sheet ? sheet.permission : undefined;
-  const choose = (row: Permission) => void run(async () => {
+  const prepare = async (row: Permission) => {
     const available = await window.nami.call("agentPermissions", { action: "projects", workspace });
     setProjects(available);
-    setRole(row.role || "viewer");
+    setRole(row.role || (row.managed ? "full" : "viewer"));
+    setAllowCreate(row.role && row.projects ? canCreate({ ...row, role: row.role, projects: row.projects }) : !!row.managed && !initialProject);
+    setSearch(""); anchor.current = "";
     setOptions({ library: row.library, posting: row.posting, folder: row.folder });
     setNewName("");
-    setExpanded(!row.role && available.length !== 1);
+    setExpanded(!row.role && !initialProject && available.length > 0 && available.length < 6);
     setAll(row.projects === "workspace");
     setSelected(Array.isArray(row.projects) ? row.projects.filter(id => available.some((p: any) => p.id === id))
-      : !row.role && available.length === 1 ? [available[0].id] : []);
+      : !row.role && initialProject && available.some((p:any) => p.id === initialProject) ? [initialProject] : []);
     open({action:"Permissions", permission:row});
-  });
+  };
+  const choose = (row: Permission) => void run(() => prepare(row));
+  function managedChoice(a: AgentApp): Permission {
+    return { id:"", slot:a.pairSlot!, name:a.name, managed:a.id, revision:a.revision };
+  }
   const change = (action: "switch" | "approve" | "revoke") => void run(async () => {
     await window.nami.call("agentPermissions", { action, workspace, enabled, confirm: true,
-      id: permission?.id, projects: all ? "workspace" : selected, role, ...(role === "full" ? options : {}) });
+      id: permission?.id, slot: permission?.slot, managed: permission?.managed, revision: permission?.revision,
+      version: permission?.policyVersion, createProjects: role === "full" && allowCreate, projects: all ? "workspace" : selected, role, ...(role === "full" ? options : {}) });
     open();
     notify(action === "switch" ? "Shared access ended" : action === "approve" ? "Permissions saved" : "Access removed");
   });
@@ -597,6 +609,11 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
         await send(remove ? "agentDisconnect" : "agentConnect",
           { id: target.id, revision: target.revision, workspace, enabled });
         setDetails("");
+        if (restricted && !remove) {
+          const next = await window.nami.call("agentApps", { progress:true });
+          const managed = next.managed.find((a:AgentApp) => a.id === target.id);
+          if (managed?.pairSlot) return prepare(managedChoice(managed));
+        }
       } else if (install) {
         await send("agentInstall", { workspace, enabled, installer: host?.installer });
       } else {
@@ -659,7 +676,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
       </div>
       {workspace && permissions === null && <button className="permission-switch" disabled={working} onClick={() => open({ action:"Limit agent access" })}>
         Limit access by app {mark("next")}</button>}
-      {permissions?.length === 0 && enabled && <p className="connect-foot">Ask an agent to list your projects, then approve it here.</p>}
+      {permissions?.length === 0 && enabled && !managed.some(a => a.pairSlot) && <p className="connect-foot">Ask an agent to list your projects, then approve it here.</p>}
       {permissions?.filter(p => !visible.some(a => assigned(a)?.id === p.id)).map(p =>
         <div className="connect-tile" key={p.id}><div className="agents-row">
           <AgentLogo name={p.name} native={nativeIcon(p.name)}/><strong>{p.name}
@@ -706,8 +723,9 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
       </div></div>}
       {visible.map(a => {
         const grant = assigned(a);
-        const status = restricted && enabled && !grant && !a.manual && !a.outdated && !a.problem ? "No access"
-          : grant && enabled ? (grant.live ? "Connected" : "") : statusFor(a, enabled);
+        const canSet = restricted && enabled && !grant && !a.manual && a.available && a.pairSlot;
+        const status = canSet ? "" : restricted && enabled && !grant && !a.manual && !a.outdated && !a.problem ? "No access"
+          : grant && enabled ? (grant.live ? "Connected" : grant.role ? "Ready" : "") : statusFor(a, enabled);
         const namesakes = visible.filter(row => row.name === a.name && !!row.manual === !!a.manual);
         const name = namesakes.length > 1 ? a.name + " " + (namesakes.indexOf(a) + 1) : a.name;
         const repair = !a.manual && a.available && !a.problem && a.outdated;
@@ -720,6 +738,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
               status === "Open or restart" ? "Open " + a.name + " or restart it if already running." :
               status === "Ready" ? "Set up. Use NamiCut in your agent to connect." :
               status === "Connected" ? "Active session with a successful NamiCut tool call" : undefined}>{status}</small>
+            {canSet && !a.manual && <button className="permission-role" disabled={working} onClick={() => choose(managedChoice(a))}>Set access</button>}
             {grant && <button className="permission-role" disabled={working || !enabled} onClick={() => choose(grant)}>
               {grant.role ? roleLabels[grant.role] : "Review access"}</button>}
             {repair && <button disabled={working} onClick={() => open({action: "Repair", app: a})}>Repair</button>}
@@ -783,11 +802,21 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
             <strong>Projects</strong>
             <button className="permission-scope" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
               {mark("folder")}<span>{all ? "All current and future projects" : selected.length === 1
-                ? projects.find(p => p.id === selected[0])?.name : selected.length ? selected.length + " projects" : "Choose projects"}</span>{mark("next")}
+                ? projects.find(p => p.id === selected[0])?.name : selected.length ? selected.length + " projects" : role === "full" && allowCreate ? "Only projects this app creates" : "Choose projects"}</span>{mark("next")}
             </button>
-            {expanded && <><div className="permission-projects">
-              {projects.map(p => <label key={p.id}><input type="checkbox" disabled={all} checked={all || selected.includes(p.id)}
-                onChange={e => setSelected(e.target.checked ? [...selected,p.id] : selected.filter(x => x !== p.id))}/>
+            {expanded && <>{!all && projects.length > 0 && <div className="permission-new">
+              <input type="search" placeholder="Search projects" aria-label="Search projects" value={search} onChange={e=>{setSearch(e.target.value);anchor.current=""}}/>
+              <button disabled={!matches.length} onClick={()=>setSelected([...new Set([...selected,...matches.map(p=>p.id)])])}>Select {matches.length}</button>
+              <button disabled={!selected.length} onClick={()=>setSelected([])}>Clear</button>
+            </div>}
+            <div className="permission-projects">
+              {matches.map((p,i) => <label key={p.id}><input type="checkbox" disabled={all} checked={all || selected.includes(p.id)}
+                onChange={e => {
+                  const j=(e.nativeEvent as MouseEvent).shiftKey ? matches.findIndex(m=>m.id===anchor.current) : -1;
+                  const ids=matches.slice(j<0?i:Math.min(i,j),Math.max(i,j)+1).map(m=>m.id);
+                  anchor.current=p.id;
+                  setSelected(e.target.checked ? [...new Set([...selected,...ids])] : selected.filter(x=>!ids.includes(x)));
+                }}/>
                 <span title={p.name}>{p.name}</span></label>)}
               {!projects.length && <small>No projects yet</small>}
             </div>
@@ -803,11 +832,14 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
               })}>Create project</button>
             </div>}
             <label><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)}/>All current and future projects</label></>}
+            {!!permission.rules?.length && <details className="permission-more"><summary>Project exceptions ({permission.rules.length}){mark("next")}</summary>
+              {permission.rules.map(r=><small key={r.id} style={{display:"block"}}>{projects.find(p=>p.id===r.id)?.name ?? "Unavailable video"} · {r.role === "none" ? "No access" : roleLabels[r.role]}</small>)}</details>}
             <strong>Role</strong>
             <div className="permission-roles">{roles.map(r =>
               <button key={r} aria-pressed={role === r} onClick={() => setRole(r)}>
                 {mark(r)}<span><strong>{roleLabels[r]}</strong><small>{roleHelp[r]}</small></span><i/>
               </button>)}</div>
+            {role === "full" && <label><input type="checkbox" checked={allowCreate} onChange={e => setAllowCreate(e.target.checked)}/>Allow new projects</label>}
             {role === "full" && <details className="permission-more">
               <summary>{mark("settings")}Sources and permissions{mark("next")}</summary>
               <button title={options.folder} onClick={() => void run(async () => {
@@ -823,9 +855,9 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
           </div>
           <p>{permission.slot === "cli" && "All local NamiCut CLI calls share this permission. "}Helpers share this access. Project content may reach the app’s AI provider.</p>
           <div className="connect-actions">
-            <button className="permission-revoke" disabled={working} onClick={() => permission.role ? open({action:"Revoke access",permission}) : change("revoke")}>{permission.role ? "Revoke" : "Decline"}</button>
+            {!permission.managed && <button className="permission-revoke" disabled={working} onClick={() => permission.role ? open({action:"Revoke access",permission}) : change("revoke")}>{permission.role ? "Revoke" : "Decline"}</button>}
             <button disabled={working} onClick={close}>Cancel</button>
-            <button className="primary" disabled={working || (!all && !selected.length)} onClick={() => change("approve")}>{permission.role ? "Save" : "Allow access"}</button>
+            <button className="primary" disabled={working || (!all && !selected.length && !permission.rules?.length && !(role === "full" && allowCreate))} onClick={() => change("approve")}>{permission.role ? "Save" : "Allow access"}</button>
           </div>
         </> : action === "Add agent" ? <>
           {availableCount > 0 ? <p>Found on this {/Mac/.test(navigator.platform) ? "Mac" : "computer"}</p> :
@@ -885,7 +917,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace }: {
           {action === "Track activity" && <p>Add a non-secret label to the NamiCut entry in {target?.name}. Your existing setup works without it.</p>}
           {target && action !== "Track activity" && <p>{remove ? "Remove NamiCut from " : (action === "Repair" ? "Replace the NamiCut entry in " : "Add NamiCut to ")}{target.name}’s settings.</p>}
           {action === "Connect via MCP" && <p>For agents that support a local MCP server (stdio). Paste the setup in your agent’s MCP settings.</p>}
-          {restricted ? <p>{remove ? "This revokes access for this setup." : "Approve access in NamiCut when the app first connects."}</p> : remove ? <p>Running sessions can still use NamiCut. Turn off agent access to stop all sessions.</p> :
+          {restricted ? <p>{remove ? "This revokes access for this setup." : "Choose access after setup."}</p> : remove ? <p>Running sessions can still use NamiCut. Turn off agent access to stop all sessions.</p> :
             <p>{!enabled && "Enable shared access. "}Agents can read and edit all videos in <strong>{label}</strong> and may send text or images to their AI provider.
             {!enabled && (configured.length ? " " + configured.join(", ") + " and other configured agents can reconnect." : " Other configured agents can reconnect.")}</p>}
           {target && <details><summary>Setup details</summary><p>{target.file}</p><p>Entry · namicut</p></details>}

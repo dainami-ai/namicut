@@ -135,6 +135,7 @@ import { PagePanel } from "./page-blocks";
 import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, ToggleRow, ChoiceRow, TimecodeBox } from "./panel-controls";
 import { units, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, layerChoices, clipSettings, type InKind, type InDir } from "./panel-values";
 import { AgentGroupBar, AgentLightRuler, AgentLightTimeline, agentsOnVideo } from "./agent-light";
+import { ProjectSharing } from "./project-sharing";
 import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, TakeoverNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent, type TakeoverNoticeEvent } from "./agents-ui";
 import { DEFAULT_PARTS } from "../pointer";
 declare global {
@@ -378,6 +379,13 @@ function App() {
   const [showLibrary, setShowLibrary] = useState(false);
   const [replaceFor, setReplaceFor] = useState<string | null>(null);
   const [sceneChoice, setSceneChoice] = useState<{ id: string; name: string; plan: SceneLengthPlan } | null>(null);
+  const [sharing,setSharing] = useState<{id:string;name:string}>();
+  const [inviteProject,setInviteProject] = useState<string>();
+  useEffect(() => {
+    const share = (e: Event) => setSharing((e as CustomEvent).detail);
+    window.addEventListener("namicut-share",share);
+    return () => window.removeEventListener("namicut-share",share);
+  }, []);
   const [settingsPanel, setSettingsPanel] = useState<
     "models" | "agents" | null
   >(null);
@@ -1910,9 +1918,11 @@ function App() {
           onClose={() => setShowSettings(false)}
           onWorkspace={chooseWorkspace}
           onModels={() => setSettingsPanel("models")}
-          onAgents={() => setSettingsPanel("agents")}
+          onAgents={() => {setInviteProject(undefined);setSettingsPanel("agents")}}
         />
       )}
+      {sharing && <ProjectSharing key={sharing.id} workspace={state.workspace} project={sharing} enabled={state.mcpEnabled}
+        close={()=>setSharing(undefined)} connect={()=>{setInviteProject(sharing.id);setSharing(undefined);setSettingsPanel("agents")}}/>}
       {settingsPanel && (
         <div
           className="modal-backdrop"
@@ -1960,7 +1970,7 @@ function App() {
             {settingsPanel === "models" ? (
               <TranscriptionTools busy={busy} send={send} state={transcription} />
             ) : (
-              <ConnectAgents
+              <ConnectAgents initialProject={inviteProject}
                 key={state.workspace}
                 chooseWorkspace={chooseWorkspace}
                 enabled={state.mcpEnabled}
@@ -2286,6 +2296,9 @@ function App() {
               <div className="viewer-toolbar">
                 <div>
                   {besideBox}
+                  {p && <button className="share-video" title="Share this project" aria-label="Share this project" onClick={()=>setSharing({id:p.id,name:p.name})}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1q0-5 7-5t7 5v1M19 7v6M16 10h6"/></svg>
+                  </button>}
                   <button
                     className={review ? "selected-tool" : ""}
                     onClick={() => {

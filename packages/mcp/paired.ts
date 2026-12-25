@@ -1,5 +1,5 @@
 import { schema, string, number, TOOLS, TOOL_METHODS } from "./tools";
-import { permitsMethod, type ToolAccess } from "./roles";
+import { canCreate, permitsMethod, type ToolAccess } from "./roles";
 import { describeTool } from "./contract";
 import { editCommands } from "./permissions";
 import path from "node:path";
@@ -107,7 +107,7 @@ export function accessHelp(access: ToolAccess) {
       ...(access.role === "viewer" ? ["Editor enables timeline editing and teams."] : []),
       ...(!full ? ["Full access enables local production and export."] : [
         ...(!access.folder ? ["Share a source folder to import outside the project."] : []),
-        ...(access.projects !== "workspace" ? ["Create a video in NamiCut or approve all projects to enable editor_create."] : []),
+        ...(!canCreate(access) ? ["Allow new projects in Agent connections to enable editor_create."] : []),
         ...(!access.library ? ["Enable connected styles and instructions to use the library."] : []),
         ...(!access.posting ? ["Publishing requests are off."] : []),
       ]),
