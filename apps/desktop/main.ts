@@ -8,6 +8,8 @@ import {copyGrade} from "../../packages/project-core/grade";
 import { visualCheck, pictureFix, subjectBackground } from "./visual-check";
 import { matchShots } from "./colour-match";
 import { inspectPicture, originalPicture } from "../../packages/export/original-picture";
+import { WallpaperStorage } from "./wallpaper-storage";
+import { WallpaperOriginals, installWallpaper, projectOriginal } from "./wallpaper-originals";
 import { operationScope } from "../../packages/project-core/operation-scope";
 import { DemoError } from "../../packages/project-core/browser-demo";
 import { applyDemo, inspectDemo, importDemo, demoPreflight, type DemoApply } from "./agent-demo";
@@ -159,10 +161,10 @@ import { mediaResponse } from "../../packages/project-core/media-response";
 import {
   reviewSpeech,
   prepareReviewSpeech,
-  modelStatus,
+  localModels, removeModel, modelStatus,
   speechToolsReady,
   downloadModel,
-  cancelTranscription,
+  cancelModelDownload,
   transcribeLocal,
   transcriptionBusy,
   installedModel,
@@ -606,6 +608,11 @@ async function backgroundFrame(target: ProjectStore, time: number, revision: num
 store.keep = (s) => (capturing && s.id === captureProject) || agents.pinnedProjects().has(s.id) || audioProcessing.active(s.id);
 /** The store that follows the screen. Inside dispatch, `store` may instead be bound to one project. */
 const ui = store;
+declare const __NAMI_WALLPAPER_ORIGIN__: string;
+const originals = new WallpaperOriginals(path.join(__dirname, "wallpapers"),
+  path.join(app.getPath("userData"), "wallpaper-originals"), __NAMI_WALLPAPER_ORIGIN__);
+const wallpaperStorage = new WallpaperStorage(originals, () => emit({ type: "wallpaperStorage" }));
+let selection: { token: string; controller: AbortController; designId: string; projectId: string; revision: number } | undefined;
 let win: BrowserWindow;
 let capture: ChildProcessWithoutNullStreams | null = null;
 let capturing = false,
@@ -623,6 +630,20 @@ const audioProcessing = new AudioProcessing(slots);
 /** Make cut-out jobs (person model → see-through file), one at a time in a worker process. */
 const cutouts = new CutoutService({ slots, executable: process.execPath, workerPath: path.join(__dirname, "cutout-worker.cjs"),
   modelDir: path.join(app.getPath("userData"), "models"), scratch: path.join(app.getPath("temp"), "namicut-cutouts"),
+  async prepareModel(agent, progress) {
+    const models = localModels();
+    if (await models.location("person")) return;
+    if (!agent) {
+      const answer = await dialog.showMessageBox(win, {
+        type: "question", message: "Download Person cutout (176 MB)?",
+        detail: "Background removal runs on this computer. The model will be available offline.",
+        buttons: ["Cancel", "Download"], defaultId: 1, cancelId: 0,
+      });
+      if (answer.response !== 1) throw Error("Model download cancelled");
+    }
+    try { await models.download("person", progress, operationScope.getStore()?.check); }
+    catch { throw Error("Person cutout unavailable. Retry in Settings → AI models."); }
+  },
   onChange: () => emit({ type: "cutouts", jobs: cutouts.list() }) });
 const runExport = desktopExportRunner(process.execPath,path.join(__dirname,"export-worker.cjs"),resources);
 const exportJobs = new ExportJobs(path.join(app.getPath("userData"),"export-jobs"),
@@ -1800,7 +1821,7 @@ async function dispatch(
         throw Error("Start voice feedback in the open editor.");
       cancelReviewMic();
       const controller = new AbortController();
-      const warm = prepareReviewSpeech(a.model, controller.signal).catch(() => undefined);
+      const warm = localModels().use(a.model, () => prepareReviewSpeech(a.model, controller.signal)).catch(() => undefined);
       reviewMic = {
         projectId: a.projectId, id: a.id, until: Date.now() + 10000,
         controller, started: false, model: a.model, bytes: 0, warm,
@@ -1821,7 +1842,7 @@ async function dispatch(
       try {
         await job.warm;
         job.controller.signal.throwIfAborted();
-        const words = await reviewSpeech(a.audio, job.model, job.controller.signal);
+        const words = await localModels().use(job.model, () => reviewSpeech(a.audio, job.model, job.controller.signal));
         job.bytes += a.audio.byteLength;
         return words;
       } finally {
@@ -2828,6 +2849,36 @@ async function dispatch(
     case "backgroundPresets":
       if (agent) throw new Error("Manage background presets in the editor");
       return backgroundPresets(store.root, a.revision, a.operation);
+    case "wallpaperStorage":
+      if (agent) throw Error("Manage wallpaper storage in the editor");
+      return wallpaperStorage.run(a.action, !!selection);
+    case "wallpaperAvailability":
+      if (agent) throw Error("Choose wallpapers in the editor");
+      return originals.available(store.project);
+    case "cancelWallpaper":
+      if (!agent && selection && selection.token === a.token) {
+        selection.controller.abort();
+        selection = undefined;
+      }
+      return;
+    case "prepareWallpaper": {
+      if (wallpaperStorage.clearing) throw Error("Wallpaper storage is busy");
+      if (agent || !store.project || store.project.id !== a.projectId || store.project.revision !== a.revision ||
+          typeof a.token !== "string") throw Error("Select the wallpaper again.");
+      selection?.controller.abort();
+      const controller = new AbortController();
+      selection = { controller, token: a.token, designId: a.designId, projectId: a.projectId, revision: a.revision };
+      try {
+        const existing = await projectOriginal(store, a.designId, a.format);
+        if (!existing) await originals.resolve(a.designId, a.format, controller.signal);
+        return existing ? "nami-media://asset/" + encodeURIComponent(existing.id)
+          : "nami-media://wallpaper-original/" + a.designId + "/" + a.format;
+      } catch (e) {
+        if (controller.signal.aborted) return null;
+        if (selection?.controller === controller) selection = undefined;
+        throw e;
+      }
+    }
     case "wallpapers":
       return installedWallpapers();
     case "importBackground": {
@@ -2838,6 +2889,15 @@ async function dispatch(
         revision = store.project.revision;
       if (a.projectId !== id || a.revision !== revision)
         throw new Error("Project changed. Try selecting the background again.");
+      if (a.designId && a.token) {
+        const job = selection;
+        if (!job || job.token !== a.token || job.designId !== a.designId || job.projectId !== id || job.revision !== revision)
+          throw Error("Selection changed");
+        try {
+          const wallpaperSet = await installWallpaper(store, originals, job.designId, id, revision, job.controller.signal, a.canvas === true);
+          return { wallpaperSet, state: state(store) };
+        } finally { if (job === selection) selection = undefined; }
+      }
       if (a.designId) {
         const wallpaperSet = await importWallpaper(
           store,
@@ -2888,6 +2948,33 @@ async function dispatch(
       await transcriptionQueue.waitFor(id,sourceId,()=>{});
       return state(store);
     }
+    case "modelStorage": {
+      if (agent) throw Error("Manage models in the app");
+      const models = localModels();
+      const active = (id: string) => id === "person"
+        ? cutouts.list().some(j => j.state === "running" || j.state === "queued")
+        : reviewMic?.model === id;
+      switch (a.action) {
+        case "status": {
+          const speech = await modelStatus();
+          return [await models.describe("person"), ...speech.models].map(m => ({...m, busy: m.busy || active(m.id)}));
+        }
+        case "download":
+          if (a.id === "person") return models.download(a.id);
+          return downloadModel(a.id, emit);
+        case "cancel":
+          if (active(a.id)) throw Error("Model in use");
+          if (a.id === "person") return models.cancel(a.id);
+          cancelModelDownload(a.id);
+          return;
+        case "remove":
+          if (active(a.id)) throw Error("Model in use");
+          await removeModel(a.id);
+          emit({ type: "transcription", progress: null });
+          return;
+        default: throw Error("Unknown model action");
+      }
+    }
     case "models":
       if (agent) throw new Error("Manage models in the app");
       return modelStatus();
@@ -2896,7 +2983,7 @@ async function dispatch(
       return downloadModel(a.id, emit);
     case "transcriptionCancel":
       if (agent) throw new Error("Cancel in the app");
-      if ((await modelStatus()).progress) cancelTranscription();
+      cancelModelDownload();
       return true;
     case "transcriptionEnqueue": {
       if (agent) throw new Error("Run transcription in the editor");
@@ -5476,7 +5563,16 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
             if (id !== undefined && !ownsExport(exportJobs.list(store.root), row.id, projectId, id)) return reject();
           }
         }
-        if (method === "cutout") await confirm("Run local cut-out? This may download the model.");
+        if (method === "cutout") {
+          const result = cutouts.request(session, grant.version, view, args.assetId, row.id,
+            () => confirm("Run local cut-out? First use downloads the 176 MB person model."), verify);
+          const asset = s.project.assets.find(a => a.id === result.job.resultId);
+          const hint = result.awaitingApproval ? "Waiting for Allow once in NamiCut. Call editor_cutout again with this assetId."
+            : result.job.state === "failed" ? result.job.error
+            : asset ? "Use this asset as a file mask. Read the new revision first."
+            : "Call editor_cutout again with this assetId to check progress.";
+          return projectResult({ ...result, hint, ...(asset ? {asset: {id:asset.id, name:asset.name}} : {}) });
+        }
         if (method === "privatePack" && a.action === "save") await confirm("Save this private style to My Library?");
         if (method === "stylePrefs" && writesStylePrefs(a)) await confirm("Update shared style preferences?");
         if (method === "export" || method === "exportSubmit") {
@@ -5556,6 +5652,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         if (result?.workspace || result?.exportJobs) return { project: snapshot(), ...receipt };
         return { ...projectResult(result), ...receipt };
       };
+      if (method === "cutout") return perform();
       const key = requestId && requestIdentity([grant.id, String(grant.version), sessionId], projectId, name, a);
       const previous = key && agentRequests.repeat(key.key, key.signature);
       return previous || (key ? agentRequests.remember(key.key, perform(), key.signature) : perform());
@@ -5899,14 +5996,18 @@ app.whenReady().then(async () => {
           ),
           request,
         );
-      if (u.hostname === "premium-wallpaper") {
+      if (u.hostname === "wallpaper-original") {
+        const [id, format] = u.pathname.slice(1).split("/");
+        return mediaResponse(await originals.local(id, format as typeof wallpaperFormats[number]), request);
+      }
+      if (u.hostname === "premium-wallpaper" || u.hostname === "wallpaper-preview") {
         const [id, format] = u.pathname.slice(1).split("/");
         return mediaResponse(
           await bundledWallpaperFile(
             path.join(__dirname, "wallpapers"),
             id,
             format,
-            true,
+            u.hostname === "wallpaper-preview" ? "preview" : true,
           ),
           request,
         );

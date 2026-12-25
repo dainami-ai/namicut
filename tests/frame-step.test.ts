@@ -1,3 +1,4 @@
+import { FrameSteps } from "../apps/desktop/renderer/frame-steps";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { exportFrameCount, blockCutFrame, frameIndexAt, frameTime, stepFrame } from "../packages/project-core/frames";
@@ -38,8 +39,7 @@ test("From between two frames, Right goes to the next frame and Left to the star
   assert.equal(stepFrame(0, 30, -1), 0, "never before 0");
 });
 
-test("Every fast press counts, even when the editor redraws far less often than keys repeat", async () => {
-  const { FrameSteps } = await import("../apps/desktop/renderer/frame-steps");
+test("Every fast press counts, even when the editor redraws far less often than keys repeat", () => {
   for (const fps of [24, 30, 60]) {
     let flushes: (() => void)[] = [], shown = 0, commits = 0;
     const steps = new FrameSteps((f) => flushes.push(f), (t) => { shown = t; commits++; });
@@ -74,4 +74,33 @@ test("a range ending on a rounded frame line excludes that frame on every delive
       assert.equal(blockCutFrame(end, start, n - 1, fps), 1);
     }
   }
+});
+
+test("frame repeats coalesce and releasing before the next paint commits an exact frame", () => {
+  const paints: (() => void)[] = [];
+  const calls: [number, boolean][] = [];
+  const steps = new FrameSteps(f => paints.push(f), (t, repeat) => calls.push([t, repeat]));
+  steps.step(25, 1, 1e6);
+  paints.shift()!();
+  steps.step(25, 1, 1e6, true);
+  steps.step(25, 1, 1e6, true);
+  paints.shift()!();
+  steps.step(25, -1, 1e6, true);
+  steps.release();
+  paints.shift()!();
+  assert.deepEqual(calls, [[40000, false], [120000, true], [80000, false]]);
+});
+
+test("a timeline click wins over a queued repeat, even if another step follows", () => {
+  const paints: (() => void)[] = [];
+  const calls: number[] = [];
+  const steps = new FrameSteps(f => paints.push(f), t => calls.push(t));
+  steps.step(25, 1, 5e6, true);
+  steps.release();
+  steps.reset(2e6);
+  steps.step(25, -1, 5e6);
+  paints.shift()!();
+  assert.deepEqual(calls, []);
+  paints.shift()!();
+  assert.deepEqual(calls, [1960000]);
 });

@@ -7,22 +7,32 @@ import { stepFrame } from "../../../packages/project-core/frames";
  */
 export class FrameSteps {
   private latest = 0;
-  private pending = false;
+  private pending?: { repeating: boolean };
   constructor(
     private schedule: (flush: () => void) => void,
-    private commit: (time: number) => void,
+    private commit: (time: number, repeating: boolean) => void,
   ) {}
   /** The playhead React is showing. Ignored while steps are waiting to be committed. */
   sync(time: number) {
     if (!this.pending) this.latest = time;
   }
-  step(fps: number, delta: number, total: number) {
+  /** A new position supersedes any arrow step still waiting for the next paint. */
+  reset(time: number) {
+    this.pending = undefined;
+    this.latest = time;
+  }
+  release() { if (this.pending) this.pending.repeating = false; }
+  step(fps: number, delta: number, total: number, repeating = false) {
     this.latest = Math.max(0, Math.min(total, stepFrame(this.latest, fps, delta)));
-    if (this.pending) return;
-    this.pending = true;
+    if (this.pending) {
+      this.pending.repeating = repeating;
+      return;
+    }
+    const batch = this.pending = { repeating };
     this.schedule(() => {
-      this.pending = false;
-      this.commit(this.latest);
+      if (this.pending !== batch) return;
+      this.pending = undefined;
+      this.commit(this.latest, batch.repeating);
     });
   }
 }

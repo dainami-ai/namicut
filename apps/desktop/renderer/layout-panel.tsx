@@ -34,7 +34,7 @@ import {
   type LayoutFrame,
   type LayoutKind,
 } from "../../../packages/project-core/layout-kinds";
-import { BackgroundPicker, type BackgroundValue } from "./background-picker";
+import { BackgroundPicker, type WallpaperDraft, type BackgroundValue } from "./background-picker";
 import { backdropStyle } from "../../../packages/project-core/visuals";
 import { wallpaperDataURL } from "../../../packages/project-core/wallpapers";
 import { Panel, Section, ChoiceRow, FieldRow, NumberRow } from "./panel-controls";
@@ -362,6 +362,7 @@ export function CanvasPanel({
   send,
   edit,
   busy,
+  onWallpaperDraft,
   onPaddingDraft,
 }: {
   project: Project;
@@ -369,6 +370,7 @@ export function CanvasPanel({
   send: (m: string, a?: any) => Promise<any>;
   edit: (c: Command) => Promise<any>;
   busy: boolean;
+  onWallpaperDraft: (v: WallpaperDraft | null) => void;
   /** The padding being dragged (null when released), so the preview follows live. */
   onPaddingDraft?: (v: number | null) => void;
 }) {
@@ -528,6 +530,7 @@ export function CanvasPanel({
         key={project.id}
         projectId={project.id}
         revision={project.revision}
+        onWallpaperDraft={onWallpaperDraft}
         scopeKey={project.id + ":canvas"}
         canvas={project.canvas}
         send={send}

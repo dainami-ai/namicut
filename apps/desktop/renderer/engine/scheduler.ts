@@ -23,6 +23,90 @@ export function pickFrame(frames: readonly { timestamp: number }[], t: number): 
   return found;
 }
 
+type TimedFrame = { timestamp: number; duration: number | null };
+
+/** On a matched display, refresh jitter near a frame boundary can alternate a
+ * repeat and a skip. Prefer the adjacent decoded frame only inside a small
+ * window around that boundary. Always measure against audio time, so a real
+ * delay or rate mismatch catches up instead of accumulating drift. */
+export class PlaybackCadence {
+  private previous?: { run: VideoRun; src: number; stamp: number; period: number; matches: number };
+
+  reset() { this.previous = undefined; }
+
+  select<T extends TimedFrame>(run: VideoRun, src: number, frame: T, readyAt: (stamp: number) => T | undefined): T {
+    const prev = this.previous, period = frame.duration;
+    if (!period || period <= 0 || run.speed !== 1) {
+      this.reset();
+      return frame;
+    }
+    // Allow rounding of timestamps to whole microseconds. A different
+    // duration, run or refresh interval starts a new cadence.
+    const matches = prev?.run === run && Math.abs(period - prev.period) <= 2 &&
+      Math.abs(src - prev.src - period) <= Math.min(3000, period * 0.18) ? prev.matches + 1 : 0;
+    let chosen = frame, duration = period;
+    if (prev && matches >= 2) {
+      const next = prev.stamp + prev.period;
+      const margin = Math.min(2000, period * 0.12);
+      const offset = src + PICK_SLACK - next;
+      const repeated = frame.timestamp === prev.stamp;
+      const skipped = Math.abs(frame.timestamp - (next + period)) <= 2;
+      if ((repeated || skipped) && offset >= -margin && offset < period + margin) {
+        const candidate = readyAt(next);
+        if (candidate?.duration && Math.abs(candidate.duration - period) <= 2 &&
+            Math.abs(candidate.timestamp - next) <= 2 && candidate.timestamp >= run.in &&
+            candidate.timestamp < runSourceTime(run, run.end)) {
+          chosen = candidate;
+          duration = candidate.duration;
+        }
+      }
+    }
+    this.previous = { run, src, stamp: chosen.timestamp, period: duration, matches };
+    return chosen;
+  }
+}
+
+/** Prefer a common shift for stacked videos. Slower inserts can hold their
+ * normal frame. Never shift a picture separately from its file mask. */
+export class LayerCadence {
+  private clocks: PlaybackCadence[] = [];
+  private runs: VideoRun[] = [];
+
+  reset() {
+    this.clocks.length = this.runs.length = 0;
+  }
+
+  select<T extends TimedFrame>(layers: readonly { run: VideoRun; src: number; frame: T }[],
+    readyAt: (index: number, stamp: number) => T | undefined): T[] | undefined {
+    if (layers.length !== this.runs.length || layers.some((l, i) => l.run !== this.runs[i])) {
+      this.runs = layers.map(l => l.run);
+      this.clocks = layers.map(() => new PlaybackCadence());
+    }
+    const selected = layers.map(({ run, src, frame }, i) =>
+      this.clocks[i].select(run, src, frame, stamp => readyAt(i, stamp)));
+    if (layers.length < 2) return selected;
+    const leader = selected.findIndex((f, i) => f !== layers[i].frame);
+    if (leader < 0) return selected;
+
+    const shift = selected[leader].timestamp - layers[leader].frame.timestamp;
+    const phase = selected[leader].timestamp - layers[leader].src;
+    const period = selected[leader].duration!;
+    const masked = layers.some(l => l.run.laneId.endsWith("#mask"));
+    if (selected.every((f, i) => {
+      const { frame, src, run } = layers[i];
+      // A 30 fps insert on a 60 Hz display should repeat. Keep its exact
+      // audio-clock choice while the 60 fps camera corrects a jittery tick.
+      if (!masked && f === frame && run.speed === 1 && f.duration && f.duration >= 1.5 * period) return true;
+      return Math.abs(f.timestamp - frame.timestamp - shift) <= 2 &&
+        Math.abs(f.timestamp - src - phase) <= 2;
+    })) return selected;
+    // A late decoder or conflicting correction vetoes the whole group.
+    // Discard the proposed selections since they were never displayed.
+    this.reset();
+    return undefined;
+  }
+}
+
 /** A stretch of one source the decoder must produce, in the order the timeline needs it. */
 export type Segment = {
   /** The run it belongs to (frames are tagged with it). */

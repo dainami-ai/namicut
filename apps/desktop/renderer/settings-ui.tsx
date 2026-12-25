@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import "./settings-ui.css";
+import { modelName } from "./transcription-ui";
+import type { ModelInfo } from "../local-models";
+import type { WallpaperUsage } from "../wallpaper-storage";
 import { AgentLightSetting } from "./agent-light";
 import { tidyPath, useHomeDir } from "./workspace-step";
 import { PostingSettings } from "./publishing-settings";
@@ -71,6 +74,7 @@ export function SettingsDialog({
 }) {
   const name = useLocalProfile();
   const home = useHomeDir();
+  const [showModels, setShowModels] = useState(false);
   const [draft, setDraft] = useState(name),
     [saved, setSaved] = useState(false),
     [error, setError] = useState("");
@@ -124,7 +128,13 @@ export function SettingsDialog({
         }}
       >
         <header className="nami-settings-header">
-          <h2 id="nami-settings-title">Settings</h2>
+          {showModels && <button className="nami-settings-close" aria-label="Back to settings" autoFocus
+            onClick={() => setShowModels(false)}>
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M10 3 5 8l5 5" stroke="currentColor" strokeWidth="1.5" fill="none" />
+            </svg>
+          </button>}
+          <h2 id="nami-settings-title">{showModels ? "AI models" : "Settings"}</h2>
           <button
             className="nami-settings-close"
             aria-label="Close settings"
@@ -143,7 +153,7 @@ export function SettingsDialog({
             </svg>
           </button>
         </header>
-        <div className="nami-settings-body">
+        {showModels ? <ModelSettings /> : <div className="nami-settings-body">
           <section className="nami-settings-profile">
             <div className="nami-profile-summary">
               <ProfileAvatar name={name} large />
@@ -195,6 +205,10 @@ export function SettingsDialog({
               <button disabled={busy} onClick={() => void onWorkspace()}>Change…</button>
             </div>
           </section>
+          <WallpaperStorageSettings />
+          <button className="nami-settings-link" disabled={busy} onClick={() => setShowModels(true)}>
+            <strong>AI models</strong><span aria-hidden="true">›</span>
+          </button>
           <AgentLightSetting />
           <PostingSettings />
           <section className="nami-settings-section">
@@ -216,10 +230,76 @@ export function SettingsDialog({
             </button>
           </section>
           <VersionSettings />
-        </div>
+        </div>}
       </div>
     </div>,
     document.body,
+  );
+}
+
+function WallpaperStorageSettings() {
+  const [view, setView] = useState<WallpaperUsage | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const downloading = view?.progress !== undefined;
+  useEffect(() => {
+    let live = true;
+    let timer: number | undefined;
+    async function read() {
+      try {
+        const next = await window.nami.call("wallpaperStorage", { action: "status" });
+        if (!live) return;
+        setView(next);
+        if (next?.progress !== undefined) timer = window.setTimeout(read, 500);
+      } catch {
+        if (live) setError("Couldn’t read wallpaper storage.");
+      }
+    }
+    if (!busy && (!view || downloading)) void read();
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [busy, downloading]);
+  async function change(action: string) {
+    setBusy(true);
+    setError("");
+    setConfirm(false);
+    try {
+      setView(await window.nami.call("wallpaperStorage", { action }));
+    } catch {
+      setError("Couldn’t update storage. Finish any wallpaper selection and try again.");
+    } finally { setBusy(false); }
+  }
+  if (!view && !error) return null;
+  const mb = (n: number) => (n / 1_000_000).toFixed(1) + " MB";
+  return (
+    <section className="nami-settings-section" aria-label="Wallpaper storage">
+      <div className="nami-settings-row">
+        <div>
+          <h3>Wallpapers</h3>
+          {view && <p role="status">{downloading ? "Downloading originals · " + view.progress + "%"
+            : confirm ? "New projects may need to download wallpapers again. Saved projects stay intact."
+            : view.pinned && !view.missing ? mb(view.bytes) + " kept offline on this device"
+            : !view.missing ? mb(view.bytes) + " cached · All originals available"
+            : !view.bytes ? "Download all originals (" + mb(view.missing) + ") for offline use."
+            : mb(view.bytes) + " cached · " + mb(view.missing) + " left to download"}</p>}
+        </div>
+        {view && <div className="wallpaper-actions">
+          {downloading ? <button disabled={busy} onClick={() => change("cancel")}>Cancel</button>
+            : confirm ? <>
+              <button disabled={busy} onClick={() => setConfirm(false)}>Cancel</button>
+              <button disabled={busy} onClick={() => change("clear")}>Clear {mb(view.bytes)}</button>
+            </> : <>
+              {!view.pinned && view.bytes > 0 &&
+                <button disabled={busy} onClick={() => setConfirm(true)}>Clear cache…</button>}
+              {view.pinned &&
+                <button disabled={busy} title="Allow clearing the cache without deleting anything now" onClick={() => change("unpin")}>Unpin</button>}
+              {(!view.pinned || view.missing > 0) &&
+                <button disabled={busy} onClick={() => change("download")}>{view.error ? "Retry" : view.pinned ? "Repair" : "Keep all offline"}</button>}
+            </>}
+        </div>}
+      </div>
+      {(error || view?.error) && <p className="nami-settings-error" role="alert">{error || view?.error}</p>}
+    </section>
   );
 }
 
@@ -339,4 +419,81 @@ function UpdateStatus({ view, onDownload, onRestart }: { view: UpdateView | null
       {phase === "ready" && view.blocked && <p className="nami-update-blocked">{view.blocked} Then restart to update.</p>}
     </div>
   );
+}
+
+function ModelSettings() {
+  const [models, setModels] = useState<ModelInfo[]>();
+  const [confirm, setConfirm] = useState("");
+  const [working, setWorking] = useState("");
+  const [error, setError] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  useEffect(() => {
+    let live = true;
+    let timer: number;
+    async function read() {
+      try {
+        const list = await window.nami.call("modelStorage", { action: "status" });
+        if (live) setModels(list);
+      } catch {
+        if (live) setError("Couldn’t read model storage.");
+      }
+      if (live) timer = window.setTimeout(read, 650);
+    }
+    void read();
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [refresh]);
+
+  async function change(action: "download" | "cancel" | "remove", id: string) {
+    setConfirm("");
+    setError("");
+    if (action !== "cancel") setWorking(id);
+    try {
+      await window.nami.call("modelStorage", { action, id });
+    } catch (e) {
+      if (!String(e).includes("AbortError")) setError(action === "download"
+        ? "Download interrupted. Check your connection and retry."
+        : "Couldn’t update this model. Check for active jobs.");
+    } finally {
+      if (action !== "cancel") setWorking("");
+      setRefresh(n => n + 1);
+    }
+  }
+  const mb = (n: number) => Number((n / 1e6).toFixed(1)) + " MB";
+  function row(m: ModelInfo) {
+    const size = mb(m.ownedBytes ?? m.bytes);
+    const downloading = m.percent !== undefined;
+    const removing = confirm === m.id && m.ownedBytes !== undefined && !m.busy && !downloading;
+    const label = m.blocked ? "Check model folder access" : downloading ? "Downloading · " + m.percent + "%"
+      : removing ? "Saved edits stay intact. Future jobs may need a new download."
+      : m.busy ? "In use" : m.shared ? "Shared with HyperFrames · " + mb(m.bytes)
+      : m.damaged ? "Needs repair · " + mb(m.bytes)
+      : m.ready ? "Ready · " + size : m.failed ? "Download interrupted · " + size : size;
+    return <div key={m.id} className="nami-settings-row" data-model={m.id}>
+      <div><h3>{m.id === "person" ? m.name : "Whisper " + modelName(m.id)}</h3><p role="status">{label}</p></div>
+      <div className="model-actions">
+        {m.blocked ? null : downloading ? <button disabled={m.busy} onClick={() => change("cancel", m.id)}>Cancel</button>
+        : removing ? <>
+          <button onClick={() => setConfirm("")}>Cancel</button>
+          <button onClick={() => change("remove", m.id)}>Remove {size}</button>
+        </> : <>
+          {!m.ready && <button disabled={!!working || m.busy} onClick={() => change("download", m.id)}>
+            {m.failed ? "Retry" : m.damaged ? "Repair" : "Download"}
+          </button>}
+          {m.ownedBytes !== undefined && <button disabled={m.busy || !!working}
+            onClick={() => setConfirm(m.id)}>{m.damaged ? "Discard…" : "Remove…"}</button>}
+        </>}
+      </div>
+    </div>;
+  }
+  return <div className="nami-settings-body model-settings">
+    {error && <p role="alert" className="nami-settings-error">{error}</p>}
+    {!models ? <p role="status">Checking local models…</p> : <>
+      <h3>Background removal</h3>
+      {models.filter(m => m.id === "person").map(row)}
+      <h3>Transcription</h3>
+      {models.filter(m => m.id !== "person").map(row)}
+      <h3>Music removal</h3>
+      <div className="nami-settings-row"><div><h3>Demucs</h3><p>Managed externally</p></div></div>
+    </>}
+  </div>;
 }

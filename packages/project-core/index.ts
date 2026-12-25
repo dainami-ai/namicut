@@ -412,6 +412,8 @@ export type Command =
   | { type: "rename"; name: string }
   | {
       type: "import";
+      /** Apply a complete set of verified wallpaper assets in this same undo step. */
+      wallpaper?: WallpaperSelection;
       recordedMaterial?: boolean;
       assets: Asset[];
       takeId?: string;
@@ -2272,6 +2274,11 @@ export function apply(
       break;
     }
     case "import": {
+      if (command.wallpaper) {
+        assert(command.insert === false, "Wallpaper imports cannot insert clips");
+        Object.assign(p.canvas, { wallpaperSet: copy(command.wallpaper), wallpaperId: null,
+          backgroundAssetId: null, gradient: null, backdrop: "solid" });
+      }
       if (command.start !== undefined) assert(Number.isSafeInteger(command.start) && command.start >= 0, "Import start must be timeline microseconds");
       const at = command.start ?? duration(p);
       p.assets.push(...command.assets.map(a=>command.recordedMaterial && a.kind==="video"

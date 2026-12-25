@@ -1,9 +1,8 @@
-import { runCutoutPipes, writeCutoutFile, writeCutoutVideo } from "./cutout-job";
+import { runCutoutPipes, writeCutoutVideo } from "./cutout-job";
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream, promises as fs } from "node:fs";
+import { createReadStream, promises as fs } from "node:fs";
 import { arch, platform } from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import sharp from "sharp";
 import { CUTOUT_ENCODE, CUTOUT_MODEL, stabilizeMatte, refineMatte, matteHistory, matteQuality, combineMattes } from "../../packages/project-core/cutout";
@@ -22,22 +21,12 @@ async function sha256(file: string) {
   await pipeline(createReadStream(file), h);
   return h.digest("hex");
 }
-/** The model file in the app data folder, fetched once and checked against its known size and checksum. */
+// The desktop coordinates downloads and consent. Never redownload on a worker miss.
 async function model(dir: string) {
   const file = path.join(dir, CUTOUT_MODEL.name);
-  const ok = async (f: string) => (await fs.stat(f).then((s) => s.size, () => 0)) === CUTOUT_MODEL.bytes && (await sha256(f)) === CUTOUT_MODEL.sha256;
-  if (await ok(file)) return file;
-  await fs.mkdir(dir, { recursive: true });
-  await say({ stage: "model" });
-  await writeCutoutFile(file, async (part) => {
-    const res = await fetch(CUTOUT_MODEL.url, { redirect: "follow" });
-    if (!res.ok || !res.body) throw new Error(`Couldn't download the person model (${res.status})`);
-    let got = 0, last = 0;
-    const body = Readable.fromWeb(res.body as any);
-    body.on("data", (c: Buffer) => { got += c.length; if (got - last > 8e6) { last = got; void say({ stage: "model", progress: got / CUTOUT_MODEL.bytes }); } });
-    await pipeline(body, createWriteStream(part));
-    if (!(await ok(part))) throw new Error("The downloaded person model did not match its checksum");
-  });
+  const stat = await fs.lstat(file).catch(() => undefined);
+  if (!stat?.isFile() || stat.size !== CUTOUT_MODEL.bytes || await sha256(file) !== CUTOUT_MODEL.sha256)
+    throw Error("Download or repair Person cutout in Settings → AI models.");
   return file;
 }
 

@@ -4,7 +4,7 @@ import { fullRect, uid, type Command, type LayoutSegment, type Project } from ".
 import { computeLayout, coverCrop, DEFAULT_CAMERA_FOCUS, DEFAULT_PADDING, isPortrait, kindLabel, layoutKinds, paddingOf,
   type Box, type LayoutKind } from "../../../packages/project-core/layout-kinds";
 import { recordingPreset, type RecordingTemplate } from "../../../packages/project-core/recording-layout";
-import { BackgroundPicker, type BackgroundValue } from "./background-picker";
+import { BackgroundPicker, type WallpaperDraft, type BackgroundValue } from "./background-picker";
 import { canvasBackground } from "./canvas-background";
 import { LayoutPanel } from "./layout-panel";
 import { NumberRow, Section } from "./panel-controls";
@@ -106,6 +106,7 @@ function TemplateSheet({project,send,edit,sources,close,disabled}:Settings & {so
   const [name,setName]=useState("");
   const [useDefault,setDefault]=useState(true);
   const [saving,setSaving]=useState(false);
+  const [wallpaperDraft,setWallpaperDraft]=useState<WallpaperDraft|null>(null);
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState("");
   const [target,setTarget]=useState<LayoutSegment>({id:"draft",kind:initial,start:0,duration:1,
@@ -126,7 +127,7 @@ function TemplateSheet({project,send,edit,sources,close,disabled}:Settings & {so
   const boxes=computeLayout(kind,target,{...look,padding:padding??paddingOf(look)},canvas.width,canvas.height,
     {screen:ratio(sources.screen),camera:ratio(sources.camera)});
   async function save(){
-    if ((named && !name.trim()) || saving) return;
+    if ((named && !name.trim()) || wallpaperDraft || loading || saving) return;
     if (named && project.recordingTemplates?.some(t=>t.name.toLowerCase()===name.trim().toLowerCase())) {setError("Choose another template name");return;}
     const template:RecordingTemplate={id:uid(),version:1,name:named ? name.trim() : "Custom",kind:target.kind!,position:target.position,
       split:target.split,cameraFirst:target.cameraFirst,background,
@@ -151,7 +152,7 @@ function TemplateSheet({project,send,edit,sources,close,disabled}:Settings & {so
         <div className="pc-body">
           <Section title="Padding"><NumberRow label="Padding" value={paddingOf(look)} def={DEFAULT_PADDING} {...units.percent(1)}
             spec={{min:0,max:.25,step:.005}} onDraft={setPadding} onCommit={padding=>setLook(v=>({...v,padding}))}/></Section>
-          <Section title="Background"><BackgroundPicker projectId={project.id} revision={project.revision} scopeKey={project.id+":recording"}
+          <Section title="Background"><BackgroundPicker recording onWallpaperDraft={setWallpaperDraft} projectId={project.id} revision={project.revision} scopeKey={project.id+":recording"}
             canvas={canvas} change={v=>setBackground(b=>({...b,...v}))} send={async(m,a)=>{
               if(m!=="importBackground")return send(m,a);
               setLoading(true);try{return await send(m,a)}finally{setLoading(false)}
@@ -159,7 +160,7 @@ function TemplateSheet({project,send,edit,sources,close,disabled}:Settings & {so
         </div>
       </div>
       <div className="st-layout-stage">
-        <div style={{aspectRatio:aspect,width:"min(100cqw, "+100*aspect+"cqh)",background:canvasBackground(canvas)+" center / cover no-repeat"}}>
+        <div style={{aspectRatio:aspect,width:"min(100cqw, "+100*aspect+"cqh)",background:canvasBackground(canvas,wallpaperDraft?.url)+" center / cover no-repeat"}}>
           {(["screen","camera"] as const).map(role=>{
             if (!boxes[role].o) return null;
             const source=sources[role], camera=role==="camera";
@@ -179,7 +180,7 @@ function TemplateSheet({project,send,edit,sources,close,disabled}:Settings & {so
         <label><input type="checkbox" checked={useDefault} onChange={e=>setDefault(e.target.checked)}/> Use as default</label>
       </>}
       <button onClick={close}>Cancel</button>
-      <button className="primary" disabled={(named && !name.trim()) || disabled || loading || saving} onClick={save}>
+      <button className="primary" disabled={(named && !name.trim()) || disabled || !!wallpaperDraft || loading || saving} onClick={save}>
         {named ? "Save template" : "Use layout"}
       </button>
     </footer>

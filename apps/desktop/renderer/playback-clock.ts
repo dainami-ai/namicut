@@ -27,6 +27,25 @@ export class LiveValue<T> {
  * on every write. Parts that show the time subscribe here instead, so only they update.
  */
 export class PlaybackClock extends LiveValue<number> {
+  // Only tag synchronous notifications from a known UI gesture. Other clock
+  // writes retain the player's timing-based fallback.
+  private input?: boolean;
+  private active?: { kind: "pointer" | "keys"; time: number };
+  get scrubbing() { return this.input; }
+  seek(time: number, kind?: "pointer" | "keys") {
+    // A click ending a drag at the same time won't trigger LiveValue listeners.
+    const refine = !kind && this.active?.time === time && this.get() === time;
+    this.active = kind ? { kind, time } : undefined;
+    this.input = !!kind;
+    try { this.set(time); } finally { this.input = undefined; }
+    return refine;
+  }
+  finishScrub(kind: "pointer" | "keys") {
+    if (this.active?.kind !== kind) return false;
+    const { time } = this.active;
+    this.active = undefined;
+    return this.get() === time;
+  }
   /** True while the sound is really running. It lives beside the time so the picture gets both in one update. */
   readonly ready = new LiveValue(false);
   constructor() {

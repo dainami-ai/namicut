@@ -204,7 +204,7 @@ export function useTranscriptionState(
   };
 }
 
-function modelName(id: string) {
+export function modelName(id: string) {
   if (id === turbo) return "Large v3 Turbo";
   const [size, lang] = id.split(".");
   return size[0].toUpperCase() + size.slice(1) + (lang === "en" ? " English" : " multilingual");

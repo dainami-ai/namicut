@@ -198,7 +198,7 @@
 }
 /* Workspace: name, path, Change… on one row. */
 .nami-settings-workspace h3 { flex: none; margin: 0; }
-.nami-settings-dialog .nami-settings-workspace .nami-settings-path { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, monospace; color: var(--gray-22); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
+.nami-settings-dialog .nami-settings-workspace .nami-settings-path { max-width: 100%; flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, monospace; color: var(--gray-22); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
 /* Version: current version, update check, download progress and restart. */
 .nami-settings-version > * + * { margin-top: 14px; }
 .nami-version-current { color: var(--gray-26); font-variant-numeric: tabular-nums; }
@@ -223,3 +223,36 @@
 .nami-avatar-wrap > .nami-update-dot { top: -1px; right: -1px; }
 .editor-rail .rail-settings { position: relative; }
 .editor-rail .rail-settings > .nami-update-dot { top: 7px; right: 7px; }
+
+.nami-settings-row > .wallpaper-actions {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.nami-settings-header h2 { flex: 1; }
+.model-settings p, .model-settings > h3 { color: var(--gray-22); }
+.model-settings > h3 {
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+.model-settings > .nami-settings-row {
+  padding: 13px 0;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.model-settings > .nami-settings-row + h3 {
+  border-top: 1px solid var(--white-a6);
+  margin-top: 4px;
+  padding-top: 18px;
+}
+.model-settings .nami-settings-row > div:first-child { flex: 1 1 145px; }
+.model-settings .nami-settings-row > .model-actions {
+  display: flex;
+  gap: 8px;
+  flex: none;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
