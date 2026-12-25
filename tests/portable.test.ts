@@ -7,6 +7,7 @@ import "./mcp-handoff.test";
 import "./agent-pairing.test";
 import "./editor-layout.test";
 import "./wallpaper-originals.test";
+import "./local-models.test";
 import "./review-state.test";
 import "./timeline-view.test";
 import "./timeline-zoom.test";

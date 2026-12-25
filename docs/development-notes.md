@@ -771,6 +771,14 @@ The private `pack:windows` configuration targets an unsigned per-user x64 NSIS i
 
 Windows recording and the Mac updater are unavailable on Windows. A background decode already in progress can finish when paused. Hardware playback, cross-machine projects and upgrades need separate verification. Ubuntu CI covers the portable subset only.
 
+## Local model storage
+
+Settings → AI models manages app-owned Whisper files and the U²-Net person model. The first integrity check reads each installed file. Readiness and actual use require a matching digest. The editor can reuse verified HyperFrames speech files but cannot remove them. Demucs remains externally managed. Removing an idle model leaves project captions and rendered masks intact. New work needs a verified local copy.
+
+A paired Full agent calling `editor_cutout` gets `awaitingApproval` while the desktop asks for consent. Use the same session, project and asset to check progress. Stop on denial. A later request after a terminal result needs fresh consent. This permission does not allow managing model storage.
+
+The Mac and Windows packages filter foreign ONNX binaries. Keep target runtime aliases and provider libraries until verified with signed builds on each platform. When packaging, inspect the archive root as well as the native modules. An exclusion-only platform override can accidentally include development files.
+
 ## Agent editing
 
 - `editor_cutout` follows the session's pinned project. Full-quality cutouts use a colour-guided edge pass. Fast mode is unchanged. Existing masks still reference their original assets. Background commands also accept mask softness and grow. Inspect hair and moving hands, especially against a similar-coloured background.

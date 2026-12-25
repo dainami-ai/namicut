@@ -680,7 +680,7 @@ Process a full project source locally. Send {action:auto|denoise|level|separate|
 
 **Editor** · sources
 
-Make cut-out: runs a free person model (U²-Net, on this computer) over the whole video once and adds a see-through copy "<name> · cut-out.webm" to the project (not to the timeline). Returns the job {state:queued|running|ready|failed, progress 0..1}; call again with the same assetId to read progress, and once ready it returns the cut-out's asset. The same source returns the cached cut-out. Use the result as a mask file (editor_edit maskAdd, kind file) so trims never break it. First use downloads the model (176 MB).
+Make cut-out: runs a free person model (U²-Net, on this computer) over the whole video once and adds a see-through copy "<name> · cut-out.webm" to the project (not to the timeline). Returns the job {state:queued|running|ready|failed, progress 0..1}; when awaitingApproval is true, tell the user to choose Allow once in NamiCut. Poll with the same assetId until ready or failed. Stop on denial. Ready includes the cut-out asset. The same source returns the cached cut-out. Use the result as a mask file (editor_edit maskAdd, kind file) so trims never break it. First use downloads the model (176 MB).
 
 ```json
 {

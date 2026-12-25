@@ -1,7 +1,9 @@
 import { startReviewWorker, reviewTiming } from "./review-worker";
 import { app } from "electron";
 import { resources } from "./resources";
-import { promises as fs, createReadStream } from "node:fs";
+import { LocalModels } from "./local-models";
+import { CUTOUT_MODEL } from "../../packages/project-core/cutout";
+import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
@@ -47,9 +49,32 @@ const catalog = [
 ];
 let task: AbortController | null = null;
 let progress: { id: string; message: string; percent?: number } | null = null;
-function directory() {
-  return path.join(app.getPath("userData"), "models", "whisper");
+let store: LocalModels | undefined;
+export function localModels() {
+  if (!store) {
+    const root = app.getPath("userData");
+    store = new LocalModels(root, [
+      ...catalog.map(m => ({
+        ...m, file: path.join(root, "models", "whisper", "ggml-" + m.id + ".bin"),
+        shared: path.join(os.homedir(), ".cache/hyperframes/whisper/models", "ggml-" + m.id + ".bin"),
+        url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/" + revision + "/ggml-" + m.id + ".bin",
+      })),
+      { id: "person", name: "Person cutout", file: path.join(root, "models", CUTOUT_MODEL.name),
+        bytes: CUTOUT_MODEL.bytes, sha: CUTOUT_MODEL.sha256, url: CUTOUT_MODEL.url },
+    ]);
+  }
+  return store;
 }
+
+export function removeModel(id: string) {
+  return localModels().remove(id, file => {
+    if (worker?.model === file) {
+      worker.close();
+      worker = undefined;
+    }
+  });
+}
+
 function runtime(name = "whisper-cli") {
   const folder = resources ? path.join(resources, "transcription")
     : path.join(__dirname, "..", "native", "transcription", "bin");
@@ -63,30 +88,6 @@ function speechModel() {
     : path.join(__dirname, "..", "native", "transcription", "models");
   return path.join(folder, "ggml-silero-v6.2.0.bin");
 }
-async function existing(m: (typeof catalog)[number]) {
-  for (const root of [
-    directory(),
-    path.join(os.homedir(), ".cache/hyperframes/whisper/models"),
-  ]) {
-    const file = path.join(root, `ggml-${m.id}.bin`);
-    try {
-      if ((await fs.stat(file)).size === m.bytes) return file;
-    } catch {}
-  }
-  return null;
-}
-const verified = new Map<string,string>();
-async function hash(file: string) {
-  const stat = await fs.stat(file);
-  const key = JSON.stringify([file,stat.size,stat.mtimeMs,stat.ctimeMs]);
-  const known = verified.get(key);
-  if (known) return known;
-  const h = createHash("sha256");
-  for await (const chunk of createReadStream(file)) h.update(chunk);
-  const digest = h.digest("hex");
-  verified.set(key,digest);
-  return digest;
-}
 export async function speechToolsReady() {
   const readable = async (file: string, mode: number) => {
     try { await fs.access(file, mode); return (await fs.stat(file)).isFile(); } catch { return false; }
@@ -98,10 +99,8 @@ export async function modelStatus() {
   return {
     models: await Promise.all(
       catalog.map(async (m) => ({
-        id: m.id,
-        name: m.name,
         mb: Math.round(m.bytes / 1e6),
-        ready: !!(await existing(m)),
+        ...(await localModels().describe(m.id)),
       })),
     ),
     progress,
@@ -114,59 +113,30 @@ export function transcriptionBusy() {
 export async function installedModel(preferred = "auto", language = "en") {
   return chooseModel((await modelStatus()).models.filter(m=>m.ready).map(m=>m.id), preferred, language);
 }
-export function cancelTranscription() {
-  task?.abort();
+export function cancelModelDownload(id?: string) {
+  if (progress && (!id || progress.id === id)) task?.abort();
 }
 export async function downloadModel(id: string, notify: (e: unknown) => void) {
-  if (task) throw new Error("Finish or cancel the current transcription task");
-  const m = catalog.find((m) => m.id === id);
-  if (!m) throw new Error("Unknown local model");
-  if (await existing(m)) return modelStatus();
+  if (!catalog.some(m => m.id === id)) throw Error("Unknown local model");
+  if (task && progress?.id !== id) throw Error("Finish or cancel the current transcription task");
+  const store = localModels();
+  if (progress?.id === id) {
+    await store.download(id);
+    return modelStatus();
+  }
   const controller = new AbortController();
   task = controller;
-  await fs.mkdir(directory(), { recursive: true });
-  const file = path.join(directory(), `ggml-${id}.bin`),
-    part = file + ".part";
-  let handle: Awaited<ReturnType<typeof fs.open>> | null = null;
-  function update(message: string, percent?: number) {
-    progress = { id, message, percent };
+  controller.signal.addEventListener("abort", () => store.cancel(id), {once:true});
+  function update(percent: number) {
+    progress = { id, message: "Downloading", percent };
     notify({ type: "transcription", progress });
   }
   try {
-    update("Downloading", 0);
-    const response = await fetch(
-      `https://huggingface.co/ggerganov/whisper.cpp/resolve/${revision}/ggml-${id}.bin`,
-      { signal: controller.signal },
-    );
-    if (!response.ok || !response.body)
-      throw new Error("Model download failed: " + response.status);
-    handle = await fs.open(part, "w");
-    let size = 0,
-      last = 0;
-    const h = createHash("sha256");
-    for await (const data of response.body as any) {
-      controller.signal.throwIfAborted();
-      size += data.length;
-      if (size > m.bytes) throw new Error("Unexpected model size");
-      h.update(data);
-      await handle.write(data);
-      if (Date.now() - last > 250) {
-        update("Downloading", Math.floor((size / m.bytes) * 100));
-        last = Date.now();
-      }
-    }
-    if (size !== m.bytes || h.digest("hex") !== m.sha)
-      throw new Error("Model verification failed");
-    await handle.sync();
-    await handle.close();
-    handle = null;
-    await fs.rename(part, file);
-    update("Ready", 100);
+    update(0);
+    await store.download(id, update);
   } catch (error) {
     if (!controller.signal.aborted) throw error;
   } finally {
-    await handle?.close();
-    await fs.rm(part, { force: true });
     task = null;
     progress = null;
     notify({ type: "transcription", progress: null });
@@ -212,7 +182,7 @@ type SpeechOptions = { language?:string; signal?:AbortSignal; force?:boolean; cp
 export function transcribeLocal(file:string, id:string, cache:string, notify:(s:string)=>void, options:SpeechOptions={}) {
   const next = speechTail.then(async () => {
     options.signal?.throwIfAborted();
-    return recognize(file,id,cache,notify,options);
+    return localModels().use(id, () => recognize(file,id,cache,notify,options));
   });
   speechTail = next.then(()=>{},()=>{});
   return next;
@@ -220,8 +190,8 @@ export function transcribeLocal(file:string, id:string, cache:string, notify:(s:
 let worker: ReturnType<typeof startReviewWorker> | undefined;
 export async function prepareReviewSpeech(id: string, signal: AbortSignal) {
   const m = catalog.find(m => m.id === id);
-  const model = m && await existing(m);
-  if (!m || !model || (await hash(model)) !== m.sha) throw Error("Verify your local speech model.");
+  const model = m && await localModels().location(m.id);
+  if (!m || !model) throw Error("Verify your local speech model.");
   const exe = runtime("review-speech");
   if (process.platform !== "darwin" || !(await fs.access(exe).then(() => true, () => false))) return;
   signal.throwIfAborted();
@@ -285,8 +255,8 @@ async function recognize(
 ) {
   const m = catalog.find((m) => m.id === id);
   if (!m) throw new Error("Choose a local model");
-  const model = await existing(m);
-  if (!model) throw new Error("Download this model first");
+  const model = await localModels().location(m.id);
+  if (!model) throw new Error("Download or repair this model in Settings → AI models.");
   const language = options.language ?? (id.endsWith(".en") ? "en" : "auto");
   if (language !== "en" && id.endsWith(".en")) throw Error("Choose a multilingual model for this language");
   const identity = async () => {
@@ -305,9 +275,6 @@ async function recognize(
   const dir = path.join(cache, "transcribe-" + crypto.randomUUID());
   try {
     await fs.mkdir(dir, { recursive: true });
-    notify("Verifying local model…");
-    if ((await hash(model)) !== m.sha)
-      throw new Error("Model verification failed");
     controller.signal.throwIfAborted();
     if (!interactiveBytes && !options.force) {
       const hit = await fs.readFile(saved,"utf8").then(s=>JSON.parse(s)).catch(()=>null);

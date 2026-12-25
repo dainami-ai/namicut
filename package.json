@@ -64,6 +64,8 @@
       "!dist/**/*.map",
       "!dist/*.mcpb",
       "!dist/**/*.test.*",
+      "!node_modules/onnxruntime-node/bin/napi-v6/linux/**/*",
+      "!node_modules/onnxruntime-node/bin/napi-v6/win32/**/*",
       "build/icon.png",
       "package.json"
     ],

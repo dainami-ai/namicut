@@ -230,3 +230,29 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+
+.nami-settings-header h2 { flex: 1; }
+.model-settings p, .model-settings > h3 { color: var(--gray-22); }
+.model-settings > h3 {
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+.model-settings > .nami-settings-row {
+  padding: 13px 0;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.model-settings > .nami-settings-row + h3 {
+  border-top: 1px solid var(--white-a6);
+  margin-top: 4px;
+  padding-top: 18px;
+}
+.model-settings .nami-settings-row > div:first-child { flex: 1 1 145px; }
+.model-settings .nami-settings-row > .model-actions {
+  display: flex;
+  gap: 8px;
+  flex: none;
+  flex-wrap: wrap;
+  max-width: 100%;
+}

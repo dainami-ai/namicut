@@ -872,3 +872,33 @@ test("captions count all contiguous pieces of a word without combining separate 
   p.clips = p.clips.filter(c=>c.start!==480000);
   assert.throws(()=>edit(p,{type:"captions"}),/short word fragments/);
 });
+
+test("cutout polling is scoped, prompts once and never submits after revocation", async () => {
+  const p = fixture();
+  const service = new CutoutService({workerPath:"",executable:"",scratch:"",modelDir:"",onChange(){}});
+  const store = {snapshot:()=>p} as Parameters<typeof service.start>[0];
+  let prompts = 0, starts = 0, valid = true;
+  service.start = async () => {
+    starts++;
+    return { state:"ready", resultId:"matte", assetId:"v", projectId:p.id, progress:1 };
+  };
+  const session = {}, second = {};
+  const poll = (caller:object, allow=true) => service.request(caller, 1, store, "v", "owner", async () => {
+    prompts++;
+    if (!allow) throw Error("declined");
+  }, () => { if (!valid) throw Error("revoked"); });
+  assert.ok(poll(session).awaitingApproval);
+  assert.ok(poll(session).awaitingApproval);
+  assert.equal(prompts, 1);
+  assert.ok(poll(second,false).awaitingApproval);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(poll(second).denied, true);
+  assert.equal(poll(session).job.resultId, "matte");
+  assert.equal(prompts, 2);
+  assert.equal(starts, 1);
+  assert.ok(poll(session).awaitingApproval);
+  valid = false;
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.throws(()=>poll(session), /revoked/);
+  assert.equal(starts,1);
+});
