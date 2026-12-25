@@ -1,7 +1,7 @@
 import { promises as fs, constants } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { atomic, confined } from "../project-core/store";
+import { atomic, confined, publishNewDirectory } from "../project-core/store";
 import { connectRoot, libraryRoots } from "./catalogue";
 import { readLibraryInstruction } from "./instruction-source";
 import { validateRequirements, type Requirement } from "../project-core/library-context";
@@ -81,7 +81,7 @@ export async function saveInstruction(plan:InstructionSavePlan,intent:string,req
     await fs.writeFile(path.join(stage,".namicut-receipt.json"),JSON.stringify(receipt),{flag:"wx"});
     if(await fs.readFile(path.join(stage,"SKILL.md"),"utf8")!==r.text)throw new Error("Saved instruction text differs from the preview");
     // Refuse an occupied version; the collection index is the publication point.
-    await fs.mkdir(target);reserved=true;await fs.rename(stage,target);stage="";
+    await publishNewDirectory(stage,target);reserved=true;stage="";
     const index=current.index||{schema:"namicut.collection/1",id:r.collectionId,version:"1.0.0",name:r.collectionId,items:[]};
     index.items=[...index.items.filter((i:any)=>i.id!==r.itemId),{id:r.itemId,kind:"instruction",version:r.version,manifest:`${versionPath}/instruction.json`}];
     await atomic(path.join(root.path,"collection.json"),index);published=true;

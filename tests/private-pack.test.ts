@@ -7,7 +7,7 @@ import os from "node:os";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { graphicPreferences, styleLessons } from "../packages/motion/style-prefs";
-import { ProjectStore } from "../packages/project-core/store";
+import { ProjectStore, publishNewDirectory } from "../packages/project-core/store";
 import { ticks, type Command } from "../packages/project-core";
 import { loadSourcePackage, pinProjectImages } from "../packages/motion/source-package";
 import { draftPack, readPrivatePack } from "../packages/motion/private-pack";
@@ -445,4 +445,24 @@ test("private styles package inline designs without instance copy and retain off
   }
   await store.open(original.id);
   assert.deepEqual(store.snapshot(),original);
+});
+
+test("publishing a staged library item preserves occupied names and cleans failed reservations", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "pack-publish-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const stage = path.join(root, "stage"), target = path.join(root, "version");
+  await assert.rejects(publishNewDirectory(stage, target));
+  assert.deepEqual(await fs.readdir(root), []);
+  await fs.mkdir(stage);
+  await fs.writeFile(path.join(stage, "item"), "new");
+  await fs.mkdir(target);
+  await assert.rejects(publishNewDirectory(stage, target));
+  assert.deepEqual(await fs.readdir(target), []);
+  await fs.writeFile(path.join(target, "item"), "original");
+  await assert.rejects(publishNewDirectory(stage, target));
+  assert.equal(await fs.readFile(path.join(target, "item"), "utf8"), "original");
+  await fs.rename(target, path.join(root, "original"));
+  await publishNewDirectory(stage, target);
+  assert.equal(await fs.readFile(path.join(target, "item"), "utf8"), "new");
+  assert.deepEqual((await fs.readdir(root)).sort(), ["original", "version"]);
 });

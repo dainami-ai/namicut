@@ -3,7 +3,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { parseHTML } from "linkedom";
 import { type Motion, uid } from "../project-core/index";
-import { atomic, confined } from "../project-core/store";
+import { atomic, confined, publishNewDirectory } from "../project-core/store";
 import { loadSourcePackage, packageAsset, validateVariables, type Variable } from "./source-package";
 
 export type GraphicManifest = {
@@ -105,7 +105,7 @@ export async function saveGraphic(options: {
   aborted(signal);
   const parent = await fs.realpath(options.parent);
   const id = `graphic-${uid()}`, directory = path.join(parent, id), stage = await fs.mkdtemp(path.join(parent, ".namicut-save-"));
-  let claimed = false, published = false;
+  let published = false;
   try {
     const wrapper = pkg.targetId ? "__namicut_entry.html" : undefined;
     const sourceFiles = pkg.files.filter(f => f.path !== wrapper);
@@ -181,13 +181,10 @@ export async function saveGraphic(options: {
     await fs.rm(validation, { recursive: true, force: true });
     aborted(signal);
     options.beforePublish?.();
-    await fs.mkdir(directory); claimed = true; // Exclusive reservation: never replace another folder.
-    await fs.rename(stage, directory); published = true;
+    await publishNewDirectory(stage, directory);
+    published = true;
     return { directory, manifest };
   } finally {
-    if (!published) {
-      await fs.rm(stage, { recursive: true, force: true });
-      if (claimed) await fs.rm(directory, { recursive: true, force: true });
-    }
+    if (!published) await fs.rm(stage, { recursive: true, force: true });
   }
 }

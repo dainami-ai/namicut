@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { gzipSync, gunzipSync } from "node:zlib";
-import { atomic, confined } from "../project-core/store";
+import { atomic, confined, publishNewDirectory } from "../project-core/store";
 import { libraryDestination } from "./instruction-save";
 import { loadGraphic } from "./portable-graphic";
 import { discoverCollections } from "./catalogue";
@@ -129,7 +129,7 @@ export async function installCommunity(workspace:string,rootId:string,bytes:Buff
       }
     } finally {await fs.rm(validation,{recursive:true,force:true});}
     signal?.throwIfAborted();
-    target=path.join(versions,pack.index.version);await fs.mkdir(target);reserved=true;await fs.rename(stage,target);stage='';
+    target=path.join(versions,pack.index.version);await publishNewDirectory(stage,target);reserved=true;stage='';
     const index={...pack.index,items:pack.index.items.map((i:any)=>({...i,manifest:`versions/${pack.index.version}/${i.manifest}`})),community:{archiveHash:pack.digest}};
     signal?.throwIfAborted();await atomic(path.join(collection,'collection.json'),index);published=true;
     return {id:pack.index.id,version:pack.index.version,alreadyInstalled:false};
