@@ -1457,7 +1457,7 @@ function App() {
   const lastSeekNotice = useRef(-Infinity);
   useClockEffect(clock, (t) => {
     if (!engine || playingRef.current) return;
-    engine.seek(t);
+    engine.seek(t, { scrubbing: clock.scrubbing });
     const stamp = performance.now();
     if (stamp - lastSeekNotice.current > 150) {
       lastSeekNotice.current = stamp;
@@ -1605,12 +1605,17 @@ function App() {
     viewTime.follow(true);
     viewTime.set(now(), "play");
   }
-  function seek(t: number) {
+  function finishScrub(kind: "pointer" | "keys") {
+    if (clock.finishScrub(kind) && !playingRef.current && engine?.state === "paused") engine.seek(now());
+  }
+  function seek(t: number, kind?: "pointer" | "keys") {
     viewTime.follow(true);
     seekGeneration.current++;
     reviewPlaybackEnd.current=null;
     setPlaying(false);
-    setTime(Math.max(0, Math.min(total, t)));
+    const target = Math.max(0, Math.min(total, t));
+    frameSteps.reset(target);
+    if (clock.seek(target, kind) && !playingRef.current && engine?.state === "paused") engine.seek(target);
   }
   const seekRef = useRef(seek);
   seekRef.current = seek;
@@ -1618,8 +1623,22 @@ function App() {
   (window as any).__namiEditorRenders = ((window as any).__namiEditorRenders ?? 0) + 1;
   // QA: move the playhead from DevTools (µs), like a click on the timeline.
   useEffect(() => { (window as any).__namiSeek = (t: number) => { seekRef.current(t); return true; }; return () => { delete (window as any).__namiSeek; }; }, []);
-  const frameSteps = useMemo(() => new FrameSteps((flush) => requestAnimationFrame(flush), (t) => seekRef.current(t)), []);
+  const frameSteps = useMemo(() => new FrameSteps((flush) => requestAnimationFrame(flush), (t, repeat) => seekRef.current(t, repeat ? "keys" : undefined)), []);
   useClockEffect(clock, t => frameSteps.sync(t));
+  useLayoutEffect(() => { frameSteps.reset(now()); }, [frameSteps, playing, p?.id]);
+  useEffect(() => {
+    const release = (event: KeyboardEvent | FocusEvent) => {
+      if ("key" in event && event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      frameSteps.release();
+      finishScrub("keys");
+    };
+    window.addEventListener("keyup", release);
+    window.addEventListener("blur", release);
+    return () => {
+      window.removeEventListener("keyup", release);
+      window.removeEventListener("blur", release);
+    };
+  }, [frameSteps, engine]);
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (e.metaKey && e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
@@ -1635,8 +1654,8 @@ function App() {
         else if (e.key === "Escape") { e.preventDefault(); toggleFullScreenRef.current(); }
         else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
           e.preventDefault();
-          if (e.shiftKey) seek(now() + (e.key === "ArrowLeft" ? -1_000_000 : 1_000_000));
-          else frameSteps.step(p?.canvas.fps || 30, e.key === "ArrowLeft" ? -1 : 1, total);
+          if (e.shiftKey) seek(now() + (e.key === "ArrowLeft" ? -1_000_000 : 1_000_000), e.repeat ? "keys" : undefined);
+          else frameSteps.step(p?.canvas.fps || 30, e.key === "ArrowLeft" ? -1 : 1, total, e.repeat);
         } else if (e.metaKey || e.ctrlKey || e.key.length === 1 || e.key === "Backspace" || e.key === "Delete") e.preventDefault();
         return;
       }
@@ -1713,7 +1732,7 @@ function App() {
       }
       if (e.shiftKey && plain && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
         e.preventDefault();
-        seek(now() + (e.key === "ArrowLeft" ? -1_000_000 : 1_000_000));
+        seek(now() + (e.key === "ArrowLeft" ? -1_000_000 : 1_000_000), e.repeat ? "keys" : undefined);
         return;
       }
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "t") {
@@ -1764,7 +1783,7 @@ function App() {
       }
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault();
-        frameSteps.step(p?.canvas.fps || 30, e.key === "ArrowLeft" ? -1 : 1, total);
+        frameSteps.step(p?.canvas.fps || 30, e.key === "ArrowLeft" ? -1 : 1, total, e.repeat);
       }
       if ((e.metaKey || e.ctrlKey) && e.key === "d" && selected) {
         e.preventDefault();
@@ -2418,7 +2437,7 @@ function App() {
                 {fullScreen && p && (
                   <FullscreenControls host={well.current} clock={clock} total={total} playing={playing} rate={previewRate} timecode={timecode}
                     onPlay={() => { if (now() >= total) setTime(0); setPlaying((v) => !v); }}
-                    onStart={() => seek(0)} onSeek={seek} onRate={setPreviewRate} onExit={toggleFullScreen} />
+                    onStart={() => seek(0)} onSeek={seek} onRelease={() => finishScrub("pointer")} onRate={setPreviewRate} onExit={toggleFullScreen} />
                 )}
               </div>
               <div className="transport">

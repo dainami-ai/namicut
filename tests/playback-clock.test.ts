@@ -100,3 +100,34 @@ test("a cut is painted on the frame before the position reaches it, and only onc
   assert.equal(cutAhead(cuts, ticks(39), ticks(60), frame), null, "nothing after the last cut");
   assert.equal(cutAhead([], 0, ticks(5), frame), null);
 });
+
+test("clicks are exact, scrubs settle once and a stale release cannot move a newer playhead", () => {
+  const clock = new PlaybackClock();
+  const seen: (boolean | undefined)[] = [];
+  clock.subscribe(() => seen.push(clock.scrubbing));
+  clock.seek(10);
+  clock.seek(11);
+  clock.seek(12, "pointer");
+  assert.equal(clock.finishScrub("keys"), false);
+  assert.equal(clock.finishScrub("pointer"), true);
+  assert.equal(clock.finishScrub("pointer"), false);
+  clock.seek(13, "keys");
+  clock.seek(14);
+  assert.equal(clock.finishScrub("keys"), false);
+  clock.seek(15, "pointer");
+  clock.set(20);
+  assert.equal(clock.finishScrub("pointer"), false);
+  assert.deepEqual(seen, [false, false, true, true, false, true, undefined]);
+  assert.equal(clock.get(), 20);
+});
+
+test("clicking the last drag position requests refinement without a second clock change", () => {
+  const clock = new PlaybackClock();
+  let updates = 0;
+  clock.subscribe(() => updates++);
+  clock.seek(200, "pointer");
+  assert.equal(clock.seek(200), true);
+  assert.equal(clock.finishScrub("pointer"), false);
+  assert.equal(clock.seek(200), false);
+  assert.equal(updates, 1);
+});

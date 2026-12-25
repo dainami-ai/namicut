@@ -17,10 +17,10 @@ const startIcon = svg(<><path d="M6 5v14" /><path d="m18 5-9 7 9 7Z" /></>);
 export const IDLE_MS = 2000;
 export const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
-export function FullscreenControls({ host, clock, total, playing, rate, timecode, onPlay, onStart, onSeek, onRate, onExit }: {
+export function FullscreenControls({ host, clock, total, playing, rate, timecode, onPlay, onStart, onSeek, onRelease, onRate, onExit }: {
   host: HTMLElement | null; clock: PlaybackClock; total: number; playing: boolean; rate: number;
   timecode: (t: number) => string;
-  onPlay: () => void; onStart: () => void; onSeek: (t: number) => void; onRate: (r: number) => void; onExit: () => void;
+  onPlay: () => void; onStart: () => void; onSeek: (t: number, kind?: "pointer") => void; onRelease: () => void; onRate: (r: number) => void; onExit: () => void;
 }) {
   const [idle, setIdle] = useState(false);
   const [pill, setPill] = useState(true);
@@ -64,9 +64,11 @@ export function FullscreenControls({ host, clock, total, playing, rate, timecode
   }, [playing]);
   useEffect(() => { host?.classList.toggle("fs-idle", idle); return () => host?.classList.remove("fs-idle"); }, [host, idle]);
 
-  const seekAt = (x: number) => {
+  const stopDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopDrag.current?.(), []);
+  const seekAt = (x: number, kind?: "pointer") => {
     const r = bar.current!.getBoundingClientRect();
-    onSeek(Math.round(Math.max(0, Math.min(1, (x - r.left) / r.width)) * total));
+    onSeek(Math.round(Math.max(0, Math.min(1, (x - r.left) / r.width)) * total), kind);
   };
   return (
     <div className={"fs-chrome" + (idle ? " idle" : "")}>
@@ -77,10 +79,20 @@ export function FullscreenControls({ host, clock, total, playing, rate, timecode
           onMouseDown={(e) => {
             if (e.button !== 0) return;
             e.preventDefault();
+            stopDrag.current?.();
             seekAt(e.clientX);
-            const move = (ev: MouseEvent) => seekAt(ev.clientX);
-            const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
-            window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
+            const move = (ev: MouseEvent) => seekAt(ev.clientX, "pointer");
+            const up = () => {
+              window.removeEventListener("mousemove", move);
+              window.removeEventListener("mouseup", up);
+              window.removeEventListener("blur", up);
+              stopDrag.current = null;
+              onRelease();
+            };
+            stopDrag.current = up;
+            window.addEventListener("mousemove", move);
+            window.addEventListener("mouseup", up);
+            window.addEventListener("blur", up);
           }}>
           <div className="fs-track" /><div className="fs-fill" ref={fill} /><div className="fs-knob" ref={knob} />
         </div>
