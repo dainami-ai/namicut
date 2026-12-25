@@ -306,9 +306,22 @@ test("first cut: a clean shorter take cannot replace unique words in a glued res
     { words: ["See", "you", "soon."], gapAfterS: 0 },
   ]);
   const { words, env, durationUs } = makeFixture(8, spec, glue);
-  const plan = planFirstCut({ words, durationUs, envelope: env, compareLibraryPolicy: true });
+  const plan = planFirstCut({ words, durationUs, envelope: env });
   assert.ok(plan.judgementCalls.some(j => j.kind === "glued-kept"));
   assert.ok(!plan.cuts.some(c => c.startUs < words[11].end && c.endUs > words[10].start));
+});
+
+test("first cut: a clean take with the same word count cannot replace a correction", () => {
+  const { spec, glue } = layoutPhrases(0.8, [
+    { words: ["This", "costs", "five", "dollars."], gapAfterS: 0.45 },
+    { words: ["Wait", "oops"], gapAfterS: 0, gluedNext: true },
+    { words: ["This", "costs", "nine", "dollars."], gapAfterS: 0.45 },
+    { words: ["See", "you", "soon."], gapAfterS: 0 },
+  ]);
+  const { words, env, durationUs } = makeFixture(8, spec, glue);
+  const plan = planFirstCut({ words, durationUs, envelope: env });
+  assert.ok(!plan.judgementCalls.some(j => j.kind === "earlier-clean-take"));
+  assert.ok(plan.keeps.some(k => k.startUs <= words[6].start && k.endUs >= words[9].end));
 });
 
 test("first cut: remove a separated I restart, preserve emphasis and continuous speech", () => {
@@ -338,7 +351,7 @@ test("first cut: measure a restart inside a stretched timestamp without rewritin
   words[5].end = onset + 750_000;
   words[6].start = words[5].end;
   const original = structuredClone(words);
-  const plan = planFirstCut({ words, durationUs, envelope: env, compareLibraryPolicy: true });
+  const plan = planFirstCut({ words, durationUs, envelope: env });
   assert.ok(plan.cuts.some(c => c.kind === "retake" && c.endUs < onset && c.endUs > onset - 100_000));
   assert.deepEqual(words, original);
 });
@@ -358,14 +371,24 @@ test("first cut: a requested dramatic pause survives alongside protected demo pl
 });
 
 test("first cut: keep parallel sentences with distinct endings, collapse identical takes", () => {
-  for (const last of ["expenses.", "revenue."]) {
+  for (const [first, last] of [["expenses.", "expenses."], ["expenses.", "revenue."], ["10.", "10%."], ["收入.", "开支."]]) {
     const { spec, glue } = layoutPhrases(0.8, [
-      { words: ["Here", "are", "our", "expenses."], gapAfterS: 0.4 },
+      { words: ["Here", "are", "our", first], gapAfterS: 0.4 },
       { words: ["Here", "are", "our", last], gapAfterS: 0 },
     ]);
     const { words, env, durationUs } = makeFixture(5, spec, glue);
-    const plan = planFirstCut({ words, durationUs, envelope: env, compareLibraryPolicy: true });
-    assert.equal(plan.cuts.some(c => c.kind === "retake"), last === "expenses.");
-    if (last === "revenue.") assert.ok(plan.judgementCalls.some(j => j.kind === "different-endings"));
+    const plan = planFirstCut({ words, durationUs, envelope: env });
+    assert.equal(plan.cuts.some(c => c.kind === "retake"), last === first);
+    if (last !== first) assert.ok(plan.judgementCalls.some(j => j.kind === "different-endings"));
   }
+});
+
+test("first cut: keep a direction ending in right", () => {
+  const { spec, glue } = layoutPhrases(0.8, [
+    { words: ["At", "this", "junction", "turn", "right."], gapAfterS: 0.4 },
+    { words: ["At", "this", "junction", "turn", "left."], gapAfterS: 0 },
+  ]);
+  const { words, env, durationUs } = makeFixture(5, spec, glue);
+  const plan = planFirstCut({ words, durationUs, envelope: env });
+  assert.ok(plan.keeps.some(k => k.startUs <= words[0].start && k.endUs >= words[9].end));
 });

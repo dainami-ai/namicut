@@ -824,7 +824,7 @@ Full access can inspect a matching graphic and propose a revision-checked edit w
 
 For a short video study use `editor_reference` with an asset ID and mode `style` or `scene`. It measures up to 15 seconds with an optional crop. Omit mode and provide the revision for the existing media, export comparison and saved direction requests.
 
-First Cut preparation can start local transcription. Status and plan do not start it. The default source remains the filmed recording when it has audio. Specify a microphone asset explicitly when needed. Review repeated openings against the actual audio before applying. Overlapping word timestamps can conceal a pause and cause a complete phrase to be cut.
+First Cut preparation can start local transcription. Status and plan do not start it. The default source remains the filmed recording when it has audio. Specify a microphone asset explicitly when needed. First Cut checks the recording for a long pause when a word timestamp extends into a restart. If the restart has no safe cut, only an earlier take with the same words can replace it. Review uncertain joins and sentences with similar openings before applying.
 
 ## Private walkthrough packs
 

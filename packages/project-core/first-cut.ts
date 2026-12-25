@@ -330,6 +330,14 @@ function commonPrefixLen(a: string[], b: string[]): number {
   return k;
 }
 
+// The loose retake detector can ignore a percent sign or an entire non-Latin
+// word. Confirm the actual words before discarding a completed line.
+function repeatsOpening(line: Clause, restart: Clause): boolean {
+  const spoken = (w: TranscriptWord) => w.text.trim().toLowerCase().replace(/’/g, "'").replace(/[.,!?;:]+$/, "");
+  return line.words.length <= restart.words.length
+    && line.words.every((word, index) => spoken(word) === spoken(restart.words[index]));
+}
+
 function leadingOverlap(a: string[], b: string[]): number {
   if (!a.length || !b.length) return 0;
   const window = new Set(b.slice(0, a.length + 4));
@@ -674,9 +682,9 @@ export function planFirstCut(input: {
         if (candidate && isRetakePair(previous, candidate)) {
           // A repeated opening can introduce two different facts. Keep complete
           // sentences unless the first is repeated or trails off into a tag.
-          if (input.compareLibraryPolicy && probe === j && endsSentence(previous.words.at(-1)!.text)
-              && !TAG_WORDS.has(previous.norm.at(-1)!)
-              && commonPrefixLen(previous.norm, candidate.norm) < previous.norm.length) {
+          const lastWord = previous.words.at(-1)!.text;
+          const trailingTag = TAG_WORDS.has(normToken(lastWord)) && endsComma(previous.words.at(-2)?.text ?? "");
+          if (probe === j && endsSentence(lastWord) && !trailingTag && !repeatsOpening(previous, candidate)) {
             judgementCallsRaw.push({ sourceUs: previous.startUs, kind: "different-endings",
               summary: "Kept both lines because the same opening leads to different words." });
             break;
@@ -696,7 +704,7 @@ export function planFirstCut(input: {
         const chosenClause = clauses[chosen];
         // A stretched transcript word can swallow the silence before a restart.
         // Recover only a long measured pause inside that word, close to the expected onset.
-        if (input.compareLibraryPolicy && env && keepFinalTake) {
+        if (env && keepFinalTake) {
           const prev = clauses[chosen - 1].words.at(-1)!;
           const first = chosenClause.words[0];
           if (prev.end - prev.start > STRETCHED_WORD_US && canSnapEnd(env, first) === "glued") {
@@ -715,9 +723,7 @@ export function planFirstCut(input: {
           for (let g = group.length - 2; g >= 0; g--) {
             const idx = group[g];
             const cand = clauses[idx];
-            if (input.compareLibraryPolicy) {
-              if (cand.norm.length !== chosenClause.norm.length || commonPrefixLen(cand.norm, chosenClause.norm) !== cand.norm.length) continue;
-            } else if (cand.norm.length < Math.max(3, Math.floor(chosenClause.norm.length * 0.5))) continue;
+            if (cand.words.length !== chosenClause.words.length || !repeatsOpening(cand, chosenClause)) continue;
             const afterCandQ = canSnapStart(env, cand.words[cand.words.length - 1]);
             const prevBeforeCand = idx > 0 ? clauses[idx - 1].words[clauses[idx - 1].words.length - 1] : undefined;
             const beforeCandQ = idx === gFirst ? "clean" : canSnapStart(env, prevBeforeCand);
