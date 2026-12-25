@@ -64,10 +64,14 @@ export function closeRecorderBar() {
   prompter = null;
 }
 let boundary: BrowserWindow | null = null;
+let filmable = false;
+/** Lets another recorder film these controls (for tutorials). NamiCut's own recorder still leaves them out: it excludes this process. */
+export function setControlsFilmable(on: boolean) { filmable = on; }
+function protectContent(w: BrowserWindow) { w.setContentProtection(!filmable); }
 function protect(w: BrowserWindow) {
   w.setAlwaysOnTop(true, "screen-saver");
   w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  w.setContentProtection(true);
+  protectContent(w);
 }
 function onControl(w: BrowserWindow, action: string, fn: () => void) {
   const handler = (e: Electron.IpcMainEvent, value: string) => {
@@ -148,7 +152,7 @@ export function showCountdown(display: Electron.Rectangle, seconds: number, onSh
   w.setIgnoreMouseEvents(true);
   w.setAlwaysOnTop(true, "screen-saver");
   w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  w.setContentProtection(true);
+  protectContent(w);
   w.on("closed", () => { if (counter === w) counter = null; });
   w.webContents.once("did-finish-load", () => {
     if (w.isDestroyed()) return;
@@ -265,7 +269,7 @@ export function showCameraBox(o: { area: Electron.Rectangle; prefs: CameraBoxPre
   feed = mine;
   w.setAlwaysOnTop(true, "screen-saver");
   w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  w.setContentProtection(true);
+  protectContent(w);
   const fromBox = (e: Electron.IpcMainEvent) => e.sender === w.webContents && e.senderFrame === w.webContents.mainFrame && !w.isDestroyed();
   const drag = (e: Electron.IpcMainEvent, phase: unknown, dx: unknown, dy: unknown) => {
     if (!fromBox(e)) return;
@@ -306,7 +310,7 @@ export function showRecorderBar(control: (action: string) => void, scene:string,
   hud = w;
   w.setAlwaysOnTop(true, "screen-saver");
   w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  w.setContentProtection(true);
+  protectContent(w);
   // Dragged by its handle: the base spot follows, so growing for warnings or the popover never jumps back.
   w.on("move", () => {
     if (sizing || w.isDestroyed() || !hudBase) return;

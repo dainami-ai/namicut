@@ -177,6 +177,7 @@ import {
   pickDesktop,
   showRecorderBar, showCaptureBoundary,
   showCountdown,
+  setControlsFilmable,
   showCameraBox,
   cameraBoxFrame,
   showTeleprompter,
@@ -725,6 +726,10 @@ const besideFile = () => path.join(app.getPath("userData"), "beside.json");
 const cameraBoxFile = () => path.join(app.getPath("userData"), "camera-box.json");
 async function readCameraBox(): Promise<CameraBoxPrefs> {
   try { return validCameraBox(JSON.parse(await fs.readFile(cameraBoxFile(), "utf8"))); } catch { return validCameraBox(null); }
+}
+/** `{"filmable": true}` lets other recorders see the recording controls. Off without the file. */
+async function readControlsFilmable(): Promise<boolean> {
+  try { return JSON.parse(await fs.readFile(path.join(app.getPath("userData"), "recording-controls.json"), "utf8"))?.filmable === true; } catch { return false; }
 }
 let cameraBoxWrite = Promise.resolve();
 function saveCameraBox(prefs: CameraBoxPrefs) {
@@ -4041,6 +4046,7 @@ async function dispatch(
           previewRequest++;
           await stopPreview();
           await captureSetup.idle();
+          setControlsFilmable(await readControlsFilmable());
           const captureDirectory = path.join(directory, "recordings", uid());
           await fs.mkdir(captureDirectory, { recursive: true });
           return {
