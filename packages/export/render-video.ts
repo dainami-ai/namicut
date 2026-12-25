@@ -9,7 +9,8 @@ import { exportAudio } from "../motion/audio-mix";
 import { withCompositionAudio } from "../project-core/composition-media";
 import { binary } from "../project-core/store";
 import { type ExportRequest, type ExportProgress } from "./types";
-import { exportFrameCount, frameTime, rawFrameBytes } from "../project-core/frames";
+import { compositionBlocks } from "./composition-blocks";
+import { exportFrameCount, rawFrameBytes } from "../project-core/frames";
 /** Bounded compositions stream raw frames into one delivery encoder; one continuous audio mix. */
 export async function renderVideo(
   request: ExportRequest,
@@ -78,7 +79,6 @@ export async function renderVideo(
     }
     // One frame rule for composition, encoding and verification.
     const total = exportFrameCount(range, fps);
-    const step = Math.max(1, Math.round(fps * 4));
     const audioProject = withCompositionAudio(p),
       hasAudio = audioProject.clips.some(
         (c) =>
@@ -207,7 +207,7 @@ export async function renderVideo(
     try {
       // The encoder owns the only queue. Wait for each write before reading more
       // from the compositor so even a slow encoder cannot fill disk or memory.
-      const count = Math.ceil(total / step), sourceFrames: SourceFrameIndex = new Map();
+      const sourceFrames: SourceFrameIndex = new Map();
       const deliveryDecoder = { enabled: process.platform === "darwin" && process.arch === "arm64" };
       let bytes = 0;
       const stream = new Writable({
@@ -218,13 +218,11 @@ export async function renderVideo(
       });
       stream.on("error", () => composeAbort.abort());
       try {
-        for (let index = 0; index < count; index++) {
+        let index = 0;
+        for (const { frame, frames, start, end } of compositionBlocks(p, range, fps)) {
           composeAbort.signal.throwIfAborted();
           bytes = 0;
-          const frame = index * step,
-            frames = Math.min(step, total - frame),
-            start = frameTime(range, fps, frame),
-            end = Math.min(range.end, frameTime(range, fps, frame + step));
+          index++;
           await exportProject(p, root, () => {}, {
             ...settings,
             output: path.join(temp, `unused-${index}`),
@@ -248,7 +246,7 @@ export async function renderVideo(
           const expected = rawFrameBytes(settings.encodedWidth, settings.encodedHeight, frames);
           if (bytes !== expected)
             throw new Error(
-              `Composition block ${index + 1} of ${count} (${(start / 1e6).toFixed(3)}-${(end / 1e6).toFixed(3)} s) produced ${(bytes / rawFrameBytes(settings.encodedWidth, settings.encodedHeight, 1)).toFixed(2)} of ${frames} frames`,
+              `Composition block ${index} (${(start / 1e6).toFixed(3)}-${(end / 1e6).toFixed(3)} s) produced ${(bytes / rawFrameBytes(settings.encodedWidth, settings.encodedHeight, 1)).toFixed(2)} of ${frames} frames`,
             );
         }
       } finally {
