@@ -62,7 +62,7 @@ export async function bundledWallpaperFile(
   root: string,
   id: string,
   format: string,
-  thumbnail = false,
+  thumbnail: boolean | "preview" = false,
 ) {
   const design = premiumWallpapers.find((w) => w.id === id);
   if (!design || !wallpaperFormats.includes(format as any))
@@ -70,7 +70,7 @@ export async function bundledWallpaperFile(
   const variant = design.variants[format as keyof typeof design.variants];
   const file = await confined(
     root,
-    path.join(root, thumbnail ? variant.thumbnail : variant.file),
+    path.join(root, thumbnail === "preview" ? variant.file.replace(".webp", "-preview.webp") : thumbnail ? variant.thumbnail : variant.file),
   );
   if (!thumbnail) {
     const hash = createHash("sha256")

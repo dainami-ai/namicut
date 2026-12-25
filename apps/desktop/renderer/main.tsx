@@ -1,5 +1,6 @@
 import "./tokens.css";
 import { previousHome, rememberHome } from "./home-index";
+import type { WallpaperDraft } from "./background-picker";
 import { canvasBackground } from "./canvas-background";
 import { ClipFilmstrip } from "./clip-filmstrip";
 import {motionSourceKey} from "../../../packages/project-core/index";
@@ -497,6 +498,7 @@ function App() {
     exports: [],
     finalExportId: null,
   });
+  const [wallpaperDraft, setWallpaperDraft] = useState<WallpaperDraft | null>(null);
   const [showExport, setShowExport] = useState(false);
   const [exportQueueOpen, setExportQueueOpen] = useState(false);
   const [leftWidth, setLeftWidth] = useState(
@@ -1080,6 +1082,10 @@ function App() {
     return edit({ type: "patch", id, value });
   }
   function exportVideo() {
+    if (wallpaperDraft) {
+      if (!window.confirm("Wallpaper is still loading. Cancel that selection and export with the saved background?")) return;
+      wallpaperDraft.cancel();
+    }
     setPlaying(false);
     setShowExport(true);
   }
@@ -2339,7 +2345,7 @@ function App() {
                         wellSize.height,
                         (wellSize.width * p.canvas.height) / p.canvas.width,
                       ),
-                      background: `${canvasBackground(evaluatedCanvas(p, time))} center / cover no-repeat`,
+                      background: `${canvasBackground(evaluatedCanvas(p, time), wallpaperDraft?.url, wallpaperDraft ? evaluateLayout(p, time) : undefined)} center / cover no-repeat`,
                     }}
                   >
                     {engine && <EngineCanvas engine={engine} canvas={p.canvas} />}
@@ -2699,6 +2705,7 @@ function App() {
                 ))}
               {right === "canvas" && p && (
                 <LiveTime clock={clock}>{time => <CanvasPanel
+                  onWallpaperDraft={setWallpaperDraft}
                   onPaddingDraft={setPaddingDraft}
                   project={p}
                   time={time}

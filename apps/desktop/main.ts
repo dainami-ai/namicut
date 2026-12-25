@@ -8,6 +8,7 @@ import {copyGrade} from "../../packages/project-core/grade";
 import { visualCheck, pictureFix, subjectBackground } from "./visual-check";
 import { matchShots } from "./colour-match";
 import { inspectPicture, originalPicture } from "../../packages/export/original-picture";
+import { WallpaperOriginals, installWallpaper, projectOriginal } from "./wallpaper-originals";
 import { operationScope } from "../../packages/project-core/operation-scope";
 import { DemoError } from "../../packages/project-core/browser-demo";
 import { applyDemo, inspectDemo, importDemo, demoPreflight, type DemoApply } from "./agent-demo";
@@ -604,6 +605,10 @@ async function backgroundFrame(target: ProjectStore, time: number, revision: num
 store.keep = (s) => (capturing && s.id === captureProject) || agents.pinnedProjects().has(s.id) || audioProcessing.active(s.id);
 /** The store that follows the screen. Inside dispatch, `store` may instead be bound to one project. */
 const ui = store;
+declare const __NAMI_WALLPAPER_ORIGIN__: string;
+const originals = new WallpaperOriginals(path.join(__dirname, "wallpapers"),
+  path.join(app.getPath("userData"), "wallpaper-originals"), __NAMI_WALLPAPER_ORIGIN__);
+let selection: { token: string; controller: AbortController; designId: string; projectId: string; revision: number } | undefined;
 let win: BrowserWindow;
 let capture: ChildProcessWithoutNullStreams | null = null;
 let capturing = false,
@@ -2822,6 +2827,32 @@ async function dispatch(
     case "backgroundPresets":
       if (agent) throw new Error("Manage background presets in the editor");
       return backgroundPresets(store.root, a.revision, a.operation);
+    case "wallpaperAvailability":
+      if (agent) throw Error("Choose wallpapers in the editor");
+      return originals.available(store.project);
+    case "cancelWallpaper":
+      if (!agent && selection && selection.token === a.token) {
+        selection.controller.abort();
+        selection = undefined;
+      }
+      return;
+    case "prepareWallpaper": {
+      if (agent || !store.project || store.project.id !== a.projectId || store.project.revision !== a.revision ||
+          typeof a.token !== "string") throw Error("Select the wallpaper again.");
+      selection?.controller.abort();
+      const controller = new AbortController();
+      selection = { controller, token: a.token, designId: a.designId, projectId: a.projectId, revision: a.revision };
+      try {
+        const existing = await projectOriginal(store, a.designId, a.format);
+        if (!existing) await originals.resolve(a.designId, a.format, controller.signal);
+        return existing ? "nami-media://asset/" + encodeURIComponent(existing.id)
+          : "nami-media://wallpaper-original/" + a.designId + "/" + a.format;
+      } catch (e) {
+        if (controller.signal.aborted) return null;
+        if (selection?.controller === controller) selection = undefined;
+        throw e;
+      }
+    }
     case "wallpapers":
       return installedWallpapers();
     case "importBackground": {
@@ -2832,6 +2863,15 @@ async function dispatch(
         revision = store.project.revision;
       if (a.projectId !== id || a.revision !== revision)
         throw new Error("Project changed. Try selecting the background again.");
+      if (a.designId && a.token) {
+        const job = selection;
+        if (!job || job.token !== a.token || job.designId !== a.designId || job.projectId !== id || job.revision !== revision)
+          throw Error("Selection changed");
+        try {
+          const wallpaperSet = await installWallpaper(store, originals, job.designId, id, revision, job.controller.signal, a.canvas === true);
+          return { wallpaperSet, state: state(store) };
+        } finally { if (job === selection) selection = undefined; }
+      }
       if (a.designId) {
         const wallpaperSet = await importWallpaper(
           store,
@@ -5819,14 +5859,18 @@ app.whenReady().then(async () => {
           ),
           request,
         );
-      if (u.hostname === "premium-wallpaper") {
+      if (u.hostname === "wallpaper-original") {
+        const [id, format] = u.pathname.slice(1).split("/");
+        return mediaResponse(await originals.local(id, format as typeof wallpaperFormats[number]), request);
+      }
+      if (u.hostname === "premium-wallpaper" || u.hostname === "wallpaper-preview") {
         const [id, format] = u.pathname.slice(1).split("/");
         return mediaResponse(
           await bundledWallpaperFile(
             path.join(__dirname, "wallpapers"),
             id,
             format,
-            true,
+            u.hostname === "wallpaper-preview" ? "preview" : true,
           ),
           request,
         );

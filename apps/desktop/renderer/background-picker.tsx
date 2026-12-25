@@ -18,6 +18,7 @@ import {
   premiumWallpapers,
   wallpaperFamilies,
 } from "../../../packages/project-core/wallpaper-library";
+export type WallpaperDraft = { url?: string; cancel: () => void };
 export type BackgroundValue = Pick<
   LayoutSegment,
   (typeof backgroundFields)[number]
@@ -68,6 +69,8 @@ export function BackgroundPicker({
   projectId,
   revision,
   scopeKey,
+  onWallpaperDraft,
+  recording = false,
 }: {
   canvas: Project["canvas"];
   change: (v: BackgroundValue) => unknown;
@@ -76,6 +79,8 @@ export function BackgroundPicker({
   projectId: string;
   revision: number;
   scopeKey: string;
+  onWallpaperDraft: (draft: WallpaperDraft | null) => void;
+  recording?: boolean;
 }) {
   const alive = useRef(true),
     scope = useRef(scopeKey);
@@ -151,15 +156,87 @@ export function BackgroundPicker({
   const designs = premiumWallpapers.filter(
     (w) => family === "All" || w.family === family,
   );
+  const [available, setAvailable] = useState<string[]>([]);
+  const active = useRef<string | null>(null);
+  const committing = useRef<string | null>(null);
+  function cancelWallpaper() {
+    if (!active.current) return;
+    void window.nami.call("cancelWallpaper", { token: active.current });
+    active.current = committing.current = null;
+    onWallpaperDraft(null);
+    setLoading("");
+  }
+  useEffect(() => {
+    let live = true;
+    void window.nami.call("wallpaperAvailability", {}).then(ids => {
+      if (live) setAvailable(ids);
+    }).catch(() => { if (live) setAvailable([]); });
+    return () => { live = false; };
+  }, [scopeKey, revision, format]);
+  useEffect(() => () => cancelWallpaper(), [scopeKey, format]);
+  useEffect(() => {
+    if (active.current && !committing.current) cancelWallpaper();
+  }, [revision]);
+
+  async function chooseWallpaper(id: string) {
+    cancelWallpaper();
+    setError("");
+    if (id === canvas.wallpaperSet?.id) return;
+    const token = crypto.randomUUID();
+    active.current = token;
+    setLoading(id);
+    const current = () => alive.current && active.current === token;
+    const draft = { cancel: () => { if (current()) cancelWallpaper(); } };
+    onWallpaperDraft(draft);
+    const args = { projectId, revision, format, token, designId: id };
+    let full = false;
+    const display = async (url: string, original: boolean) => {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      if (original) full = true;
+      if (current() && (original || !full)) onWallpaperDraft({ ...draft, url: image.src });
+    };
+    if (!available.includes(id)) {
+      void display("nami-media://wallpaper-preview/" + id + "/" + format, false).catch(() => {});
+    }
+    try {
+      const original = await window.nami.call("prepareWallpaper", args);
+      if (!current() || !original) return;
+      await display(original, true);
+      if (!current()) return;
+      committing.current = token;
+      const result = await send("importBackground", { ...args, canvas: !recording });
+      if (current() && result?.wallpaperSet) {
+        // Keep the decoded original on screen while the newly committed project
+        // URL loads. Switching URLs on the revision event can expose a black frame.
+        const projectUrl = "nami-media://asset/" + encodeURIComponent(result.wallpaperSet.assets[format]);
+        if (projectUrl !== original) await display(projectUrl, true);
+        if (!current()) return;
+        if (recording) await apply({ wallpaperSet: result.wallpaperSet });
+        setAvailable(ids => ids.includes(id) ? ids : [...ids, id]);
+      }
+    } catch (e) {
+      if (current()) {
+        const message = String(e);
+        setError(message.includes("Project changed") ? "Project changed. Select the wallpaper again."
+          : /ENOSPC|disk full/i.test(message) ? "Free up disk space and select the wallpaper again."
+          : /verification|damaged/i.test(message) ? "Wallpaper is damaged. Select it again to retry."
+          : "Couldn’t load this wallpaper. Check your connection and select it again.");
+      }
+    } finally {
+      if (current()) cancelWallpaper();
+    }
+  }
   const presets = library.presets.filter(
     (p) => p.kind === (tab === "color" ? "color" : "gradient"),
   );
   const chosen = presets.find((p) => p.id === presetId);
   async function importImage(
-    options: { designId?: string; wallpaperId?: string } = {},
+    options: { wallpaperId?: string } = {},
   ) {
     const current = scope.current;
-    setLoading(options.designId || options.wallpaperId || "image");
+    setLoading(options.wallpaperId || "image");
     setError("");
     try {
       const v = await send("importBackground", {
@@ -234,6 +311,7 @@ export function BackgroundPicker({
             key={v}
             aria-pressed={tab === v}
             onClick={() => {
+              cancelWallpaper();
               setTab(v);
               setPresetId("");
               setName(v === "color" ? "My colour" : "My gradient");
@@ -264,21 +342,23 @@ export function BackgroundPicker({
             {(expanded ? designs : designs.slice(0, 35)).map((w) => (
               <button
                 key={w.id}
-                disabled={!!loading}
+                disabled={!!loading && !active.current}
                 aria-label={w.family + " / " + w.name}
-                title={w.family + " / " + w.name}
-                aria-pressed={canvas.wallpaperSet?.id === w.id}
-                onClick={() => importImage({ designId: w.id })}
+                title={w.family + " / " + w.name + (available.includes(w.id) ? "" : " · Download originals")}
+                aria-pressed={(loading || canvas.wallpaperSet?.id) === w.id}
+                onClick={() => void chooseWallpaper(w.id)}
               >
                 <img
                   alt=""
                   loading="lazy"
                   src={`nami-media://premium-wallpaper/${w.id}/${format}`}
                 />
-                {loading === w.id && <span className="swatch-progress">…</span>}
+                {loading === w.id ? <span className="swatch-progress">…</span>
+                  : !available.includes(w.id) && <span className="swatch-download" aria-hidden="true">↓</span>}
               </button>
             ))}
           </div>
+          {active.current && <button className="link-button" onClick={cancelWallpaper}>Cancel selection</button>}
           {designs.length > 35 && (
             <button
               className="background-show-more"

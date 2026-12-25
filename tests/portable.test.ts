@@ -5,6 +5,7 @@ import "./mcp-permissions.test";
 import "./mcp-roles.test";
 import "./agent-pairing.test";
 import "./editor-layout.test";
+import "./wallpaper-originals.test";
 import "./review-state.test";
 import "./timeline-view.test";
 import "./timeline-zoom.test";

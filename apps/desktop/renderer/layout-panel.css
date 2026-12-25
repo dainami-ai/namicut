@@ -656,6 +656,21 @@
   font-size: 11px;
   padding: 6px;
 }
+.premium-wallpapers button:not(:hover):not(:focus-visible) .swatch-download {
+  display: none;
+}
+.swatch-download {
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+  background: var(--gray-2);
+  color: var(--gray-31);
+  border-radius: 50%;
+  width: 14px;
+  line-height: 14px;
+  text-align: center;
+  font-size: 12px;
+}
 .swatch-progress {
   position: absolute;
   inset: 0;

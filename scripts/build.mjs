@@ -1,8 +1,11 @@
+import { stageWallpapers, wallpaperOrigin } from "./stage-wallpapers.mjs";
+const origin = wallpaperOrigin(process.env.NAMI_WALLPAPER_ORIGIN);
 import { build } from "esbuild";
 import { buildClaudeExtension } from "./claude-extension.mjs";
 import { mkdir, copyFile, cp, rm, readFile } from "node:fs/promises";
 const { version, build: packaging } = JSON.parse(await readFile("package.json", "utf8"));
 const define = {
+  "__NAMI_WALLPAPER_ORIGIN__": JSON.stringify(origin),
   // The one place the app version comes from: package.json.
   "__NAMI_VERSION__": JSON.stringify(version),
   // The update feed: package.json build.publish is the one place it is configured.
@@ -79,7 +82,7 @@ await copyFile("build/brand-mark.svg", "dist/brand-mark.svg");
 
 await copyFile("scripts/transcribe.py", "dist/transcribe.py");
 
-await cp("assets/wallpapers", "dist/wallpapers", { recursive: true });
+await stageWallpapers(origin);
 await cp("assets/agents", "dist/agents", { recursive: true });
 await cp("assets/start", "dist/start", { recursive: true });
 await copyFile("node_modules/@hyperframes/core/dist/hyperframe.runtime.iife.js", "dist/hyperframes.runtime.js");
