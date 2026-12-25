@@ -235,7 +235,7 @@ List only the projects approved for this connection.
 
 **Editor + Allow new projects** · projects
 
-Create a new video project with name only and pin this session to it. Set width, height and fps afterwards with the canvas command. Does not change the user's screen.
+Create and pin a video. Choose a unique requestId for each new video. Retry with the same name and requestId across sessions on this approval. Set width, height and fps afterwards with the canvas command. Does not change the user's screen.
 
 ```json
 {

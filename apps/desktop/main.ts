@@ -5295,9 +5295,13 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
       return pairs.links.request(row, a, async id => (await ui.list()).some(p=>p.id===id && !p.unavailable), check);
     }
     if (name === "editor_create") {
-      const { id, name: title, revision } = await pairs.create(row.id, rawId, a.requestId, String(a.name || "Untitled video"),
-        (reserve) => operationScope.run({ check }, async () => (await ui.createHidden(String(a.name || "Untitled video"), undefined, reserve)).project!),
-        async id => (await ui.load(id)).project!, check);
+      const projectName = String(a.name || "Untitled video");
+      const { id, name: title, revision } = await pairs.create(row.id, a.requestId, projectName,
+        (reserve) => operationScope.run({ check }, async () => (await ui.createHidden(projectName, undefined, reserve)).project!),
+        (id, pending) => operationScope.run({ check }, async () => {
+          if (pending) await ui.resumeCreation(projectName, id, pending);
+          return (await ui.load(id)).project!;
+        }), check);
       check();
       emit({ type: "agentConnection" });
       agents.pin(session, id);

@@ -231,6 +231,26 @@ async function checkPermissions(call, project) {
     await approve(manualSlot, "editor");
     assert.ok(!(await tools(desktop)).includes("editor_edit"));
     assert.ok((await tools(manual)).includes("editor_edit"));
+    // Wait for a fresh notification on the same live connector for each
+    // direct project change, including a downgrade back to the default.
+    const { ToolListChangedNotificationSchema } = require("@modelcontextprotocol/sdk/types.js");
+    async function directShare(role, editing) {
+      const row = (await read()).approvals.find(r => r.slot === "desktop");
+      let signal;
+      const changed = new Promise(resolve => { signal = resolve; });
+      desktop.setNotificationHandler(ToolListChangedNotificationSchema, signal);
+      await change("share", { id: row.id, projectId: project.id, role, version: row.policyVersion ?? 0 });
+      let timer;
+      try {
+        await Promise.race([changed, new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Missing tool list notification")), 6500);
+        })]);
+      } finally { clearTimeout(timer); }
+      assert.equal((await tools(desktop)).includes("editor_edit"), editing);
+    }
+    await directShare("full", true);
+    await directShare("default", false);
+    console.log("Direct sharing tool notifications verified");
     const args = { id: project.id };
     await run(desktop, "editor_open", args);
     const state = await run(manual, "editor_open", args);
@@ -341,7 +361,12 @@ async function checkPermissions(call, project) {
       assert.deepEqual(sdk.example, command.example, name);
     }
     // A browser take survives reconnect, with the same approved inputs in MCP and CLI.
-    const createdDemo = await run(manual, "editor_create", { name: "Browser demo" });
+    const creation = { name: "Browser demo", requestId: "create-demo" };
+    const createdDemo = await run(manual, "editor_create", creation);
+    const createRetry = await connect("New session", setup);
+    try {
+      assert.equal((await run(createRetry, "editor_create", creation)).project.id, createdDemo.project.id);
+    } finally { await createRetry.close(); }
     assert.ok(createdDemo.skills?.available.some(skill => skill.name === "First Cut"));
     const demo = createdDemo.project;
     await permit(manualSlot, [demo.id], { folder: sourceDir });

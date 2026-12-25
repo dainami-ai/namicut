@@ -112,6 +112,10 @@ content to its model provider and may have separate file or network access.
    the clip. Project file aliases are `media/`, `page-files/` and `exports/`.
 4. For a retry keep the same session, request ID and arguments. After a
    conflict or reconnect, refresh state before deciding what still applies.
+   With per-app permissions, give each new `editor_create` a unique
+   `requestId`. Reuse that ID and name only to retry the same creation.
+   A new session with the same approval can finish an interrupted creation.
+   Removing access still wins. Without an ID each call creates a new video.
    Refresh discovery after access changes. Reconnect a host with a cached list.
 5. For parallel work the lead calls `editor_team`. Each helper opens that
    video through the same approved setup and joins using `editor_focus`.

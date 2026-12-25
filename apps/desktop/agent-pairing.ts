@@ -182,8 +182,9 @@ export class Pairings {
   private creations = Promise.resolve();
   // Serialize creates on this bridge. The reservation is written before the project
   // file. A crash may leave an owner-only project, never a grant for an input ID.
-  create<T extends { id: string }>(approvalId: string, session: string, requestId: string | undefined, name: string,
-      make: (reserve: (id: string) => Promise<void>) => Promise<T>, load: (id: string) => Promise<T>, check: () => void) {
+  create<T extends { id: string }>(approvalId: string, requestId: string | undefined, name: string,
+      make: (reserve?: (id: string, digest: string) => Promise<void>) => Promise<T>,
+      load: (id: string, pending?: string) => Promise<T>, check: () => void) {
     const operation = this.creations.then(async () => {
       const current = () => {
         check();
@@ -192,7 +193,7 @@ export class Pairings {
         return row;
       };
       const row = current();
-      const key = createHash("sha256").update(JSON.stringify([this.workspace, approvalId, session, requestId])).digest("hex");
+      const key = createHash("sha256").update(JSON.stringify([this.workspace, approvalId, requestId])).digest("hex");
       const receipt = path.join(path.dirname(this.connection), "agent-creates", key + ".json");
       const version = row.policyVersion ?? 0;
       let prior;
@@ -200,15 +201,19 @@ export class Pairings {
         try { prior = JSON.parse(await fs.readFile(receipt, "utf8")); }
         catch (e: any) { if (e.code !== "ENOENT") throw invalid(); }
       }
-      if (prior && (prior.name !== name || !validSlot(prior.id))) throw invalid();
+      if (prior !== undefined && (!prior || prior.name !== name || !validSlot(prior.id) ||
+          !Number.isSafeInteger(prior.version) || (prior.pending !== undefined &&
+            (typeof prior.pending !== "string" || !/^[a-f0-9]{64}$/.test(prior.pending))))) throw invalid();
       if (prior && projectRole(row,prior.id) !== "full" &&
           (prior.version !== version || row.rules?.some(rule => rule.id === prior.id))) throw invalid();
       current();
-      const video = prior ? await load(prior.id) : await make(async id => {
-        if (requestId) await atomic(receipt, { name, id, version }, () => { current(); });
-      });
-      const live = current();
+      const video = prior ? await load(prior.id, prior.pending) : await make(requestId ? async (id, pending) => {
+        await atomic(receipt, { name, id, version, pending }, () => { current(); });
+      } : undefined);
       if (!video || (prior && video.id !== prior.id)) throw invalid();
+      if (requestId && (!prior || prior.pending))
+        await atomic(receipt, { name, id: video.id, version }, () => { current(); });
+      const live = current();
       if (projectRole(live, video.id) !== "full") {
         if (live !== row || (prior && prior.version !== version) || live.rules?.some(r => r.id === video.id)) throw invalid();
         await this.share(approvalId, version, video.id, "full", true);
@@ -241,6 +246,16 @@ export class Pairings {
       this.reconcile();
       throw invalid();
     } finally { this.changing = false; }
+    // Stdio watches this slot for tools/list changes. Signal without rotating
+    // the credential, recreating a revoked file or disturbing other sessions.
+    const handle = await fs.open(pairFile(this.connection, row.slot), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null);
+    if (handle) {
+      try {
+        const stat = await handle.stat();
+        if (stat.isFile() && stat.nlink === 1) await handle.utimes(stat.atime, new Date());
+      } catch { /* Notification is best effort. The saved policy is authoritative. */ }
+      finally { await handle.close(); }
+    }
   }
   async change(id: string, choice?: Pick<Approval, "role" | "projects"> & AccessOptions) {
     if (this.closed || this.changing) throw invalid();

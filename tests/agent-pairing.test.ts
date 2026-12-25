@@ -326,10 +326,10 @@ test("create-only never lists unrelated projects and retries cannot restore an e
   let count = 0;
   const create = (key:string, name="Video") => {
     const {assertCurrent} = pairs.grants.authorize(token,ctx,"editor_create",{name,requestId:key});
-    return pairs.create(id,"session",key,name,async reserve=>{
+    return pairs.create(id,key,name,async reserve=>{
       count++;
       const id = randomUUID();
-      await reserve(id);
+      await reserve!(id,"a".repeat(64));
       return {id};
     },async id=>({id}),assertCurrent);
   };
@@ -343,5 +343,49 @@ test("create-only never lists unrelated projects and retries cannot restore an e
   await assert.rejects(create("1"));
   assert.throws(()=>open(a.id));
   assert.equal(open(b.id).grant.role,"full");
+  pairs.close();
+});
+
+test("a restarted connector finishes a reserved project once and never restores deleted videos", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "namicut-retry-"));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const file = join(dir, "mcp-connection.json");
+  const { ProjectStore } = await import("../packages/project-core/store");
+  await migrate(file, dir);
+  let pairs = new Pairings(file, dir, []);
+  pairs.request("desktop", "desktop");
+  await pairs.change(pairs.pending.get("desktop")!.id, {role:"full",projects:[],createProjects:true});
+  const approval = pairs.reconcile()[0].id;
+  const name = "First video";
+  const store = new ProjectStore();
+  await store.setWorkspace(dir);
+  let reserved = "";
+  const create = async (interrupt = false) => {
+    const token = "Bearer " + JSON.parse(await readFile(pairFile(file,"desktop"),"utf8")).token;
+    const {assertCurrent} = pairs.grants.authorize(token,{workspace:dir},"editor_create",{name,requestId:"retry"});
+    return pairs.create(approval, "retry", name, async reserve => {
+      const video = await store.createHidden(name, undefined, async (id, digest) => {
+        reserved = id;
+        await reserve!(id, digest);
+        if (interrupt) throw new Error("interrupted");
+      });
+      return video.project!;
+    }, async (id, pending) => {
+      if (pending) await store.resumeCreation(name, id, pending);
+      return (await store.load(id)).project!;
+    }, assertCurrent);
+  };
+  await assert.rejects(create(true), /interrupted/);
+  assert.ok(reserved);
+  const initial = reserved;
+  pairs.close();
+  pairs = new Pairings(file, dir, (await approvals(file, dir))!);
+  await pairs.restore();
+  assert.equal((await create()).id, initial);
+  assert.equal((await create()).id, initial);
+  assert.deepEqual((await store.list()).map(p=>p.id), [initial]);
+  await rm(await store.directoryFor(initial), {recursive:true});
+  await assert.rejects(create(), /Project not found/);
+  assert.equal((await store.list()).length,0);
   pairs.close();
 });

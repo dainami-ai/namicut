@@ -5,6 +5,10 @@ import { setupReference } from "../agent-formats";
 import { ActionIcon } from "./project-menu";
 import "./project-sharing.css";
 
+function editorDetails(row: Permission) {
+  return [row.folder && "Source folder", row.library && "Library", row.posting && "Publishing requests"].filter(Boolean).join(" · ");
+}
+
 export function ProjectSharing({ workspace, project, enabled, close, connect }: {
   workspace:string; project:{id:string;name:string;requests?:boolean}; enabled:boolean; close:()=>void; connect:()=>void;
 }) {
@@ -20,6 +24,7 @@ export function ProjectSharing({ workspace, project, enabled, close, connect }: 
   }
   const [fallback,setFallback]=useState("");
   const requests=useRequests(workspace).filter(r=>r.projectId===project.id);
+  const [promotion,setPromotion]=useState<{row:Permission;value:string}>();
   const [choice,setChoice] = useState("");
   const [role,setRole] = useState<AgentRole>("viewer");
   const [notice,setNotice] = useState("");
@@ -46,10 +51,33 @@ export function ProjectSharing({ workspace, project, enabled, close, connect }: 
     setChoice("");setRole("viewer");
     return value==="none" ? "Access removed" : "Access saved";
   });
-  return <dialog ref={dialog} className="project-share" aria-labelledby="project-share-title" onCancel={e=>{e.preventDefault();if(leaving)setLeaving(undefined);else leave("close")}} onKeyDown={e=>e.stopPropagation()}>
+  function chooseAccess(row:typeof current[number],value:string) {
+    const next=value==="default"?projectRole({...row,rules:[]},project.id):value;
+    if(next==="full" && row.access!=="full" && editorDetails(row)){
+      setNotice("");
+      setPromotion({row,value});
+    } else void change(row,value);
+  }
+  function dismiss(){
+    if(promotion)setPromotion(undefined);
+    else if(leaving)setLeaving(undefined);
+    else leave("close");
+  }
+  return <dialog ref={dialog} className="project-share" aria-labelledby="project-share-title" onCancel={e=>{e.preventDefault();dismiss()}} onKeyDown={e=>e.stopPropagation()}>
     <header><div><h2 id="project-share-title">Share this project</h2><small>{project.name}</small></div>
-      <button aria-label="Close" disabled={note.saving} onClick={()=>leaving?setLeaving(undefined):leave("close")}><ActionIcon name="close" size={18}/></button></header>
-    {leaving ? <section role="alert" className="handoff-leave">
+      <button aria-label="Close" disabled={note.saving} onClick={dismiss}><ActionIcon name="close" size={18}/></button></header>
+    {promotion ? <section className="share-promotion" role="alert">
+      <strong>Make {label(promotion.row)} an Editor?</strong>
+      <small>This agent can edit, import and export this video. Its existing permissions will also apply here.</small>
+      <b>{editorDetails(promotion.row)}</b>
+      <div className="share-line">
+        <button autoFocus onClick={dismiss}>Cancel</button>
+        <button className="primary" disabled={busy||!enabled} onClick={()=>{
+          setPromotion(undefined);
+          void change(promotion.row,promotion.value);
+        }}>Allow access</button>
+      </div>
+    </section> : leaving ? <section role="alert" className="handoff-leave">
       <strong>Discard your unsaved handoff?</strong>
       <div className="share-line">
         <button autoFocus onClick={()=>{setLeaving(undefined);setTab("Handoff")}}>Keep editing</button>
@@ -71,7 +99,7 @@ export function ProjectSharing({ workspace, project, enabled, close, connect }: 
           <select aria-label="Invite as" value={role} onChange={e=>setRole(e.target.value as AgentRole)}>
             <option value="viewer">Viewer</option><option value="full">Editor</option></select></div>
         <small>{role==="viewer"?"Can view this video and shared notes.":"Can edit, import and export this video."}
-          {role==="full" && target && [target.folder && "Source folder",target.library && "Library",target.posting && "Publishing requests"].filter(Boolean).map(t=>" · "+t)}
+          {role==="full" && target && editorDetails(target) && " · "+editorDetails(target)}
           {target?.rule?.role==="none" && " This removes the exclusion."}</small>
         <button className="primary" disabled={busy||!target} onClick={()=>target && change(target,role)}>Share with {target?.name??"agent"}</button>
       </section>}
@@ -79,7 +107,7 @@ export function ProjectSharing({ workspace, project, enabled, close, connect }: 
       <div className="share-line"><ActionIcon name="pencil" size={22}/><b>You</b><small>Owner</small></div>
       {current.filter(r=>r.access).map(r=><div key={r.id} className="share-line">
         <AgentLogo name={r.name}/><div><b>{label(r)}</b><small>{r.rule?.created?"Created this project":r.rule?"Shared directly":r.projects==="workspace"?"All projects":"Selected projects"}</small></div>
-        <select disabled={busy||!enabled} aria-label={label(r)+" access"} value={r.access} onChange={e=>change(r,e.target.value)}>
+        <select disabled={busy||!enabled} aria-label={label(r)+" access"} value={r.access} onChange={e=>chooseAccess(r,e.target.value)}>
           {(["viewer","editor","full"] as const).map(v=><option key={v} value={v}>{roleLabels[v]}</option>)}
           {r.rule && <option value="default">Default · {r.projects==="workspace"||r.projects.includes(project.id)?roleLabels[r.role]:"No access"}</option>}<option value="none">Remove access</option>
         </select>
