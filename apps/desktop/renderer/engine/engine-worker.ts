@@ -3,7 +3,7 @@ import { CLOCK, LAYER, playbackAnchor, playbackTime, type EngineCommand, type En
 import { Compositor, type DrawLayer } from "./compositor";
 import { LayerStore } from "./layer-store";
 import { alphaFrame, frameCount, UnsupportedSource, VideoSourceReader } from "./source-pool";
-import { scrubRestMs, lookahead, runSourceTime, sameRuns, type Segment } from "./scheduler";
+import { PlaybackCadence, scrubRestMs, lookahead, runSourceTime, sameRuns, type Segment } from "./scheduler";
 import { AudioFeeder } from "./audio-feeder";
 import { bandOfLane } from "../../../../packages/project-core/playback-model";
 
@@ -52,6 +52,7 @@ let lastSeekAt = 0;
 let keyAsk = { at: 0, time: -1 };
 /** Lanes bottom to top and their runs. */
 let lanes: { id: string; runs: VideoRun[] }[] = [];
+const cadence = new PlaybackCadence();
 let playing = false;
 let preparing = 0;
 let rate = 1;
@@ -88,6 +89,7 @@ function clockTime(now: number, lead = 0) {
 
 function setModel(next: PlaybackModel) {
   const before = model;
+  cadence.reset();
   model = next;
   const ids = new Set(next.videoRuns.map((r) => r.sourceId));
   for (const [id, r] of readers) {
@@ -306,6 +308,21 @@ function askKeyframes(now: number) {
   lastPlan = now;
 }
 
+function steadyPlayback(layers: Layer[]) {
+  // Multiple sources (including file masks) must stay on the same clock.
+  const active = layers.filter(l => l.run);
+  const l = active[0];
+  if (rate !== 1 || active.length !== 1 || l.run?.laneId.endsWith("#mask") || !l.wanted || !l.fresh || !l.frame || !l.run || !l.reader) {
+    cadence.reset();
+    return;
+  }
+  const { reader, run } = l;
+  l.frame = cadence.select(run, l.src, l.frame, stamp => {
+    const got = reader.frameFor(run.id, stamp);
+    return got.fresh ? got.held?.frame : undefined;
+  });
+}
+
 function present(now: number) {
   if (!model || !compositors[0]) return;
   const time = Math.max(0, Math.min(model.duration - 1, playing ? clockTime(now, PRESENT_LEAD * rate) : target));
@@ -326,6 +343,7 @@ function present(now: number) {
   if (playing) for (const r of readers.values()) r.showing(time);
   if (playing || preparing) feeder?.service(clock ? Math.max(target, clock[CLOCK.position]) : time);
   const layers = layersAt(time);
+  if (playing) steadyPlayback(layers);
   sampleLayers(time, layers);
   seeThrough = layers.map((l) => !!l.reader?.hasAlpha);
   runIds = layers.map((l) => l.run?.id);
@@ -504,7 +522,7 @@ self.onmessage = (e: MessageEvent<EngineCommand>) => {
       dirty = true;
       break;
     case "prepare": void prepare(m.time, m.rate); break;
-    case "play": playing = true; smooth = playbackAnchor(target); break;
+    case "play": cadence.reset(); playing = true; smooth = playbackAnchor(target); break;
     case "pause":
       if (playing) target = Math.round(clockTime(performance.now()));
       playing = false;

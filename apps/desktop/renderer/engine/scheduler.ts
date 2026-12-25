@@ -23,6 +23,49 @@ export function pickFrame(frames: readonly { timestamp: number }[], t: number): 
   return found;
 }
 
+type TimedFrame = { timestamp: number; duration: number | null };
+
+/** On a matched display, refresh jitter near a frame boundary can alternate a
+ * repeat and a skip. Prefer the adjacent decoded frame only inside a small
+ * window around that boundary. Always measure against audio time, so a real
+ * delay or rate mismatch catches up instead of accumulating drift. */
+export class PlaybackCadence {
+  private previous?: { run: VideoRun; src: number; stamp: number; period: number; matches: number };
+
+  reset() { this.previous = undefined; }
+
+  select<T extends TimedFrame>(run: VideoRun, src: number, frame: T, readyAt: (stamp: number) => T | undefined): T {
+    const prev = this.previous, period = frame.duration;
+    if (!period || period <= 0 || run.speed !== 1) {
+      this.reset();
+      return frame;
+    }
+    // Allow rounding of timestamps to whole microseconds. A different
+    // duration, run or refresh interval starts a new cadence.
+    const matches = prev?.run === run && Math.abs(period - prev.period) <= 2 &&
+      Math.abs(src - prev.src - period) <= Math.min(3000, period * 0.18) ? prev.matches + 1 : 0;
+    let chosen = frame, duration = period;
+    if (prev && matches >= 2) {
+      const next = prev.stamp + prev.period;
+      const margin = Math.min(2000, period * 0.12);
+      const offset = src + PICK_SLACK - next;
+      const repeated = frame.timestamp === prev.stamp;
+      const skipped = Math.abs(frame.timestamp - (next + period)) <= 2;
+      if ((repeated || skipped) && offset >= -margin && offset < period + margin) {
+        const candidate = readyAt(next);
+        if (candidate?.duration && Math.abs(candidate.duration - period) <= 2 &&
+            Math.abs(candidate.timestamp - next) <= 2 && candidate.timestamp >= run.in &&
+            candidate.timestamp < runSourceTime(run, run.end)) {
+          chosen = candidate;
+          duration = candidate.duration;
+        }
+      }
+    }
+    this.previous = { run, src, stamp: chosen.timestamp, period: duration, matches };
+    return chosen;
+  }
+}
+
 /** A stretch of one source the decoder must produce, in the order the timeline needs it. */
 export type Segment = {
   /** The run it belongs to (frames are tagged with it). */

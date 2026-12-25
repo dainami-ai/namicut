@@ -5,10 +5,72 @@ import { playbackModel, playbackAudioRuns, playbackBands, laneSegments, laneLaye
 import { buildChunk, tablePlan } from "../apps/desktop/renderer/engine/layer-table";
 import { CLOCK, LAYER, playbackAnchor, playbackTime } from "../apps/desktop/renderer/engine/contract";
 import { heavyAssets, needsPreviewCopy } from "../packages/project-core/preview-copies";
-import { scrubRestMs, pickFrame, lookahead, frameCap, canRunOn, RUN_ON_MAX, sameRuns } from "../apps/desktop/renderer/engine/scheduler";
+import { PlaybackCadence, scrubRestMs, pickFrame, lookahead, frameCap, canRunOn, RUN_ON_MAX, sameRuns } from "../apps/desktop/renderer/engine/scheduler";
 import { pairAlpha } from "../apps/desktop/renderer/engine/source-pool";
 import { LinearResampler } from "../apps/desktop/renderer/engine/resample";
 import { mixGain, toSample } from "../apps/desktop/renderer/engine/audio-ring";
+
+const camera = { id: "video", laneId: "camera", sourceId: "a", in: 0, start: 0, end: 60_000_000, speed: 1 };
+const picture = (n: number, fps = 60) => ({
+  timestamp: Math.floor(n * 1e6 / fps),
+  duration: Math.floor((n + 1) * 1e6 / fps) - Math.floor(n * 1e6 / fps),
+});
+
+test("matched playback smooths refresh jitter across a frame boundary in either direction", () => {
+  const frames = Array.from({ length: 12 }, (_, i) => picture(i));
+  for (const sign of [1, -1]) {
+    const cadence = new PlaybackCadence();
+    const chosen = [100, 200, 600, -700, 800, -900, -200, 500].map((error, i) => {
+      const src = frames[i + 1].timestamp - 500 + error * sign;
+      return cadence.select(camera, src, frames[pickFrame(frames, src)], t => frames[pickFrame(frames, t)]);
+    });
+    assert.deepEqual(chosen, frames.slice(sign > 0 ? 1 : 0, sign > 0 ? 9 : 8));
+  }
+});
+
+test("playback respects cuts, rate changes, gaps, unavailable frames and the end of a trim", () => {
+  function primed() {
+    const c = new PlaybackCadence();
+    for (let i = 1; i <= 3; i++) c.select(camera, picture(i).timestamp, picture(i), () => undefined);
+    return c;
+  }
+  const t = picture(4).timestamp - 1200, direct = picture(3);
+  const ready = () => picture(4);
+  assert.deepEqual(primed().select(camera, t, direct, ready), picture(4));
+  assert.equal(primed().select(camera, t, direct, () => undefined), direct);
+  assert.equal(primed().select(camera, t, direct, () => picture(5)), direct);
+  assert.equal(primed().select(camera, t, direct, () => ({ ...picture(4), duration: 34000 })), direct);
+  assert.equal(primed().select({ ...camera, id: "cut" }, t, direct, ready), direct);
+  const irregular = { ...direct, timestamp: direct.timestamp + 5000 };
+  assert.equal(primed().select(camera, t, irregular, ready), irregular);
+  const unknown = { ...direct, duration: null };
+  assert.equal(primed().select(camera, t, unknown, () => undefined), unknown);
+  const reset = primed();
+  reset.reset();
+  assert.equal(reset.select(camera, t, direct, ready), direct);
+  const late = picture(6);
+  assert.equal(primed().select(camera, late.timestamp, late, ready), late);
+  const trimmed = { ...camera, end: picture(4).timestamp };
+  for (const run of [trimmed, { ...camera, speed: 1.25 }]) {
+    const c = new PlaybackCadence();
+    for (let i = 1; i <= 3; i++) c.select(run, picture(i).timestamp, picture(i), () => undefined);
+    assert.equal(c.select(run, t, direct, ready), direct);
+  }
+});
+
+test("playback keeps intentional repeats on faster displays and stays bounded against audio over time", () => {
+  for (const [fps, hz] of [[24, 60], [30, 60], [60, 120], [60000 / 1001, 60]]) {
+    const c = new PlaybackCadence();
+    const frames = Array.from({ length: 3610 }, (_, i) => picture(i, fps));
+    for (let i = 0; i < hz * 60; i++) {
+      const src = Math.floor(i * 1e6 / hz);
+      const direct = frames[pickFrame(frames, src)];
+      const chosen = c.select(camera, src, direct, t => frames[pickFrame(frames, t)]);
+      if (hz / fps >= 2) assert.equal(chosen, direct);
+      assert.ok(chosen.timestamp <= src + 2500 && chosen.timestamp + chosen.duration >= src - 1500);
+    }
+  }
+});
 
 const clip = (v: Partial<Clip> & Pick<Clip, "assetId" | "start" | "in" | "duration">): Clip => ({
   id: uid(), trackId: "video", name: "c", rect: fullRect(), fit: "contain", volume: 1, muted: false, ...v,
