@@ -4,6 +4,15 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.12.0 — 2026-12-25 — Reusable editing styles
+
+1. Preview styles, graphics, transitions and sounds before applying them.
+2. Save reusable styles in My Library and access them offline.
+3. Let agents apply matching graphics while preserving manual edits.
+4. Keep corrected words when First Cut removes repeated takes.
+
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.12.0)
+
 ## 0.11.0 — 2026-12-24 — Editable browser demos
 
 1. Turn browser recordings into editable product demos with smooth cursor movements and automatic zooms.
