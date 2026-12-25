@@ -506,7 +506,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
   function notify(message: string) {
     window.clearTimeout(toastTimer.current);
     setToast(message);
-    if (message) toastTimer.current = window.setTimeout(() => setToast(""), 3000);
+    if (message) toastTimer.current = window.setTimeout(() => setToast(""), message.length>65 ? 8000 : 3000);
   }
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
   const [sheet, setSheet] = useState<Sheet>();
@@ -556,7 +556,9 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
       id: permission?.id, slot: permission?.slot, managed: permission?.managed, revision: permission?.revision,
       version: permission?.policyVersion, requestOnly, createProjects: role === "full" && allowCreate, projects: all ? "workspace" : selected, role, ...(role === "full" ? options : {}) });
     open();
-    notify(action === "switch" ? "Shared access ended" : action === "approve" ? "Permissions saved" : "Access removed");
+    if (action==="approve" && permission?.name==="Claude Desktop") {
+      notify("Permissions saved. If tools are missing, turn the NamiCut extension off and on in Claude Desktop.");
+    } else notify(action === "switch" ? "Shared access ended" : action === "approve" ? "Permissions saved" : "Access removed");
   });
   const remove = action === "Remove setup";
   const install = action === "Open installer";
@@ -771,6 +773,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
         {mark("plus")}{workspace ? "Add agent" : "Choose workspace"}
       </button>
       {!sheet && notice}
+      {!sheet && toast && <div className="connect-foot" role="status">{toast}</div>}
       <div className="connect-footer">
         {/Mac/.test(navigator.platform) && <button onClick={() => open({action:"Side by side"})}>{mark("pair")}Side by side</button>}
         <button onClick={() => open({action:"Advanced"})}>{mark("settings")}Advanced</button>

@@ -1097,7 +1097,7 @@ async function addMotion(store: ProjectStore, a: any) {
           duration: a.duration || ticks(5),
           parameters: a.parameters || {},
         }
-      : template(a.templateId || "clear-title");
+      : template(a.templateId || "clear-title", a.duration);
   if (store.project?.id !== projectId || store.directory !== directory) throw new Error("Project changed during component preparation");
   if (a.name) motion.name = a.name;
   motion=await prepareCompositionMedia(motion,directory);
@@ -4704,7 +4704,9 @@ async function dispatch(
           if (store.root !== a.workspace || view.project?.id !== a.projectId) throw Error("Project changed.");
         };
         guard();
-        return handoff(view, guard, a.action==="saveHandoff" ? a.note : undefined);
+        const note = await handoff(view, guard, a.action==="saveHandoff" ? a.note : undefined);
+        if (a.action==="saveHandoff") emit({type:"handoff", projectId:a.projectId});
+        return note;
       }
       if (a.action === "requests") {
         const pairs=pairings;
@@ -5416,7 +5418,11 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
       verify();
       return { project: { ...snapshot(), ...(detail && { detail }) }, ...(note && {handoff:note}), ...(skills && { skills }), access, team: team ?? null, onThisVideo };
     }
-    if (name === "editor_handoff_update") return handoff(view,verify,a,row.name,row.id+":"+rawId);
+    if (name === "editor_handoff_update") {
+      const note = await handoff(view,verify,a,row.name,row.id+":"+rawId);
+      emit({type:"handoff",projectId:view.project!.id});
+      return note;
+    }
     if (name === "editor_transcript_range") return transcriptRange(s.project, a);
     if (name === "editor_frame" || name === "editor_preview") {
       const { projectId: _, ...rest } = a;

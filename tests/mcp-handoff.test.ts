@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { AgentLinks } from "../apps/desktop/agent-links";
 import { migrate, Pairings } from "../apps/desktop/agent-pairing";
 import { handoff } from "../packages/project-core/handoff";
+import { template } from "../packages/motion";
+import { pairedExample, scopedTools } from "../packages/mcp/paired";
 import { ProjectStore } from "../packages/project-core/store";
 
 test("local link requests are private, bound, deduplicated, expiring and owner-decided", async t=>{
@@ -74,4 +76,17 @@ test("handoff writes are revision checked, versioned and separate from timeline 
     await symlink(join(view.directory,"project.nami.json"),file);
     await assert.rejects(handoff(view,check));
   }
+});
+
+test("handoff title durations match the timeline and paired trim guidance", () => {
+  const title=template("clear-title",4000000);
+  assert.equal(title.duration,4000000);
+  assert.equal(title.source.match(/data-duration="4"/g)?.length,2);
+  assert.equal(template("clear-title").duration,5000000);
+  assert.throws(()=>template("clear-title",-1));
+  for(const role of ["editor","full"] as const){
+    const tool=scopedTools({role,projects:["one"]}).find(t=>t.name==="editor_edit");
+    assert.match(tool!.description,/"value":\{"duration":2000000\}/);
+  }
+  assert.deepEqual(pairedExample("editor_edit").command.value,{duration:2000000});
 });

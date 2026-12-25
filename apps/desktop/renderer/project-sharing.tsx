@@ -11,6 +11,13 @@ export function ProjectSharing({ workspace, project, enabled, close, connect }: 
   const dialog = useRef<HTMLDialogElement>(null);
   const {permissions,refresh} = useConnections(true,workspace);
   const [tab,setTab]=useState<"Access"|"Requests"|"Handoff">(project.requests?"Requests":"Access");
+  const note=useHandoff(workspace,project.id,tab==="Handoff");
+  const [leaving,setLeaving]=useState<"close"|"connect">();
+  function leave(action:"close"|"connect"){
+    if(note.saving)return;
+    if(note.draft)setLeaving(action);
+    else (action==="close"?close:connect)();
+  }
   const [fallback,setFallback]=useState("");
   const requests=useRequests(workspace).filter(r=>r.projectId===project.id);
   const [choice,setChoice] = useState("");
@@ -39,12 +46,19 @@ export function ProjectSharing({ workspace, project, enabled, close, connect }: 
     setChoice("");setRole("viewer");
     return value==="none" ? "Access removed" : "Access saved";
   });
-  return <dialog ref={dialog} className="project-share" aria-labelledby="project-share-title" onCancel={close} onKeyDown={e=>e.stopPropagation()}>
+  return <dialog ref={dialog} className="project-share" aria-labelledby="project-share-title" onCancel={e=>{e.preventDefault();if(leaving)setLeaving(undefined);else leave("close")}} onKeyDown={e=>e.stopPropagation()}>
     <header><div><h2 id="project-share-title">Share this project</h2><small>{project.name}</small></div>
-      <button aria-label="Close" onClick={close}><ActionIcon name="close" size={18}/></button></header>
+      <button aria-label="Close" disabled={note.saving} onClick={()=>leaving?setLeaving(undefined):leave("close")}><ActionIcon name="close" size={18}/></button></header>
+    {leaving ? <section role="alert" className="handoff-leave">
+      <strong>Discard your unsaved handoff?</strong>
+      <div className="share-line">
+        <button autoFocus onClick={()=>{setLeaving(undefined);setTab("Handoff")}}>Keep editing</button>
+        <button className="primary" onClick={leaving==="close"?close:connect}>Discard changes</button>
+      </div>
+    </section> : <>
     <nav>{(["Access","Requests","Handoff"] as const).map(v=><button key={v} aria-pressed={tab===v}
       onClick={()=>{setTab(v);setNotice("");}}>{v}{v==="Requests" && !!requests.length && " · "+requests.length}</button>)}</nav>
-    {tab==="Handoff" ? <SharedNote call={call}/> : tab==="Requests" ?
+    {tab==="Handoff" ? <SharedNote {...note}/> : tab==="Requests" ?
       (requests.length ? requests.map(r=><Request key={r.receipt} row={r} disabled={busy} decide={role=>perform(async()=>{
         await call("decide",{receipt:r.receipt,role});return role==="decline"?"Request declined":"Access saved";
       })}/>) : <small>No pending requests</small>) : <>
@@ -70,7 +84,7 @@ export function ProjectSharing({ workspace, project, enabled, close, connect }: 
           {r.rule && <option value="default">Default · {r.projects==="workspace"||r.projects.includes(project.id)?roleLabels[r.role]:"No access"}</option>}<option value="none">Remove access</option>
         </select>
       </div>)}
-      <button className="share-add" onClick={connect}>{!enabled||permissions===null?"Agent connections":"+ Connect agent"}</button>
+      <button className="share-add" disabled={note.saving} onClick={()=>leave("connect")}>{!enabled||permissions===null?"Agent connections":"+ Connect agent"}</button>
     </section>
     {enabled && permissions && <section className="share-link">
       <div className="share-line"><div><b>Project link</b><small>Access required · This computer</small></div>
@@ -86,6 +100,7 @@ export function ProjectSharing({ workspace, project, enabled, close, connect }: 
     </section>}
     </>}
     {notice && <small role="status">{notice}</small>}
+    </>}
   </dialog>;
 }
 
@@ -132,36 +147,88 @@ function Request({row,decide,disabled}:{row:Pending;decide:(role:string)=>void;d
 
 type Draft={summary:string;done:string;next:string};
 type NoteState={version:number;revision:number;stale:boolean;note:null|Draft & {author:string;revision:number}};
-function SharedNote({call}:{call:(action:string,data?:object)=>Promise<any>}){
+const fields = ["summary","done","next"] as const;
+const emptyNote:Draft = {summary:"",done:"",next:""};
+type Edit = {text:Draft; version:number; revision:number};
+
+// Keep the draft in the project dialog while the user visits other tabs.
+// Incoming changes update the comparison copy, never the draft's base version.
+function useHandoff(workspace:string, projectId:string, active:boolean) {
   const [data,setData]=useState<NoteState>();
-  const [draft,setDraft]=useState<Draft>({summary:"",done:"",next:""});
-  const [notice,setNotice]=useState("");
+  const [draft,setDraft]=useState<Edit>();
+  const [error,setError]=useState("");
+  const [saveError,setSaveError]=useState(false);
   const [saving,setSaving]=useState(false);
-  async function load(){
-    setSaving(true);
-    try {
-      const result:NoteState=await call("readHandoff");
-      const {summary="",done="",next=""}=result.note??{};
-      setDraft({summary,done,next});setData(result);setNotice("");
-    } catch {setNotice("Couldn’t load the shared note.");}
-    finally {setSaving(false);}
+  const [retry,refresh]=useState(0);
+  useEffect(()=>{
+    if(!active || saving)return;
+    let sequence=0;
+    async function load(){
+      const id=++sequence;
+      try {
+        const latest:NoteState=await window.nami.call("agentPermissions",{workspace,projectId,action:"readHandoff"});
+        if(id===sequence){setData(latest);setError("")}
+      } catch {
+        if(id===sequence)setError("Couldn’t load the shared note.");
+      }
+    }
+    const off=window.nami.subscribe(e=>{
+      if(e.projectId===projectId && (e.type==="handoff" || e.type==="changes"))void load();
+    });
+    void load();
+    return ()=>{sequence++;off()};
+  },[workspace,projectId,active,saving,retry]);
+
+  const conflict=!!draft && !!data && (draft.version!==data.version || draft.revision!==data.revision);
+  function edit(text:Draft){
+    if(!data || saving)return;
+    setSaveError(false);
+    const saved=data.note??emptyNote;
+    setDraft(fields.every(k=>text[k]===saved[k]) ? undefined : {
+      text,version:draft?.version??data.version,revision:draft?.revision??data.revision
+    });
   }
-  useEffect(()=>{void load()},[]);
   async function save(){
-    if(!data)return;
-    setSaving(true);
+    if(!draft || saving || conflict || error)return;
+    setSaving(true);setSaveError(false);
     try {
-      const result=await call("saveHandoff",{note:{...draft,version:data.version,revision:data.revision,requestId:crypto.randomUUID()}});
-      setData(result);setNotice("Shared note saved");
-    } catch {setNotice("Couldn’t save. Copy your changes before reloading.");}
-    finally {setSaving(false);}
+      const latest:NoteState=await window.nami.call("agentPermissions",{action:"saveHandoff",workspace,projectId,
+        note:{...draft.text,version:draft.version,revision:draft.revision,requestId:crypto.randomUUID()}});
+      setData(latest);setDraft(undefined);
+    } catch {
+      setSaveError(true);
+    } finally { setSaving(false); }
   }
-  return <section>
-    <small>{data?.stale ? "Review changes since revision "+data.note?.revision : "Shared with everyone who has access to this video."}</small>
-    {(["summary","done","next"] as const).map((k,i)=><label key={k}>{["Project summary","Completed","Next edit"][i]}
-      <textarea maxLength={2000} rows={3} value={draft[k]} disabled={!data||saving} onChange={e=>setDraft({...draft,[k]:e.target.value})}/></label>)}
-    <small role="status">{notice || (data && "Revision "+data.revision+(data.note?" · "+data.note.author:""))}</small>
-    <div className="share-line"><button disabled={saving} onClick={load}>Reload</button>
-      <button disabled={saving||!data} className="primary" onClick={save}>Save note</button></div>
+  return {data,draft,edit,save,saving,error,saveError,conflict,refresh:()=>refresh(n=>n+1),
+    discard:()=>setDraft(undefined),
+    keep:()=>{if(draft && data)setDraft({...draft,version:data.version,revision:data.revision})}};
+}
+
+function SharedNote({data,draft,edit,save,saving,error,saveError,conflict,refresh,discard,keep}:ReturnType<typeof useHandoff>){
+  const {summary,done,next}=draft?.text??data?.note??emptyNote;
+  const text={summary,done,next};
+  return <section className="handoff">
+    <small className="handoff-audience"><ActionIcon name="share"/>Everyone with project access can read this note.</small>
+    {error && <div role="alert">{error} <button onClick={refresh}>Try again</button></div>}
+    {saveError && draft && !conflict && <small role="alert">Couldn’t save. Your draft is still here.</small>}
+    {conflict && data && <div className="handoff-conflict" role="alert">
+      <strong>{draft?.version!==data.version?"The shared note changed.":"The timeline changed."}</strong>
+      {draft?.version!==data.version && <div className="handoff-latest">
+        {data.note?.author} · Latest note
+        {fields.map(k=>data.note?.[k] && <p key={k}>{data.note[k]}</p>)}
+      </div>}
+      <small>Review the changes before saving over this version.</small>
+      <button onClick={keep}>Keep my draft</button>
+    </div>}
+    {!conflict && data?.stale && <small role="status">The timeline changed since this note was saved. Check the edit first.</small>}
+    {fields.map((key,i)=><label key={key}>{["Project summary","Completed","Next edit"][i]}
+      <textarea maxLength={2000} rows={2} value={text[key]} disabled={!data||saving}
+        onChange={e=>edit({...text,[key]:e.target.value})}/></label>)}
+    <div className="share-line handoff-actions">
+      <small role="status">{saving?"Saving…":draft?<><i/>Unsaved changes</>:data?.note?
+        <><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5 11-11" stroke="currentColor" fill="none" strokeWidth="2"/></svg>Saved by {data.note.author==="You"?"you":data.note.author}</>:null}</small>
+      {draft && <button disabled={saving} onClick={discard}>Discard</button>}
+      <button disabled={saving||!draft||conflict||!!error} className="primary" onClick={save}>Save note</button>
+    </div>
   </section>;
 }

@@ -477,6 +477,7 @@ async function checkPermissions(call, project) {
       assert.ok(JSON.stringify(await run(manual, "editor_page_read")).includes("The opening"));
       const motion = await run(crew[3], "editor_add_motion", { revision, templateId: "clear-title", start: 0, duration: 1000000 });
       assert.equal(motion.project.motions.length, 1);
+      assert.equal(motion.project.clips.at(-1).duration, 1000000);
       revision = motion.project.revision;
       assert.deepEqual(fs.readFileSync(clip), fs.readFileSync(process.env.TEST_CLIP));
     } finally {
@@ -840,6 +841,44 @@ async function verifyLibrarySelection(win, call, evaluate, waitFor) {
   console.log("First legacy selection and updated Library preview and placement verified");
 }
 
+async function checkHandoff(call, evaluate, waitFor, project) {
+  const { workspace } = await call("state");
+  const projectId = project.id;
+  const note = (action, fields) => call("agentPermissions", { workspace, action, projectId, ...fields });
+  const panel = 'document.querySelector(".project-share")';
+  const click = selector => evaluate(panel + ".querySelector(" + JSON.stringify(selector) + ").click()");
+  const text = panel + '.querySelector("textarea")';
+  await evaluate('window.dispatchEvent(new CustomEvent("namicut-share", { detail: ' +
+    JSON.stringify({id:projectId, name:project.name}) + ' }))');
+  await waitFor(panel);
+  await click("nav button:nth-child(3)");
+  await waitFor(text + '?.disabled === false');
+  await evaluate(`(() => {
+    const input = ${text};
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(input, "Draft");
+    input.dispatchEvent(new Event("input", {bubbles:true}));
+  })()`);
+  await click("nav button:first-child");
+  await click("nav button:nth-child(3)");
+  await waitFor(text + '.value === "Draft"');
+  await click("header button");
+  await waitFor(panel + '.querySelector(".handoff-leave")');
+  await click(".handoff-leave button");
+  await note("saveHandoff", { note: { summary:"Incoming", done:"", next:"", version:0,
+    revision:project.revision, requestId:"other-writer" } });
+  await waitFor(panel + '.querySelector(".handoff-conflict")');
+  assert.equal(await evaluate(text + ".value"), "Draft");
+  assert.ok(await evaluate(panel + '.querySelector(".handoff-actions .primary").disabled'));
+  await click(".handoff-actions button:first-of-type");
+  await waitFor(text + '.value === "Incoming"');
+  await note("saveHandoff", { note: { summary:"Refreshed", done:"", next:"", version:1,
+    revision:project.revision, requestId:"refresh" } });
+  await waitFor(text + '.value === "Refreshed"');
+  await click("header button");
+  await waitFor("!" + panel);
+  console.log("Handoff draft, conflict and live refresh verified");
+}
+
 async function exercise(win) {
   const evaluate = code => win.webContents.executeJavaScript(code);
   const call = (name, args = {}) => evaluate(`window.nami.call(${JSON.stringify(name)}, ${JSON.stringify(args)})`);
@@ -870,6 +909,7 @@ async function exercise(win) {
     }
     ({ project } = await call("create", { name: "Portable edit" }));
     ({ project } = await call("import", { revision: project.revision, files: [process.env.TEST_CLIP], mode: "copy" }));
+    await checkHandoff(call, evaluate, waitFor, project);
     const edit = async command => (await call("edit", { revision: project.revision, command })).project;
     project = await edit({ type: "canvas", value: { width: 320, height: 180 } });
     project = await edit({ type: "cutRange", start: 500000, end: 1000000, ripple: true });

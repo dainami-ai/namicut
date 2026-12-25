@@ -15,6 +15,11 @@ projects** includes videos created by others. Use the project menu's **Share
 with agents** to grant or remove access to just one video, even for offline
 clients. A project exception overrides the workspace choice.
 
+If Claude Desktop shows only `editor_discover` after approval, switch the NamiCut
+extension off and back on in Claude Desktop and start a fresh chat. This
+refreshes the tools while keeping the approval. Check `editor_discover`
+before assuming a missing tool needs more permissions.
+
 ## Continue in a different agent
 
 1. If already shared, use `editor_projects`, then `editor_open` with the chosen
@@ -34,6 +39,10 @@ clients. A project exception overrides the workspace choice.
    version, current revision, a request ID and plain text for summary, done
    and next. Empty fields clear the text. Never copy private conversations,
    keys or paths. Notes have their own versions and do not change undo rights.
+
+For a two-second title trim, call `editor_edit` with the current `revision` and
+`command` equal to `{"type":"patch","id":"<clip ID>","value":{"duration":2000000}}`.
+Use the timeline clip ID, then read back the duration before marking it done.
 
 CLI example for a paired setup with an active session
 

@@ -215,7 +215,7 @@ Record the current composed result for a saved review note, drawn in the backgro
 
 **Viewer** · projects
 
-Read the current timeline. For editable IDs and safe settings, send detail with the current revision and clipIds or zero-based captionOffset and gradeOffset. Each page has up to 50 entries. Send demo {action,revision,...} alone for browser preflight, actions, focus, pace and replace plans.
+Read the current timeline. Use includeHandoff:true for the shared note and its version. For editable IDs and safe settings, send detail with the current revision and clipIds or zero-based captionOffset and gradeOffset. Each page has up to 50 entries. Send demo {action,revision,...} alone for browser preflight, actions, focus, pace and replace plans.
 
 ```json
 {}
@@ -289,16 +289,16 @@ Add files to the project's Materials (the list the user sees on the Page and in 
 
 **Timeline only** · timeline
 
-Edit the approved project with its current revision. See editor_discover for commands. Try {type:pictureFix,clipIds:[id],referenceAssetId:id} or {type:gradeApply,gradeId:id,clipIds:[id],strength:0.7}. Save grades within this project only.
+Edit the approved project with its current revision. To trim a title to two seconds use command: {"type":"patch","id":"<clip ID>","value":{"duration":2000000}}. Use the clip ID from editor_state and put revision beside command. See editor_discover for commands. Try {type:pictureFix,clipIds:[id],referenceAssetId:id} or {type:gradeApply,gradeId:id,clipIds:[id],strength:0.7}. Save grades within this project only.
 
 ```json
 {
   "revision": 1,
   "command": {
-    "type": "canvas",
+    "type": "patch",
+    "id": "clip-id",
     "value": {
-      "width": 1080,
-      "height": 1080
+      "duration": 2000000
     }
   }
 }
