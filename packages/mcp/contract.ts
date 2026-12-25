@@ -1,4 +1,4 @@
-import { TOOLS, TOOL_METHODS, WRITE_METHODS } from "./tools";
+import { pairedOnly, TOOLS, TOOL_METHODS, WRITE_METHODS } from "./tools";
 import { ToolFailure } from "./failures";
 
 // Effects describe what a call can do. They are not authorization decisions.
@@ -27,6 +27,8 @@ const operations: Record<string, Operation> = {
   guide: op("start", ["read"], "guide text", { topic: "start" }),
   projects: op("projects", ["read"], "project summaries with shown and pinned flags"),
   open: op("projects", ["session"], "project state and session pin", { id: projectId }),
+  requestAccess: op("projects", ["session"], "access status or a private request receipt", {link:"namicut://project/v1/example",action:"resolve"}),
+  handoffUpdate: op("projects", ["edit"], "shared note with a new version", {projectId,version:0,revision,requestId:"note-1",summary:"Travel video",done:"First cut",next:"Check the opening title"}),
   create: op("projects", ["edit","session"], "new project state and session pin", { name: "Short film" }),
   state: op("projects", ["read"], "project, revision and capabilities or a requested browser demo plan"),
   pointer: op("projects", ["read","render"], "shared selection and optional frame", {}, { selection: ["read"], frame: ["read","render"] }),
@@ -106,9 +108,10 @@ export function recordsEdit(method: string, args: Record<string, unknown>) {
   if (method === "replaceMedia") return !args.dryRun;
   return WRITE_METHODS.has(method);
 }
-export function capabilities() {
+export function capabilities(shared=false) {
   const groups: Record<string, string[]> = {};
   for (const tool of TOOLS) {
+    if (shared && pairedOnly.has(tool.name)) continue;
     const info = operations[TOOL_METHODS[tool.name]];
     if (info) (groups[info.group] ??= []).push(tool.name);
   }
@@ -124,6 +127,6 @@ export function describeTool(name: string) {
     ? "Same session, project, requestId and arguments within ten minutes. Check state first after reconnecting."
     : info.effects.every(e => e === "read") ? "Read again if needed." : "Check current state before repeating.";
   return { contractVersion: CONTRACT_VERSION, ...tool, ...info, retry,
-    access: "shared workspace",
+    access: pairedOnly.has(name) ? "paired setup" : "shared workspace",
     recovery: "Follow the error recovery field. Refresh the revision or version after a conflict." };
 }

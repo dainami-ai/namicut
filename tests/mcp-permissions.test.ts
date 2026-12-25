@@ -21,11 +21,11 @@ function denied(fn: () => unknown) {
 
 test("each advertised tool has an explicit permission rule and known default roles", () => {
   assert.deepEqual(classifiedMethods().sort(), Object.values(TOOL_METHODS).sort());
-  const read = new Set(["discover", "guide", "projects", "open", "state", "pointer", "projectContext",
+  const read = new Set(["requestAccess", "discover", "guide", "projects", "open", "state", "pointer", "projectContext",
     "transcriptRange", "sourceFrames", "sourceSearch", "firstCut", "history", "motionSource", "inspectFrame",
     "agentPreview", "reviewImage", "pageRead", "partsRead"]);
   const edits = new Set(["edit", "reviewPacket", "reviewResult", "reviewReport", "pageWrite", "partsWrite", "partPlace", "team", "focus"]);
-  const blocked = new Set(["privatePack", "graphicMatches", "showStyles", "libraryGraphicAdd", "show", "showBeside", "cutout", "takeover", "agentTranscription", "processAudio", "visualCheck", "quality", "reference"]);
+  const blocked = new Set(["handoffUpdate", "privatePack", "graphicMatches", "showStyles", "libraryGraphicAdd", "show", "showBeside", "cutout", "takeover", "agentTranscription", "processAudio", "visualCheck", "quality", "reference"]);
   for (const { name } of TOOLS) {
     const { example } = describeTool(name);
     const method = TOOL_METHODS[name];
@@ -262,7 +262,7 @@ test("future feedback and graphic defaults require approval while assessments re
     assert.equal(writesStylePrefs(args), true);
 });
 
-test("the 0.11 catalogue remains available alongside the four Library operations", () => {
+test("the 0.11 catalogue remains available alongside Library and project sharing operations", () => {
   const released = [
     "editor_add_motion", "editor_create", "editor_cutout", "editor_discover",
     "editor_edit", "editor_export", "editor_export_cancel", "editor_export_list",
@@ -281,6 +281,6 @@ test("the 0.11 catalogue remains available alongside the four Library operations
     "editor_team", "editor_transcribe", "editor_transcript_range", "editor_update_motion_source",
     "editor_visual_check",
   ];
-  const additions = ["editor_graphic_add", "editor_graphic_matches", "editor_pack", "editor_show_styles"];
+  const additions = ["editor_graphic_add", "editor_graphic_matches", "editor_pack", "editor_show_styles", "editor_handoff_update", "editor_request_access"];
   assert.deepEqual(TOOLS.map(t => t.name).sort(), [...released, ...additions].sort());
 });

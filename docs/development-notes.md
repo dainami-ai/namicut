@@ -202,15 +202,21 @@ NamiCut does not ask for their login. Keep NamiCut open.
 
 ### Connection permissions
 
-New workspaces start with agent access off. Enabling access requires each local
-connection to request approval. In Agent connections choose **Review access**,
-pick one or more projects and leave **Viewer** selected for inspection. Choose
-**Editor** to allow timeline edits and team work. Choose **Full access**
-for local production. **Create project** selects only the new project.
-**All current and future projects** explicitly includes future videos. A project
-selection sticks to its ID when the creator switches videos.
+New workspaces start with agent access off. In **Agent connections**, use
+**Set access** on managed setups before launch. Verify manual requests in
+**Review access**. **Allow new projects** is independent of existing selection.
+**Share with agents** sets a direct role or exclusion on one project.
+Stored roles viewer, editor and full display as Viewer, Timeline only and
+Editor respectively. Existing grants keep their capabilities.
 
-Full access includes the five [local production tools](mcp/README.md).
+Project overrides and creation choices use version 3 of the local approval
+file. Older builds cannot read it. Keep the restricted-mode marker, even on
+recovery. A link resolves inside the selected profile and workspace. Its
+mapping stays outside the video. Receipts expire when the bridge closes.
+The optional handoff.json beside the timeline stores shared plain text,
+attribution and a separate note version. It contains no permission decisions.
+
+Editor includes the five [local production tools](mcp/README.md).
 The desktop and paired clients share edit preparation. A paired request
 must pass command checks before preparation and live approval checks
 through persistence. Audio jobs belong to a live grant and project.
@@ -242,9 +248,9 @@ No model provider key is needed.
 
 Use `editor_discover`, `editor_projects`, `editor_open` and `editor_state` in order.
 Restricted results omit raw source paths and unrelated workspace data. Viewer
-can inspect timeline words, frames and audio levels. Editor adds a subset of
+can inspect timeline words, frames and audio levels. Timeline only adds a subset of
 timeline edits and team coordination, including Page text and part proposals.
-Full access adds local production including copy import, graphics and export.
+Editor adds local production including copy import, graphics and export.
 Share a dedicated source folder, connected library or publishing requests
 separately. Publishing and scheduled changes require review even if automatic
 posting is enabled for shared connections. The [MCP guide](mcp/README.md)
@@ -822,7 +828,7 @@ A Full connection can inspect effect masks by ID in clip detail. A shared cutout
 
 A project keeps the style version it selected. Both older guidance and packs with a member list use their original metadata and file hashes. Restore missing project files from a backup. Browsing a similarly named style does not repair or replace a pin.
 
-Full access can inspect a matching graphic and propose a revision-checked edit within a project. Connected styles and instructions also enables Library previews, placement, private packs and skill discovery. Shared preferences and private saves need confirmation. A new session must obtain a confirmed takeover to undo an earlier session's edits.
+Editor can inspect a matching graphic and propose a revision-checked edit within a project. Connected styles and instructions also enables Library previews, placement, private packs and skill discovery. Shared preferences and private saves need confirmation. A new session must obtain a confirmed takeover to undo an earlier session's edits.
 
 For a short video study use `editor_reference` with an asset ID and mode `style` or `scene`. It measures up to 15 seconds with an optional crop. Omit mode and provide the revision for the existing media, export comparison and saved direction requests.
 

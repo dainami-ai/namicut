@@ -174,7 +174,10 @@ async function checkPermissions(call, project) {
   const profile = process.env.NAMI_USER_DATA;
   const workspace = (await call("state")).workspace;
   const read = () => call("agentApps", { progress: true });
-  const change = (action, fields) => call("agentPermissions", { workspace, action, ...fields });
+  const change = async (action, fields) => {
+    const version = action === "approve" ? (await read()).approvals.find(r => r.id === fields.id)?.policyVersion : undefined;
+    return call("agentPermissions", { workspace, action, version, ...fields });
+  };
   const connect = async (name, config) => {
     const client = new Client({ name, version: "1" });
     await client.connect(new StdioClientTransport({ ...config, stderr: "ignore" }));
@@ -228,6 +231,26 @@ async function checkPermissions(call, project) {
     await approve(manualSlot, "editor");
     assert.ok(!(await tools(desktop)).includes("editor_edit"));
     assert.ok((await tools(manual)).includes("editor_edit"));
+    // Wait for a fresh notification on the same live connector for each
+    // direct project change, including a downgrade back to the default.
+    const { ToolListChangedNotificationSchema } = require("@modelcontextprotocol/sdk/types.js");
+    async function directShare(role, editing) {
+      const row = (await read()).approvals.find(r => r.slot === "desktop");
+      let signal;
+      const changed = new Promise(resolve => { signal = resolve; });
+      desktop.setNotificationHandler(ToolListChangedNotificationSchema, signal);
+      await change("share", { id: row.id, projectId: project.id, role, version: row.policyVersion ?? 0 });
+      let timer;
+      try {
+        await Promise.race([changed, new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Missing tool list notification")), 6500);
+        })]);
+      } finally { clearTimeout(timer); }
+      assert.equal((await tools(desktop)).includes("editor_edit"), editing);
+    }
+    await directShare("full", true);
+    await directShare("default", false);
+    console.log("Direct sharing tool notifications verified");
     const args = { id: project.id };
     await run(desktop, "editor_open", args);
     const state = await run(manual, "editor_open", args);
@@ -328,7 +351,7 @@ async function checkPermissions(call, project) {
     const permit = async (slot, projects, extra = {}) =>
       change("approve", { id: (await read()).approvals.find(r => r.slot === slot).id, role: "full", projects, ...extra });
     await permit(manualSlot, "workspace", { folder: sourceDir, library: true, posting: true });
-    assert.equal((await tools(manual)).length, 65);
+    assert.equal((await tools(manual)).length, 67);
     await permit("cli", "workspace", { library: true, posting: true });
     assert.deepEqual(JSON.parse((await cli("discover")).stdout).tools.sort(), (await tools(manual)).sort());
     for (const name of await tools(manual)) {
@@ -338,7 +361,12 @@ async function checkPermissions(call, project) {
       assert.deepEqual(sdk.example, command.example, name);
     }
     // A browser take survives reconnect, with the same approved inputs in MCP and CLI.
-    const createdDemo = await run(manual, "editor_create", { name: "Browser demo" });
+    const creation = { name: "Browser demo", requestId: "create-demo" };
+    const createdDemo = await run(manual, "editor_create", creation);
+    const createRetry = await connect("New session", setup);
+    try {
+      assert.equal((await run(createRetry, "editor_create", creation)).project.id, createdDemo.project.id);
+    } finally { await createRetry.close(); }
     assert.ok(createdDemo.skills?.available.some(skill => skill.name === "First Cut"));
     const demo = createdDemo.project;
     await permit(manualSlot, [demo.id], { folder: sourceDir });
@@ -474,6 +502,7 @@ async function checkPermissions(call, project) {
       assert.ok(JSON.stringify(await run(manual, "editor_page_read")).includes("The opening"));
       const motion = await run(crew[3], "editor_add_motion", { revision, templateId: "clear-title", start: 0, duration: 1000000 });
       assert.equal(motion.project.motions.length, 1);
+      assert.equal(motion.project.clips.at(-1).duration, 1000000);
       revision = motion.project.revision;
       assert.deepEqual(fs.readFileSync(clip), fs.readFileSync(process.env.TEST_CLIP));
     } finally {
@@ -577,9 +606,11 @@ async function checkPermissions(call, project) {
       await new Promise(resolve => setTimeout(resolve, 50));
     assert.equal(await currentStage(), "cancelled");
     await run(manual, "editor_export_status", { jobId: pending.id }, true);
-    assert.equal((await tools(manual)).length, 9);
+    const inspection = await tools(manual);
+    assert.equal(inspection.length, 10);
+    assert.ok(inspection.includes("editor_request_access") && !inspection.includes("editor_handoff_update"));
     await run(manual, "editor_export_status", { jobId: output.jobId }, true);
-    console.log("Full access: 65 matching MCP and CLI schemas, lead + four helpers, split, captions, Page, title, video + audio export, isolated jobs and downgrade cancellation verified");
+    console.log("Editor with all options has 67 matching MCP and CLI schemas, lead + four helpers, split, captions, Page, title, video + audio export, isolated jobs and downgrade cancellation verified");
 
     const folder = path.join(profile, "agent-permissions");
     const records = fs.readdirSync(folder);
@@ -835,6 +866,44 @@ async function verifyLibrarySelection(win, call, evaluate, waitFor) {
   console.log("First legacy selection and updated Library preview and placement verified");
 }
 
+async function checkHandoff(call, evaluate, waitFor, project) {
+  const { workspace } = await call("state");
+  const projectId = project.id;
+  const note = (action, fields) => call("agentPermissions", { workspace, action, projectId, ...fields });
+  const panel = 'document.querySelector(".project-share")';
+  const click = selector => evaluate(panel + ".querySelector(" + JSON.stringify(selector) + ").click()");
+  const text = panel + '.querySelector("textarea")';
+  await evaluate('window.dispatchEvent(new CustomEvent("namicut-share", { detail: ' +
+    JSON.stringify({id:projectId, name:project.name}) + ' }))');
+  await waitFor(panel);
+  await click("nav button:nth-child(3)");
+  await waitFor(text + '?.disabled === false');
+  await evaluate(`(() => {
+    const input = ${text};
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(input, "Draft");
+    input.dispatchEvent(new Event("input", {bubbles:true}));
+  })()`);
+  await click("nav button:first-child");
+  await click("nav button:nth-child(3)");
+  await waitFor(text + '.value === "Draft"');
+  await click("header button");
+  await waitFor(panel + '.querySelector(".handoff-leave")');
+  await click(".handoff-leave button");
+  await note("saveHandoff", { note: { summary:"Incoming", done:"", next:"", version:0,
+    revision:project.revision, requestId:"other-writer" } });
+  await waitFor(panel + '.querySelector(".handoff-conflict")');
+  assert.equal(await evaluate(text + ".value"), "Draft");
+  assert.ok(await evaluate(panel + '.querySelector(".handoff-actions .primary").disabled'));
+  await click(".handoff-actions button:first-of-type");
+  await waitFor(text + '.value === "Incoming"');
+  await note("saveHandoff", { note: { summary:"Refreshed", done:"", next:"", version:1,
+    revision:project.revision, requestId:"refresh" } });
+  await waitFor(text + '.value === "Refreshed"');
+  await click("header button");
+  await waitFor("!" + panel);
+  console.log("Handoff draft, conflict and live refresh verified");
+}
+
 async function exercise(win) {
   const evaluate = code => win.webContents.executeJavaScript(code);
   const call = (name, args = {}) => evaluate(`window.nami.call(${JSON.stringify(name)}, ${JSON.stringify(args)})`);
@@ -865,6 +934,7 @@ async function exercise(win) {
     }
     ({ project } = await call("create", { name: "Portable edit" }));
     ({ project } = await call("import", { revision: project.revision, files: [process.env.TEST_CLIP], mode: "copy" }));
+    await checkHandoff(call, evaluate, waitFor, project);
     const edit = async command => (await call("edit", { revision: project.revision, command })).project;
     project = await edit({ type: "canvas", value: { width: 320, height: 180 } });
     project = await edit({ type: "cutRange", start: 500000, end: 1000000, ripple: true });
