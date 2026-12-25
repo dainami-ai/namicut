@@ -376,7 +376,9 @@ function App() {
     stateRef = useRef(state);
   stateRef.current = state;
   const [showSettings, setShowSettings] = useState(false);
-  const [showLibrary, setShowLibrary] = useState(false);
+  const [showLibrary, setShowLibrary] = useState<null | {
+    key?: string; ids?: string[]; context?: boolean; projectId?: string | null;
+  }>(null);
   const [replaceFor, setReplaceFor] = useState<string | null>(null);
   const [sceneChoice, setSceneChoice] = useState<{ id: string; name: string; plan: SceneLengthPlan } | null>(null);
   const [sharing,setSharing] = useState<{id:string;name:string}>();
@@ -445,7 +447,10 @@ function App() {
   const [layoutCursor, setLayoutCursor] = useState(0);
   const [home, setHome] = useState(true);
   // Home shows the Posts page instead of the projects (sidebar Posts); postShown = a post to open in its review sheet.
-  const [postsPage, setPostsPage] = useState(false), [postShown, setPostShown] = useState<string | null>(null);
+  const [homeView,setHomeView] = useState<"projects"|"posts"|"library">("projects");
+  const postsPage = homeView === "posts", libraryPage = homeView === "library";
+  const setPostsPage = (posts:boolean) => setHomeView(posts ? "posts" : "projects");
+  const [postShown, setPostShown] = useState<string | null>(null);
   const postsWaiting = usePostsWaiting();
   type ProjectTab = "edit" | "page" | "publish";
   const [projectTab, setProjectTab] = useState<ProjectTab>("edit");
@@ -1329,9 +1334,12 @@ function App() {
       if (e.type === "projectsChanged") void send("projects");
       if (e.type === "previews") setPreviewRows(e.previews, e.paused);
       if (e.type === "agents") setState((old: any) => { const next = { ...old, agents: e.rows }; stateRef.current = next; return next; });
+      if (e.type === "showVideo" && e.workspace === stateRef.current.workspace) {
+        setShowLibrary(null);
+        setHome(false);
+        showTab("edit");
+      }
       if (e.type === "beside") {
-        // "Show me in NamiCut" always lands in the editor on that video, even from the Projects page.
-        if (e.beside?.active && e.beside.sessionId && e.beside.sessionId !== stateRef.current.beside?.sessionId) { setHome(false); showTab("edit"); }
         setState((old: any) => { const next = { ...old, beside: e.beside }; stateRef.current = next; return next; });
       }
       if (e.type === "besideNotice") setBesideNotice({ text: e.text, undo: e.undo, backSessionId: e.backSessionId, backLabel: e.backLabel });
@@ -1358,6 +1366,10 @@ function App() {
       // An export was deleted (Post tab).
       if (e.type === "delivery" && e.projectId === stateRef.current.project?.id) void window.nami.call("delivery").then(setDelivery).catch(() => {});
       // The notification's Review (or an Approve that couldn't go): the post opens on the Posts page.
+      if (e.type === "showStyles" && e.workspace === stateRef.current.workspace) {
+        setPlaying(false);
+        setShowLibrary({key:e.key, ids:e.ids, projectId:e.projectId});
+      }
       if (e.type === "showPost") { setHome(true); setPostsPage(true); setPostShown(e.reviewId); setPlaying(false); }
       // A recorded Material: back to its Record window, the clip listed there (nothing on the timeline).
       // Only this window's own clips: one from an earlier window is saved and placed, but not adopted here.
@@ -1909,7 +1921,10 @@ function App() {
       {beside?.ask && <BesideAsk beside={beside} send={send} />}
       {besideNotice && !settingsPanel && !showSettings && <BesideNotice notice={besideNotice} send={send} onClose={() => setBesideNotice(null)} />}
       {takeoverNotice && <TakeoverNotice notice={takeoverNotice} send={send} onClose={() => setTakeoverNotice(null)} />}
-      {showLibrary && <LiveTime clock={clock}>{time => <LibraryBrowser key={state.workspace} project={state.project} start={time} trackId={overlayTrack} onAdded={value=>{setState(value);stateRef.current=value;setSelected(value.project.clips.at(-1).id);setRight("properties");setShowLibrary(false);}} onClose={()=>setShowLibrary(false)} onState={value=>{setState(value);stateRef.current=value;}} />}</LiveTime>}
+      {showLibrary && <LiveTime clock={clock}>{time => <LibraryBrowser workspace={state.workspace} key={showLibrary.key || state.workspace}
+        initialStyles={showLibrary.ids} initialContext={showLibrary.context}
+        connectAgent={!state.mcpEnabled ? ()=>{setShowLibrary(null);setSettingsPanel("agents");} : undefined}
+        project={home || (showLibrary.key && showLibrary.projectId !== state.project?.id) ? null : state.project} start={time} trackId={overlayTrack} onAdded={value=>{setState(value);stateRef.current=value;setSelected(value.project.clips.at(-1).id);setRight("properties");setShowLibrary(null);}} onClose={()=>setShowLibrary(null)} onState={value=>{setState(value);stateRef.current=value;}} />}</LiveTime>}
       {loaded && !state.workspace && <WorkspaceStep send={send} />}
       {showSettings && (
         <SettingsDialog
@@ -2094,14 +2109,16 @@ function App() {
             withPill={home}
             fullScreen={!!state.fullScreen}
             folderId={homeFolder?.id ?? null}
-            projectsOn={home && !postsPage && !homeFolder && homeStage !== "Archived"}
+            libraryOn={home && libraryPage}
+            onLibrary={() => { setHomeView("library"); setHomeFolder(null); setHome(true); setPlaying(false); }}
+            projectsOn={home && !libraryPage && !postsPage && !homeFolder && homeStage !== "Archived"}
             onProjects={() => { setPostsPage(false); setHomeFolder(null); if (homeStage === "Archived") setHomeStage("All stages"); if (!home) { setHome(true); setPlaying(false); } }}
             postsOn={home && postsPage}
             postsWaiting={postsWaiting}
             onPosts={() => { setPostsPage(true); setHomeFolder(null); if (!home) { setHome(true); setPlaying(false); } }}
             onFolder={(folder) => { setPostsPage(false); setHomeFolder(folder); if (folder && homeStage === "Archived") setHomeStage("All stages"); if (!home) { setHome(true); setPlaying(false); } }}
             archivedCount={projects.filter((row) => row.stage === "Archived").length}
-            archived={home && homeStage === "Archived"}
+            archived={home && !libraryPage && homeStage === "Archived"}
             onArchived={() => { setPostsPage(false); setHomeStage(homeStage === "Archived" ? "All stages" : "Archived"); setHomeFolder(null); if (!home) { setHome(true); setPlaying(false); } }}
             onTrash={(row) => setTrashing({ id: row.id, name: row.name })}
             newMenu={newMenu}
@@ -2153,7 +2170,10 @@ function App() {
             <PostsPage key={state.workspace} busy={busy} shown={postShown} setShown={setPostShown}
               edit={async (id) => { const v = await send("open", { id }); if (v?.project) { enterProject(v); showTab("publish", v.project.id); } }} />
           )}
-          {home && !postsPage && (
+          {home && libraryPage && <LibraryBrowser embedded suspended={!!showLibrary} connectAgent={!state.mcpEnabled ? ()=>setSettingsPanel("agents") : undefined} key={state.workspace} project={null} start={0} trackId={overlayTrack}
+            workspace={state.workspace} onClose={()=>setHomeView("projects")} onAdded={enterProject}
+            onState={value=>{setState(value);stateRef.current=value;}} />}
+          {home && !postsPage && !libraryPage && (
             <WorkspaceHome
               key={state.workspace}
               agents={state.agents || []}
@@ -2762,10 +2782,16 @@ function App() {
               )}
               {right === "motion" && (
                 <Panel title="Graphics" className="graphics-panel">
+                  {p?.library?.style && <button className="graphics-project-style"
+                    title={p.library.style.name + " · View project style"}
+                    onClick={()=>{setPlaying(false);setShowLibrary({context:true});}}>
+                    <span className="graphics-style-icon"><Icon name="layers" size={18}/></span>
+                    <span className="graphics-style-label">Project style<strong>{p.library.style.name}</strong></span>
+                    <Icon name="chevron" size={16}/>
+                  </button>}
                   <div className="library-connect graphics-library-row">
-                    <button className="graphics-library-button" disabled={!state.workspace || busy} onClick={()=>{setPlaying(false);setShowLibrary(true);}}><Icon name="folder" size={16}/>My Library</button>
+                    <button className="graphics-library-button" disabled={!state.workspace || busy} onClick={()=>{setPlaying(false);setShowLibrary({});}}><Icon name="folder" size={16}/>My Library</button>
                     <button className="graphics-import-button" aria-label="Import component" title="Import component" disabled={!p || busy} onClick={()=>send("motionFile",{start:now(),trackId:overlayTrack})}><Icon name="plus" size={18}/></button>
-
                   </div>
                   <FieldRow label="Add to" className="overlay-choice">
                     <select

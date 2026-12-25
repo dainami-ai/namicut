@@ -15,7 +15,7 @@ const NAMES: Record<string, string> = {
   layoutAdd: "Add layout", layoutUpdate: "Change layout", layoutSplit: "Split layout", layoutDuplicate: "Duplicate layout",
   layoutRemove: "Remove layout", layoutBackgroundReset: "Reset background", layoutStyle: "Change layout style",
   layoutApplyAll: "Apply layout to all", screenLook: "Change screen look", motion: "Add graphic",
-  motionUpdate: "Change graphic", motionSourceUpdate: "Update graphic", wordText: "Edit caption",
+  graphicStyle: "Change matching graphics", motionUpdate: "Change graphic", motionSourceUpdate: "Update graphic", wordText: "Edit caption",
   removeCaption: "Remove caption", captionsEnabled: "Toggle captions", caption: "Move caption", captionUpdate: "Move caption",
   scene: "Change recording", moveScene: "Move recording", sceneRemove: "Remove recording", useTake: "Use take",
   takeRename: "Rename take", takeArchive: "Archive take", restoreChunkTake: "Restore take", moveTake: "Move take",

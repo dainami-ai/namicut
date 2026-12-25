@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { gzipSync, gunzipSync } from "node:zlib";
-import { atomic, confined } from "../project-core/store";
+import { atomic, confined, publishNewDirectory } from "../project-core/store";
 import { libraryDestination } from "./instruction-save";
 import { loadGraphic } from "./portable-graphic";
 import { discoverCollections } from "./catalogue";
@@ -41,6 +41,16 @@ export function decodeCommunityArchive(bytes:Buffer,expected?:string) {
   return {files,index,digest:hash(bytes)};
 }
 export function encodeCommunityArchive(files:{path:string;data:Buffer}[]) {
+  // Locally indexed collections can omit the overall version. Infer it only
+  // for a single unambiguous release. Keep incoming archive validation strict.
+  files=files.map(f=>{
+    if(f.path!=="collection.json")return f;
+    const index=JSON.parse(f.data.toString());
+    if(index.version!==undefined||!Array.isArray(index.items)||!index.items.length)return f;
+    const versions=new Set(index.items.map((i:any)=>i?.version));
+    if(versions.size!==1)return f;
+    return {...f,data:Buffer.from(JSON.stringify({...index,version:index.items[0]?.version}))};
+  });
   const bytes=gzipSync(JSON.stringify({schema:'namicut.archive/1',files:files.map(f=>({path:f.path,encoding:'base64',bytes:f.data.length,hash:hash(f.data),data:f.data.toString('base64')}))}));
   decodeCommunityArchive(bytes);return bytes;
 }
@@ -114,12 +124,12 @@ export async function installCommunity(workspace:string,rootId:string,bytes:Buff
     try {
       for(const item of discovered[0].items) {
         signal?.throwIfAborted();
-        if(item.kind==='graphic'&&item.native)await loadGraphic(path.dirname(path.join(stage,item.path)),validation);
+        if(item.kind==='graphic'&&item.native)await loadGraphic(path.dirname(path.join(stage,item.path)),validation,path.basename(item.path));
         if(item.contentPath)await confined(stage,path.join(stage,item.contentPath));
       }
     } finally {await fs.rm(validation,{recursive:true,force:true});}
     signal?.throwIfAborted();
-    target=path.join(versions,pack.index.version);await fs.mkdir(target);reserved=true;await fs.rename(stage,target);stage='';
+    target=path.join(versions,pack.index.version);await publishNewDirectory(stage,target);reserved=true;stage='';
     const index={...pack.index,items:pack.index.items.map((i:any)=>({...i,manifest:`versions/${pack.index.version}/${i.manifest}`})),community:{archiveHash:pack.digest}};
     signal?.throwIfAborted();await atomic(path.join(collection,'collection.json'),index);published=true;
     return {id:pack.index.id,version:pack.index.version,alreadyInstalled:false};
@@ -132,6 +142,6 @@ export async function communityPreview(bytes:Buffer,destination:string) {
     for(const f of pack.files){const target=path.join(source,f.path);await fs.mkdir(path.dirname(target),{recursive:true});await fs.writeFile(target,f.data,{flag:'wx'});}
     const collection=(await discoverCollections({id:'preview',name:pack.index.name,path:source}))[0];
     const graphic=collection.items.find(i=>i.kind==='graphic'&&i.native);
-    return graphic?await loadGraphic(path.dirname(path.join(source,graphic.path)),destination):null;
+    return graphic?await loadGraphic(path.dirname(path.join(source,graphic.path)),destination,path.basename(graphic.path)):null;
   } finally {await fs.rm(source,{recursive:true,force:true});}
 }

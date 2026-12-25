@@ -1,0 +1,22 @@
+{
+  "schema": "namicut.instruction/1",
+  "id": "screen-framing",
+  "name": "Screen capture and framing",
+  "version": "1.0.0",
+  "description": "Keep the action and its result readable across movement. Find an existing take or plan a permitted capture.",
+  "tags": [
+    "zoom",
+    "crop",
+    "screen recording",
+    "moving target"
+  ],
+  "entry": "SKILL.md",
+  "requirements": [
+    {
+      "id": "capture",
+      "kind": "capability",
+      "label": "Record a specific window and any requested audio with permission",
+      "required": false
+    }
+  ]
+}

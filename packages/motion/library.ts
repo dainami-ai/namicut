@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { Motion, ticks, uid } from "../project-core/index";
 import { loadGraphic, readGraphic } from "./portable-graphic";
-import { atomic, confined } from "../project-core/store";
+import { atomic, confined, publishNewDirectory } from "../project-core/store";
 import { connectRoot, libraryRoots } from "./catalogue";
 export type LibraryTemplate = {
   id: string;
@@ -196,19 +196,16 @@ export async function saveInlineTemplate(motion: Motion, parent: string, beforeP
   parent = await fs.realpath(parent);
   const stage = await fs.mkdtemp(path.join(parent, ".namicut-save-"));
   const directory = path.join(parent, `graphic-${uid()}`);
-  let claimed = false, published = false;
+  let published = false;
   try {
     await fs.writeFile(path.join(stage, "index.html"), motion.source);
     await fs.writeFile(path.join(stage, "template.json"), JSON.stringify({name:motion.name,engine:motion.engine,version:"1.0.0",entry:"index.html",parameters:motion.parameters,durationSeconds:motion.duration/1e6}));
     await loadTemplate({id:"validation",name:motion.name,description:"",directory:stage,version:"1.0.0"});
     beforePublish();
-    await fs.mkdir(directory); claimed = true;
-    await fs.rename(stage,directory); published = true;
+    await publishNewDirectory(stage, directory);
+    published = true;
     return directory;
   } finally {
-    if (!published) {
-      await fs.rm(stage,{recursive:true,force:true});
-      if (claimed) await fs.rm(directory,{recursive:true,force:true});
-    }
+    if (!published) await fs.rm(stage, { recursive: true, force: true });
   }
 }

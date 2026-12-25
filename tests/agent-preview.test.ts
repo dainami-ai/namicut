@@ -285,3 +285,43 @@ test("preview and still captions follow timeline samples at a nonzero, off-grid 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+import { inspectStory } from "../apps/desktop/story-check";
+import { existsSync } from "node:fs";
+import sharp from "sharp";
+
+test("rendered story uses the MP4 clock, detects a frozen build and checks the final stock label", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(),"story-preview-"));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const helper = path.resolve("native/capture-macos/bin/nami-capture");
+  const video = path.join(root,"steps.mp4");
+  const labels = ["Unsorted stock", "Count shelf A12", "Count shelf A12", "A12 total 12 boxes", "Back to speaker"];
+  for (const [i,label] of labels.entries()) {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="720" height="360">' +
+      '<rect width="100%" height="100%" fill="#111"/><text x="40" y="120" font-family="Helvetica" font-size="52" fill="white">' +
+      label + '</text></svg>';
+    await sharp(Buffer.from(svg)).png().toFile(path.join(root,i+".png"));
+  }
+  const result = spawnSync(binary("ffmpeg"),["-v","error","-framerate","1","-i",path.join(root,"%d.png"),
+    "-vf","fps=15","-c:v","libx264","-pix_fmt","yuv420p",video]);
+  assert.equal(result.status,0,String(result.stderr));
+  const record = { start: 12*S, end: 17*S, video, fps:15, width:720,height:360 };
+  const { report, sheet } = await inspectStory({
+    kind:"build", source:"illustration", goal:"Group stock by shelf", subject:"A12", through:17*S, carryText:"A12",
+    steps:[
+      {role:"problem",at:12*S,expect:"Unsorted"},
+      {role:"input",at:13*S,expect:"Visible problem",text:"Count shelf"},
+      {role:"action",at:14*S,expect:"Processing"},
+      {role:"result",at:15*S,expect:"Total by shelf",text:"12 boxes"},
+    ],
+  }, record,helper);
+  assert.equal(report.status,"flagged");
+  assert.ok(report.issues.some(i=>i.role==="action"));
+  assert.equal(report.evidence[4].at,16_933_333);
+  if (process.platform === "darwin" && existsSync(helper)) {
+    assert.equal(report.evidence[1].checks[0].found,true);
+    assert.equal(report.evidence[3].checks[0].found,true);
+    assert.ok(report.issues.some(i=>i.role==="hold"));
+  } else assert.equal(report.evidence[1].checks[0].found,"unavailable");
+  assert.equal((await sharp(sheet).metadata()).format,"png");
+});

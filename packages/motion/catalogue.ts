@@ -9,10 +9,14 @@ export type LibraryItem = {
   provenance?: {author?:string;source?:string;license?:string};
   id: string; rootId: string; collectionId: string; itemId: string; name: string;
   kind: ItemKind; version?: string; description: string; tags: string[]; path: string;
+  capabilities?: string[];
   styles: string[]; aspect?: string; width?: number; height?: number;
+  sceneId?: string;
+  /** Optional local example export. Never an input to an edit or project pin. */
+  previewPath?: string;
   compatibility: string; native: boolean; contentPath?: string;
 };
-export type LibraryCollection = { id: string; rootId: string; name: string; description: string; path: string; tags: string[]; issues: string[]; items: LibraryItem[] };
+export type LibraryCollection = { community?: boolean; id: string; rootId: string; name: string; description: string; path: string; tags: string[]; issues: string[]; items: LibraryItem[] };
 export type LibraryListing = {
   roots: (LibraryRoot & { available: boolean; issue?: string })[];
   collections: (Omit<LibraryCollection, "items"> & { kinds: ItemKind[] })[];
@@ -95,31 +99,43 @@ function item(c: LibraryCollection, kind: ItemKind, itemPath: string, m: any = {
     native, compatibility: native ? "Editable graphic" : kind === "graphic" ? "Source only · import or adapt before adding" : kind === "scene" ? "Scene source" : kind === "instruction" ? "Instructions for your agent" : "Readable source" };
 }
 /** Discovery reads metadata only. HTML, scripts and instructions are never executed. */
-export async function discoverCollections(root: LibraryRoot): Promise<LibraryCollection[]> {
+export async function discoverCollections(root: LibraryRoot, options?: { instructionsOnly: true; signal: AbortSignal }): Promise<LibraryCollection[]> {
   await available(root);
   const collections: LibraryCollection[] = [];
   async function discover(directory: string) {
+    options?.signal.throwIfAborted();
     const c: LibraryCollection = { id: `${root.id}:${directory || "root"}`, rootId: root.id, path: directory, name: directory ? path.basename(directory) : root.name, description: "", tags: [], issues: [], items: [] };
     const indexPath = join(directory, "collection.json");
     if (await exists(root, indexPath)) {
       try {
         const index = await json(root, indexPath, 4_000_000);
         if (index.schema !== "namicut.collection/1" || typeof index.id !== "string" || !slug.test(index.id) || !Array.isArray(index.items) || index.items.length > 10000) throw new Error("Unsupported or invalid collection index");
+        if (/^[a-f0-9]{64}$/.test(index.community?.archiveHash)) c.community = true;
         c.id = `${root.id}:${index.id}`; c.name = String(index.name || index.id); c.description = String(index.description || ""); c.tags = list(index.tags);
         const ids = new Set<string>(), styles: { id: string; members: string[] }[] = [];
         for (const entry of index.items) {
+          options?.signal.throwIfAborted();
           try {
             if (!entry || typeof entry.id !== "string" || entry.id.length > 100 || !slug.test(entry.id) || ids.has(entry.id) || !kinds.includes(entry.kind) || typeof entry.version !== "string" || !/^\d+\.\d+\.\d+$/.test(entry.version)) throw new Error("Duplicate or invalid collection item");
             ids.add(entry.id);
+            if (options?.instructionsOnly && entry.kind !== "instruction") continue;
             const manifestPath = join(directory, relative(entry.manifest));
             const m = await json(root, manifestPath);
             if (m.id !== entry.id || m.version !== entry.version) throw new Error(`Item identity differs from index: ${entry.id}`);
+            if (options?.instructionsOnly && (m.schema !== "namicut.instruction/1" || typeof m.entry !== "string"))
+              throw new Error("Unsupported instruction manifest");
             const i = item(c, entry.kind, manifestPath, m, entry.id);
             if (m.schema !== `namicut.${entry.kind}/1`) { i.native = false; i.compatibility = "Unsupported format · files remain readable"; }
             if (c.items.length >= 10000) throw new Error("Collection exceeds 10,000 items including materials");
             c.items.push(i);
+            if (m.schema==="namicut.style/1" && entry.kind==="style" && typeof m.preview==="string" && /\.mp4$/i.test(m.preview)) {
+              // Only accept a sibling file. libraryGet still checks the connected root and media size.
+              if (!/[\\/\x00-\x1f:]/.test(m.preview) && !m.preview.startsWith("."))
+                i.previewPath=path.posix.join(path.posix.dirname(manifestPath),m.preview);
+            }
             const content = entry.kind === "instruction" ? m.entry : entry.kind === "style" ? m.guide : undefined;
             if (typeof content === "string") i.contentPath = join(path.posix.dirname(manifestPath) === "." ? "" : path.posix.dirname(manifestPath), relative(content));
+            if (options?.instructionsOnly) continue;
             for (const material of Array.isArray(m.materials) ? m.materials.slice(0,1000) : []) {
               if (!material || typeof material.path !== "string") continue;
               const materialPath = join(path.posix.dirname(manifestPath) === "." ? "" : path.posix.dirname(manifestPath),relative(material.path));
@@ -133,11 +149,20 @@ export async function discoverCollections(root: LibraryRoot): Promise<LibraryCol
             if (entry.kind === "style") styles.push({ id: i.id, members: [...list(m.graphics,10000), ...list(m.scenes,10000), ...list(m.instructions,10000)] });
           } catch (error) { c.issues.push(error instanceof Error ? error.message : String(error)); }
         }
+        // Portable walkthroughs have one companion scene in the same immutable collection.
+        // Keep the link even in the instruction-only scan, without loading graphic files.
+        if (!c.issues.length && /^pack-[a-f0-9]{20}-v[1-9]\d{0,5}$/.test(index.id)) {
+          const skill = c.items.find(i => i.kind === "instruction" && i.itemId === "walkthrough");
+          const scenes = index.items.filter((row: any) => row.kind === "scene");
+          if (skill && scenes.length === 1 && scenes[0].id === "demo" && scenes[0].version === skill.version)
+            skill.sceneId = c.id + ":demo";
+        }
         for (const s of styles) for (const i of c.items) if (s.members.includes(i.itemId)) i.styles.push(s.id);
       } catch (error) { c.issues.push(error instanceof Error ? error.message : String(error)); }
       collections.push(c); return true;
     }
     for (const [file,kind] of [["graphic.json","graphic"],["template.json","graphic"],["STYLE.md","style"],["SKILL.md","instruction"]] as const) {
+      if (options?.instructionsOnly && kind !== "instruction") continue;
       const name = join(directory, file);
       if (!await exists(root, name)) continue;
       try { c.items.push(item(c, kind, name, file.endsWith(".json") ? await json(root, name) : { name:c.name })); }
@@ -166,21 +191,135 @@ export async function discoverCollections(root: LibraryRoot): Promise<LibraryCol
   for (const c of collections) { if (seen.has(c.id)) { c.issues.push("Duplicate collection identity. Give each collection a unique ID."); const oldId = c.id; c.id += `:${c.path}`; for (const i of c.items) { i.collectionId=c.id; i.id=`${c.id}:${i.itemId}`; i.styles=i.styles.map(id=>id.startsWith(`${oldId}:`)?`${c.id}${id.slice(oldId.length)}`:id); } } seen.add(c.id); }
   return collections;
 }
-export async function listLibrary(workspace: string, query: { query?: string; kind?: string; styleId?: string; aspect?: string; collectionId?: string; cursor?: number; limit?: number } = {}): Promise<LibraryListing> {
+// The app supplies its own read-only skills directory, never a path from a tool request.
+// Keep it out of the user's connected folders and all writable destination grants.
+export function bundledSkills(directory: string): LibraryRoot {
+  return { id: "builtin", name: "NamiCut Essentials", path: directory };
+}
+
+// Private packs are workspace-owned. They never grant write access to a connected folder.
+export async function privatePackDirectory(workspace: string, create = false) {
+  const root = await confined(workspace, path.join(workspace, ".nami-editor"));
+  const directory = path.join(root, "packs");
+  if (create) await fs.mkdir(directory, { recursive: true });
+  if ((await fs.lstat(directory)).isSymbolicLink()) throw new Error("Private packs need a local workspace folder.");
+  return confined(root, directory);
+}
+
+export async function readableRoots(workspace: string, builtin?: LibraryRoot) {
+  const roots = await libraryRoots(workspace);
+  const local = await privatePackDirectory(workspace).catch(() => null);
+  if (local) roots.unshift({ id: "private", name: "Private packs", path: local });
+  return builtin ? [builtin, ...roots.filter(root => root.id !== builtin.id)] : roots;
+}
+
+async function catalogue(workspace: string, builtin?: LibraryRoot) {
   const roots: LibraryListing["roots"] = [], collections: LibraryCollection[] = [];
-  for (const root of await libraryRoots(workspace)) {
-    try { await available(root); if (!root.hidden) collections.push(...await discoverCollections(root)); roots.push({...root,available:true}); }
-    catch (error) { roots.push({...root,available:false,issue:`Folder unavailable. Locate it or download its files from cloud storage, then retry. ${error instanceof Error ? error.message : ""}`}); }
+  for (const root of await readableRoots(workspace, builtin)) {
+    try { await available(root); if (!root.hidden) collections.push(...await discoverCollections(root)); if (root !== builtin && root.id !== "private") roots.push({...root,available:true}); }
+    catch (error) { if (root === builtin) throw error; roots.push({...root,available:false,issue:`Folder unavailable. Locate it or download its files from cloud storage, then retry. ${error instanceof Error ? error.message : ""}`}); }
   }
   const all = collections.flatMap(c=>c.items).sort((a,b)=>kinds.indexOf(a.kind)-kinds.indexOf(b.kind)||a.name.localeCompare(b.name,undefined,{numeric:true}));
-  const search = String(query.query || "").toLocaleLowerCase();
-  const matches = all.filter(i => (!search || `${i.name} ${i.description} ${i.tags.join(" ")}`.toLocaleLowerCase().includes(search)) && (!query.kind || i.kind === query.kind) && (!query.styleId || i.id === query.styleId || i.styles.includes(query.styleId)) && (!query.aspect || i.aspect === query.aspect) && (!query.collectionId || i.collectionId === query.collectionId));
+  return { roots, collections, all };
+}
+
+/** Parts may use a short name. A pinned style stores collection/item IDs without a local root. */
+export async function resolveLibraryGraphicId(workspace: string, ref: string, styleId?: string, collectionId?: string) {
+  if (typeof ref !== "string" || !ref.trim()) throw new Error("Choose a graphic ID from editor_library_list.");
+  if (ref.includes(":")) {
+    const { item } = await resolveLibraryItem(workspace, ref);
+    if (item.kind !== "graphic") throw new Error("Choose a graphic, not a style or scene.");
+    return item.id;
+  }
+  const { all } = await catalogue(workspace);
+  const matches = all.filter(i => i.kind === "graphic" &&
+    (i.itemId === ref || i.name.toLowerCase() === ref.toLowerCase()) &&
+    (!collectionId || i.collectionId === `${i.rootId}:${collectionId}`) &&
+    (!styleId || i.styles.some(id => id === styleId || id === `${i.collectionId}:${styleId}`)));
+  if (!matches.length) throw new Error(`No matching graphic "${ref}" in this selection. Choose a full ID from editor_library_list with kind "graphic".`);
+  if (matches.length > 1) throw new Error(`Ambiguous graphic "${ref}". Choose a full ID from editor_library_list, such as ${matches.slice(0, 4).map(i => i.id).join(", ")}.`);
+  return matches[0].id;
+}
+
+// Only suggest instructions after a literal miss. Treat connected tags as data.
+function taskMatcher(search: string) {
+  const words = (s: string): string[] => s.normalize("NFKC").toLowerCase().replace(/[’']/g, "").match(/[\p{L}\p{N}]+/gu) ?? [];
+  const requests = search.split(/[.,;!?\n]|\b(?:but|instead)\b/i).map(words)
+    .filter(tokens => !tokens.some(t => /^(no|not|dont|wont|never|without|skip|avoid|preserve|leave|disable|exclude)$/.test(t)))
+    .filter(tokens => !tokens.includes("keep") || tokens.at(-1) === "visible")
+    .map(tokens => " " + tokens.join(" ") + " ");
+  return (label: string) => {
+    const phrase = words(label).join(" ");
+    if (!phrase || phrase === "skill" || phrase === "style") return false;
+    return requests.some(request => request.includes(" " + phrase + " ") ||
+      (/[a-z]{4}$/.test(phrase) && !phrase.endsWith("s") && request.includes(" " + phrase + "s ")));
+  };
+}
+
+// Enrich the listing only. A linked graphic can explain a style even if an older
+// manifest has no description. Never read a guide, project file or HTML for search.
+function describeStyles(all: LibraryItem[]) {
+  const members = new Map<string, LibraryItem[]>();
+  for (const item of all) {
+    if (item.kind !== "scene" && item.kind !== "graphic") continue;
+    for (const id of item.styles) {
+      if (!members.has(id)) members.set(id, []);
+      members.get(id)!.push(item);
+    }
+  }
+  const index = new Map<LibraryItem, string>();
+  for (const style of all) {
+    if (style.kind !== "style") continue;
+    const parts = members.get(style.id) || [];
+    const formats = new Set(parts.map(part => part.aspect).filter(Boolean));
+    if (!style.aspect && formats.size === 1) style.aspect = [...formats][0];
+    const text = [style, ...parts].map(i => [i.name, i.description, ...i.tags].join(" ")).join(" ").toLowerCase();
+    const capabilities: string[] = [];
+    if (/\b(screen recordings?|screencasts?|screen capture)\b/.test(text)) capabilities.push("screen recording");
+    if (/\b(apps?|software|product|interface|signup|dashboard)\b/.test(text) &&
+        /\b(flows?|steps?|walkthroughs?|interactions?|demos?|tutorials?)\b/.test(text))
+      capabilities.push("product walkthrough", "app demo", "software tutorial");
+    if (/\b(transitions?|wipes?)\b/.test(text)) capabilities.push("transitions");
+    if (/\b(mockups?|mock-ups?)\b/.test(text)) capabilities.push("mockups");
+    if (style.aspect) capabilities.push(style.aspect);
+    if (style.aspect === "portrait") capabilities.push("vertical");
+    if (style.aspect === "landscape") capabilities.push("horizontal", "widescreen");
+    if (capabilities.length) style.capabilities = capabilities;
+    index.set(style, [text, ...capabilities].join(" "));
+  }
+  return index;
+}
+
+export async function listLibrary(workspace: string, query: { query?: string; kind?: string; itemIds?: string[]; audio?: boolean; styleId?: string; aspect?: string; collectionId?: string; cursor?: number; limit?: number } = {}, builtin?: LibraryRoot): Promise<LibraryListing> {
+  const { roots, collections, all } = await catalogue(workspace, builtin);
+  const search = String(query.query || "").trim().toLocaleLowerCase();
+  const styleText = !query.kind || query.kind === "style" ? describeStyles(all) : new Map<LibraryItem, string>();
+  const included = Array.isArray(query.itemIds) ? new Set(query.itemIds) : undefined;
+  const scoped = all.filter(i => (!included || included.has(i.id)) &&
+    (query.audio === undefined || (i.kind === "material" && /\.(mp3|wav)$/i.test(i.path) === query.audio)) && (!query.kind || i.kind === query.kind) &&
+    (!query.styleId || i.id === query.styleId || i.styles.includes(query.styleId)) &&
+    (!query.aspect || i.aspect === query.aspect) && (!query.collectionId || i.collectionId === query.collectionId));
+  let matches = scoped.filter(i => !search || `${i.name} ${i.description} ${i.tags.join(" ")}`.toLocaleLowerCase().includes(search));
+  if (!matches.length && search && search.length <= 1000 && (!query.kind || query.kind === "style")) {
+    const words = search.match(/[\p{L}\p{N}]+/gu) || [];
+    const mentions = taskMatcher(search);
+    matches = scoped.filter(i => {
+      const text = styleText.get(i);
+      if (!text) return false;
+      return text.includes(search) || i.capabilities?.some(mentions) ||
+        (words.length > 1 && words.every(word => word.length > 1 && text.includes(word)));
+    });
+  }
+  if (!matches.length && search && search.length <= 1000 && (!query.kind || query.kind === "instruction")) {
+    const mentions = taskMatcher(search);
+    matches = scoped.filter(i => i.kind === "instruction" && (mentions(i.name) || i.tags.some(mentions)));
+  }
   const cursor = Number.isSafeInteger(query.cursor) && query.cursor! >= 0 ? query.cursor! : 0;
   const limit = Number.isSafeInteger(query.limit) ? Math.min(200,Math.max(1,query.limit!)) : 50;
   return { roots, collections:collections.map(({items,...c})=>({...c,kinds:[...new Set(items.map(i=>i.kind))]})), items:matches.slice(cursor,cursor+limit), total:matches.length, nextCursor:cursor+limit<matches.length?cursor+limit:undefined, styles:all.filter(i=>i.kind==="style").map(i=>({id:i.id,name:i.name})) };
 }
-export async function readLibraryFile(workspace: string, rootId: string, name = ""): Promise<LibraryFileResult> {
-  const root = (await libraryRoots(workspace)).find(r=>r.id===rootId);
+export async function readLibraryFile(workspace: string, rootId: string, name = "", builtin?: LibraryRoot): Promise<LibraryFileResult> {
+  const root = (await readableRoots(workspace, builtin)).find(r=>r.id===rootId);
   if (!root) throw new Error("Connect this folder before opening its files");
   const file = await safe(root,name), stat = await fs.stat(file);
   if (stat.isDirectory()) {
@@ -205,14 +344,23 @@ export async function readLibraryFile(workspace: string, rootId: string, name = 
 }
 
 /** Resolve against today's approved connections; a renderer item ID is not a path grant. */
-export async function resolveLibraryItem(workspace: string, id: string) {
+export async function resolveLibraryItem(workspace: string, id: string, builtin?: LibraryRoot) {
+  return (await libraryResolver(workspace, id, builtin))(id);
+}
+
+// Resolve a complete style against a single discovery of the approved root.
+export async function libraryResolver(workspace: string, id: string, builtin?: LibraryRoot) {
   if (typeof id !== "string") throw new Error("Choose a library item");
-  const root=(await libraryRoots(workspace)).find(r=>id.startsWith(`${r.id}:`) && !r.hidden);
+  const root=(await readableRoots(workspace, builtin)).find(r=>id.startsWith(`${r.id}:`) && !r.hidden);
   if (!root) throw new Error("Reconnect this folder to use its items");
-  const collections=await discoverCollections(root),collection=collections.find(c=>c.items.some(i=>i.id===id));
-  const item=collection?.items.find(i=>i.id===id);
-  if (!item) throw new Error("Library item changed or is no longer available. Refresh the library.");
-  const index=collection&&await exists(root,join(collection.path,"collection.json"))?await json(root,join(collection.path,"collection.json"),4_000_000):null;
-  const provenance={...attribution(index?.provenance),...item.provenance};
-  return {item:Object.keys(provenance).length?{...item,provenance}:item,root,file:await safe(root,item.path),provenance};
+  const collections = await discoverCollections(root);
+  return async (id: string) => {
+    const collection = collections.find(c => c.items.some(i => i.id === id));
+    const item = collection?.items.find(i => i.id === id);
+    if (!collection || !item) throw new Error("Library item changed or is no longer available. Refresh the library.");
+    const file = join(collection.path, "collection.json");
+    const index = await exists(root, file) ? await json(root, file, 4_000_000) : null;
+    const provenance = { ...attribution(index?.provenance), ...item.provenance };
+    return { item: Object.keys(provenance).length ? { ...item, provenance } : item, root, file: await safe(root, item.path), provenance };
+  };
 }

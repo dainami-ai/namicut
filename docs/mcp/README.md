@@ -19,11 +19,11 @@ needs separate permission and a browser provider to record a page.
 - **Viewer** has 9 tools to inspect a project, its words, frames and sound.
 - **Editor** has 16 tools including timeline edits, captions, teams, Page
   reads, Part proposals and undo of its own or its current team's work.
-- **Full access** has 51 tools on selected projects. It adds imports, source
+- **Full access** has 52 tools on selected projects. It adds imports, source
   search, graphics, Page writes, review, local drafts and exports. Giving this
   role access to all projects adds project creation. Sharing connected styles
-  and instructions adds four tools. Allowing publishing requests adds five.
-  With all three options the catalogue contains 61 tools.
+  and instructions adds seven tools. Allowing publishing requests adds five.
+  With all three options the catalogue contains 65 tools.
 
 Existing Full approvals gain local transcription, dialogue processing,
 reference analysis, visual checks and quality review within the approved

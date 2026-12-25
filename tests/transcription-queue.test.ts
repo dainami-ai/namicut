@@ -1,3 +1,5 @@
+import { FirstCutService } from "../apps/desktop/first-cut-service";
+import type { ProjectStore } from "../packages/project-core/store";
 import test from "node:test";
 import { operationScope, checkOperation } from "../packages/project-core/operation-scope";
 import assert from "node:assert/strict";
@@ -285,6 +287,14 @@ test("excluded speech and existing words follow processed audio through multiple
   assert.equal((await q.enqueue(p.id,["leveled","take"],{owner:"agent",onlyMissing:true})).queued,1);
   await q.waitFor(p.id,"take",()=>{});
   assert.equal((await q.enqueue(p.id,["voice"],{owner:"agent",onlyMissing:true})).queued,0);
+  const svc = new FirstCutService({ ffmpeg: "", emit() {}, speech: {
+    queue: q, preferences: async () => ({ model: "small", language: "en" }),
+  } });
+  for (const action of ["status", "prepare"] as const) {
+    const result = await svc.prepare(store as unknown as ProjectStore, { action, assetId: "leveled" }, "agent");
+    assert.equal(result.assetId, "leveled");
+    assert.equal(result.status, "ready");
+  }
   assert.equal(commits.length,1);
 });
 
@@ -326,4 +336,57 @@ test("missing local speech tools stop new work before the worker starts", async 
   await assert.rejects(queue.enqueue(p.id, ["recording"]), /import timed text/);
   p.transcript.push({ assetId:"recording", id:"word", start:0, end:500_000, text:"Ready" });
   assert.equal((await queue.enqueue(p.id, ["recording"], {onlyMissing:true})).queued, 0);
+});
+
+test("First Cut joins one local transcription, preserves corrections and never queues on preview", async () => {
+  const project = createProject("No words yet");
+  const assetId = "film";
+  project.assets.push({ id: assetId, name: "film.mov", kind: "video", path: "media/film.mov", duration: 5_000_000, hasAudio: true });
+  const { store, commits } = makeStore(project);
+  const view = store as unknown as ProjectStore;
+  let installed = false;
+  let finish!: () => void;
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  let jobs = 0;
+  const queue = new TranscriptionQueue({
+    viewFor: async () => view,
+    resolveModel: async () => installed ? "small" : null,
+    emit: () => {},
+    transcribe: async (_file, model, _cache, _notify, options) => {
+      jobs++;
+      assert.equal(model, "small");
+      assert.equal(options.language, "en");
+      await gate;
+      return { words: [{ text: "Testing", start: 0.2, end: 0.6 }] };
+    },
+  });
+  const svc = new FirstCutService({ ffmpeg: "", emit: () => {},
+    speech: { queue, preferences: async () => ({ model: "small", language: "en" }) } });
+  const prepare = (owner = "one") => svc.prepare(view, { assetId, action: "prepare" }, owner);
+  const status = (owner = "one") => svc.prepare(view, { assetId, action: "status" }, owner);
+  await assert.rejects(svc.plan(view, { assetId }), /prepare/);
+  await assert.rejects(prepare(), /model/);
+  assert.equal(jobs, 0);
+  installed = true;
+  assert.equal((await prepare()).status, "transcribing");
+  assert.equal((await prepare()).status, "transcribing");
+  assert.equal((await status()).status, "transcribing");
+  await assert.rejects(status("two"), /No transcript/);
+  assert.equal((await prepare("two")).status, "transcribing");
+  queue.detach("one");
+  await assert.rejects(status(), /No transcript/);
+  assert.equal((await status("two")).status, "transcribing");
+  assert.equal(commits.length, 0);
+  finish();
+  await queue.waitFor(project.id, assetId, () => {});
+  assert.equal((await status()).status, "ready");
+  assert.equal(commits.length, 1);
+  await store.commit({ type: "wordText", id: store.project.transcript[0].id, text: "Corrected" }, store.project.revision);
+  assert.equal((await prepare()).status, "ready");
+  assert.equal(store.project.transcript[0].text, "Corrected");
+  assert.equal(jobs, 1);
+  const silent = { ...project.assets[0], id: "silent", speech: quiet };
+  store.project.assets.push(silent);
+  await assert.rejects(svc.prepare(view, { assetId: silent.id, action: "prepare" }), /No speech/);
+  assert.equal(jobs, 1);
 });

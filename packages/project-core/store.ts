@@ -56,6 +56,21 @@ export async function atomic(file: string, data: unknown, beforeReplace?: () => 
     throw error;
   }
 }
+/** Publish a staged directory without replacing an existing library item. */
+export async function publishNewDirectory(stage: string, target: string) {
+  // Windows refuses to rename a directory onto even an empty directory.
+  // POSIX can replace an empty one, so first reserve the name exclusively.
+  if (process.platform === "win32") return fs.rename(stage, target);
+  await fs.mkdir(target);
+  try {
+    await fs.rename(stage, target);
+  } catch (error) {
+    // Remove only the empty reservation, never files another writer added.
+    await fs.rmdir(target).catch(() => {});
+    throw error;
+  }
+}
+
 // Recheck the live permission after flushing the temporary file. Once a
 // project is replaced, completing its recovery journal must still be allowed.
 export function saveDocument(file: string, data: unknown) {
