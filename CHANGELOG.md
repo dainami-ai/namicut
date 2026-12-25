@@ -4,6 +4,17 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.14.0 — 2026-12-25 — Smoother playback and a smaller Mac app
+
+1. More accurate scrubbing and frame previews.
+2. Smoother camera playback alongside screen recordings.
+3. Fixed short camera gaps at the start of recordings.
+4. Reliable wallpaper selection in recording layouts and the editor.
+5. Smaller app download with on-demand wallpapers and storage controls.
+6. Improved background removal and editable motion tracking.
+
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.14.0)
+
 ## 0.13.0 — 2026-12-25 — Agent project handoff
 
 1. Choose which projects each agent can access before it starts.
