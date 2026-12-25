@@ -261,3 +261,25 @@ test("first cut service: plans, applies one undo step per section, writes Page r
     await rm(ws, { recursive: true, force: true });
   }
 });
+
+test("First Cut uses the film by default, respects an explicit mic and isolates the comparison policy", async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "first-cut-target-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const project = createProject();
+  for (const id of ["film", "mic"]) {
+    project.assets.push({ id, name: id, path: id, kind: id === "mic" ? "audio" : "video", hasAudio: true, duration: S });
+    project.transcript.push({ id, assetId: id, start: 0, end: S, text: id });
+  }
+  project.clips.push({ id: "voice", trackId: "microphone", assetId: "mic", name: "External mic", muted: false, volume: 1,
+    start: 0, in: 0, duration: S, rect: { x: 0, y: 0, width: 1, height: 1 }, fit: "contain" });
+  project.takes.push({ id: "pair", name: "Interview", assetIds: ["film", "mic"] });
+  const { updateMaterials } = await import("../packages/project-core/materials");
+  await updateMaterials(directory, [{ op: "film", assetId: "film" }]);
+  const view = { directory, project } as ProjectStore;
+  const service = (compareLibraryPolicy = false) => new FirstCutService({ ffmpeg: "", emit() {}, compareLibraryPolicy });
+  assert.equal((await service().prepare(view, { action: "prepare" })).assetId, "film");
+  assert.equal((await service().prepare(view, { action: "status", assetId: "mic" })).assetId, "mic");
+  assert.equal((await service(true).prepare(view, { action: "prepare" })).assetId, "mic");
+  project.assets.find(a => a.id === "film")!.hasAudio = false;
+  assert.equal((await service().prepare(view, { action: "prepare" })).assetId, "mic");
+});

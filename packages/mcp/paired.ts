@@ -1,5 +1,5 @@
 import { schema, string, number, TOOLS, TOOL_METHODS } from "./tools";
-import { permitsMethod, type ToolAccess } from "./roles";
+import { canCreate, permitsMethod, type ToolAccess } from "./roles";
 import { describeTool } from "./contract";
 import { editCommands } from "./permissions";
 import path from "node:path";
@@ -44,6 +44,8 @@ const partInputs: Record<string, ReturnType<typeof schema>> = {
   }, ["revision", "partsVersion", "partId"]),
 };
 
+const trimExample = 'To trim a title to two seconds use command: {"type":"patch","id":"<clip ID>","value":{"duration":2000000}}. Use the clip ID from editor_state and put revision beside command.';
+
 export const pairedTools = TOOLS.map(t => ({
   ...t, description: restrictedDescription(t.name) || t.description,
   inputSchema: partInputs[t.name] ?? t.inputSchema,
@@ -51,21 +53,32 @@ export const pairedTools = TOOLS.map(t => ({
 
 export const teamGuide = "For parallel work on one video, the lead calls editor_team once. Helpers using the same approved setup open that video and join with editor_focus {team: code, name, start, end}. Use a separate session per helper. If sharing one connector, keep one lead and use distinct part IDs for proposals. Without direct access, return suggestions to the lead. Read editor_page_read and editor_parts_read. Use editor_parts_write with the current version for project asset picks. Only the lead calls editor_part_place with partId, partsVersion and revision. Re-read on conflicts before deciding what still applies. Team changes can be undone by receipt. Never pass credentials in a brief.";
 
+function previewInputs(tool: typeof pairedTools[number], full: boolean, library: boolean) {
+  const properties: Record<string, unknown> = { ...tool.inputSchema.properties };
+  if (!full) for (const field of ["graphicStyle", "story"]) delete properties[field];
+  if (!library) for (const field of ["graphic", "walkthrough"]) delete properties[field];
+  const description = full ? "Preview frames, sound or video in microseconds. Review graphicStyle separately at its current revision." +
+    (library ? " Preview a Library graphic or walkthrough before applying." : "") : tool.description;
+  return { ...tool, description, inputSchema: { ...tool.inputSchema, properties } };
+}
+
 export function scopedTools(access: ToolAccess) {
   return pairedTools.filter(t => permitsMethod(access, TOOL_METHODS[t.name])).map(t => {
     if (access.role !== "full") {
-      if (TOOL_METHODS[t.name] === "state") return { ...t, inputSchema: schema({ projectId: string }),
+      if (TOOL_METHODS[t.name] === "agentPreview") return previewInputs(t, false, false);
+      if (TOOL_METHODS[t.name] === "state") return { ...t, inputSchema: schema({ projectId: string, includeHandoff: {type:"boolean"} }),
         description: access.role === "editor" ? "Read clips and zoom IDs. Use zoomUpdate with id and value to revise an existing zoom." : t.description };
       return t;
     }
     switch (TOOL_METHODS[t.name]) {
-      case "state": return { ...t, description: "Read the current timeline. For editable IDs and safe settings, send detail with the current revision and clipIds or zero-based captionOffset and gradeOffset. Each page has up to 50 entries. Send demo {action,revision,...} alone for browser preflight, actions, focus, pace and replace plans.",
-        inputSchema: schema({ ...t.inputSchema.properties, detail: schema({
+      case "create": return { ...t, description: "Create and pin a video. Choose a unique requestId for each new video. Retry with the same name and requestId across sessions on this approval. Set width, height and fps afterwards with the canvas command. Does not change the user's screen." };
+      case "state": return { ...t, description: "Read the current timeline. Use includeHandoff:true for the shared note and its version. For editable IDs and safe settings, send detail with the current revision and clipIds or zero-based captionOffset and gradeOffset. Each page has up to 50 entries. Send demo {action,revision,...} alone for browser preflight, actions, focus, pace and replace plans.",
+        inputSchema: schema({ ...t.inputSchema.properties, includeHandoff:{type:"boolean"}, detail: schema({
           revision: number, clipIds: { type: "array", items: string, minItems: 1, maxItems: 8 },
           captionOffset: { ...number, minimum: 0 }, gradeOffset: { ...number, minimum: 0 },
         }, ["revision"]) }) };
-      case "agentPreview": return { ...t, description: "Preview frames, sound or a saved video range in microseconds." };
-      case "edit": return { ...t, description: "Edit the approved project with its current revision. See editor_discover for commands. Try {type:pictureFix,clipIds:[id],referenceAssetId:id} or {type:gradeApply,gradeId:id,clipIds:[id],strength:0.7}. Save grades within this project only." };
+      case "agentPreview": return previewInputs(t, true, !!access.library);
+      case "edit": return { ...t, description: "Edit the approved project with its current revision. " + trimExample + " See editor_discover for commands. Try {type:pictureFix,clipIds:[id],referenceAssetId:id} or {type:gradeApply,gradeId:id,clipIds:[id],strength:0.7}. Save grades within this project only." };
       case "import": return { ...t, description: "Copy from source/clip.mp4 or the project's media folder. Set start in microseconds to place a clip. Linked imports are disabled. For a browser demo use one video and browser {id,eventsFile?,insert?} without start or trackId. See editor_guide topic browser-demos." };
       case "export": return { ...t, description: "Render to the approved project's exports folder. Returns job ID and filename. Supply its current revision and projectId." };
       case "exportSubmit": return { ...t, description: "Queue a render in the project's exports folder. Use the returned id with editor_export_status." };
@@ -86,6 +99,7 @@ export function scopedTools(access: ToolAccess) {
 
 export function pairedExample(name: string) {
   const { example } = describeTool(name);
+  if (name === "editor_edit") return { revision: 1, command: { type: "patch", id: "clip-id", value: { duration: 2000000 } } };
   if (TOOL_METHODS[name] === "partPlace") return { ...example, partsVersion: 1 };
   return JSON.parse(JSON.stringify(example, (_, v) =>
     typeof v === "string" && v.startsWith("approved/") ? "source/" + v.slice(9) : v));
@@ -98,16 +112,18 @@ export function accessHelp(access: ToolAccess) {
     ...(full ? { production: [
       "For browser demos use editor_import with browser, editor_state with demo and editor_edit with the returned command. See editor_guide topic browser-demos. Browser access is separate.",
       ...(access.folder ? ["source/ starts at the approved folder. Include subfolders. Check an exact recording via editor_state demo {action:'preflight',revision,file,eventsFile?} for the import alias and decoded size."] : []),
+      "For speech cleanup read editor_guide topic first-cut. Plan with editor_first_cut before applying.",
+      ...(access.library ? ["Use editor_library_get with projectId for pinned members. Use editor_graphic_add for Library graphics. Paired Part placement accepts picks and layout only."] : []),
       "Start editor_transcribe with installed models and read editor_transcript_range once ready.",
       "Compare editor_process_audio with action auto and compareOnly true before creating and applying a voice with audioApply.",
       "Use editor_reference and editor_visual_check before grading. Check the timeline and completed result.exportId with editor_quality.",
       "Read editor_state with detail {revision,clipIds,gradeOffset:0,captionOffset:0} to revise effects or captions by ID."
     ], inputs: ["media/", "page-files/", "exports/", ...(access.folder ? ["source/"] : [])] } : {}),
     choices: [
-      ...(access.role === "viewer" ? ["Editor enables timeline editing and teams."] : []),
-      ...(!full ? ["Full access enables local production and export."] : [
+      ...(access.role === "viewer" ? ["Timeline only enables editing and teams."] : []),
+      ...(!full ? ["Editor enables local production and export."] : [
         ...(!access.folder ? ["Share a source folder to import outside the project."] : []),
-        ...(access.projects !== "workspace" ? ["Create a video in NamiCut or approve all projects to enable editor_create."] : []),
+        ...(!canCreate(access) ? ["Allow new projects in Agent connections to enable editor_create."] : []),
         ...(!access.library ? ["Enable connected styles and instructions to use the library."] : []),
         ...(!access.posting ? ["Publishing requests are off."] : []),
       ]),
@@ -129,6 +145,6 @@ export function restrictedDescription(name: string) {
     case "editor_parts_read": return "Read the current parts version, part ranges, status, project asset IDs and picks.";
     case "editor_parts_write": return "Propose or update a named part using an explicit id, project asset picks and current version. Refresh parts on conflict.";
     case "editor_part_place": return "Team lead only. Place saved project picks or a layout using revision and partsVersion. Returns one undo receipt.";
-    case "editor_edit": return "Apply a timeline edit with the current revision. Use rename, split, cutRange, cutWords, wordText, patch, speed, caption, canvas or a supported batch. No file operations.";
+    case "editor_edit": return "Apply a timeline edit with the current revision. Use rename, split, cutRange, cutWords, wordText, patch, speed, caption, canvas or a supported batch. No file operations. " + trimExample;
   }
 }

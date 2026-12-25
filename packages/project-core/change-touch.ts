@@ -80,6 +80,7 @@ export function touches(before: Project, after: Project, exactMoves = false): To
   const spans: Span[] = [];
   const slid: { kind: string; a: Item; b: Item }[] = [];
   let wholeVideo = false;
+  let clipBoundaryChanged = false;
   const b = before as any, f = after as any;
   for (const key of new Set([...Object.keys(b), ...Object.keys(f)])) {
     if (IGNORED.has(key)) continue;
@@ -104,12 +105,14 @@ export function touches(before: Project, after: Project, exactMoves = false): To
     for (const [id, a] of x) {
       const n = y.get(id);
       if (!n) {
+        if (key === "clips") clipBoundaryChanged = true;
         objects.push({ kind, id });
         const s = span(key, a);
         if (s) spans.push(s);
         continue;
       }
       if (a === n) continue;
+      if (key === "clips" && (a.in !== n.in || a.duration !== n.duration)) clipBoundaryChanged = true;
       const sa = JSON.stringify(a), sb = JSON.stringify(n);
       if (sa === sb) continue;
       if (onlySlid(key, a, n)) slid.push({ kind: key, a, b: n });
@@ -121,15 +124,15 @@ export function touches(before: Project, after: Project, exactMoves = false): To
     }
     for (const [id, n] of y) {
       if (x.has(id)) continue;
+      if (key === "clips") clipBoundaryChanged = true;
       objects.push({ kind, id });
       const s = span(key, n);
       if (s) spans.push(s);
     }
   }
-  // Items that only moved count as a ripple when something else really changed (a cut or an insert).
-  // A move on its own (dragging one clip) is a real change to that clip.
+  // Property edits alongside explicit moves are not ripple cuts.
   let ripple: Touches["ripple"];
-  if (!exactMoves && slid.length && objects.some((o) => o.kind !== "setting")) {
+  if (!exactMoves && slid.length && (clipBoundaryChanged || objects.some(o => o.kind === "removedMedia"))) {
     let at = Infinity, last = slid[0];
     for (const s of slid) {
       const field = TIMED[s.kind];
@@ -221,6 +224,7 @@ export const newChangeId = () => "c_" + globalThis.crypto.randomUUID().replace(/
 
 const USER_SUMMARIES: Record<string, string> = {
   guidanceSelect: "Selected project style",
+  applyWalkthrough: "Applied a walkthrough",
   rename: "Renamed the video",
   split: "Split a clip",
   cutWords: "Cut words",
@@ -233,6 +237,7 @@ const USER_SUMMARIES: Record<string, string> = {
   insert: "Added a clip",
   import: "Imported media",
   motion: "Added a graphic",
+  graphicStyle: "Restyled matching graphics",
   motionUpdate: "Changed a graphic",
   motionSourceUpdate: "Updated a graphic's source",
   captions: "Made captions",
@@ -311,6 +316,8 @@ export class ChangedError extends Error {
  */
 export function rebase(project: Project, receipts: Receipt[], command: Command, revision: number, now = Date.now()): number {
   if (!Number.isInteger(revision) || revision >= project.revision) return revision;
+  if (command.type === "graphicStyle") throw new Error("Project changed. Check graphic matches again.");
+  if (command.type === "applyWalkthrough") throw new Error("Project changed. Review the walkthrough cues again.");
   const since = receipts.filter((r) => r.revision > revision && r.revision <= project.revision);
   if (since.length !== project.revision - revision || new Set(since.map((r) => r.revision)).size !== since.length)
     throw new Error(`Project changed: expected revision ${revision}, current ${project.revision}. Read it again before editing.`);

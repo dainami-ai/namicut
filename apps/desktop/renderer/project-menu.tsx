@@ -6,6 +6,7 @@ import "./project-menu.css";
 /** One stroke icon set for project actions (1.8 stroke, drawn at 15 px). */
 export function ActionIcon({ name, size = 15 }: { name: string; size?: number }) {
   const paths: Record<string, React.ReactNode> = {
+    share: <><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1q0-5 7-5t7 5v1M19 7v6M16 10h6"/></>,
     pencil: <path d="M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4" />,
     folder: <path d="M3 7V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />,
     archive: <><rect x="3" y="4" width="18" height="5" rx="1.5" /><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4" /></>,
@@ -121,6 +122,9 @@ export function ProjectMenu({
       <button role="menuitem" disabled={busy} onClick={act(() => void send("projectAction", { type: "reveal", id: project.id }))}>
         <ActionIcon name="folder" /><span>Show in Finder</span>
       </button>
+      {!archived && <button role="menuitem" disabled={off} onClick={act(()=>{window.dispatchEvent(new CustomEvent("namicut-share",{detail:{id:project.id,name:project.name}}))})}>
+        <ActionIcon name="share"/><span>Share with agents</span>
+      </button>}
       {extra}
       <hr />
       {!archived && (

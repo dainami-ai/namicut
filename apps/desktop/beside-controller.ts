@@ -22,8 +22,8 @@ export type BesideDeps = {
   saveLayout: (layout: BesideLayout & { onlyNami?: boolean }) => Promise<void>;
   normalMinimum: { w: number; h: number };
 };
-export type Target = { sessionId: string; client: string; video: string; connectorPid?: number; others?: { client: string; video: string }[] };
-type State = { sessionId: string; client: string; video: string; host: HostApp; label: string; mode: BesideMode; movedAgent: boolean };
+export type Target = { library?: boolean; sessionId: string; client: string; video: string; connectorPid?: number; others?: { client: string; video: string }[] };
+type State = { library?: boolean; sessionId: string; client: string; video: string; host: HostApp; label: string; mode: BesideMode; movedAgent: boolean };
 
 const toRect = (b: { x: number; y: number; width: number; height: number }): Rect => ({ x: b.x, y: b.y, w: b.width, h: b.height });
 
@@ -59,7 +59,7 @@ export class BesideController {
     const minAgentW = s ? this.agentMin.get(s.host.bundleId || String(s.host.pid)) : undefined;
     const blocked = s && win && !win.isDestroyed() ? blockedRatios(this.d.workAreaFor(toRect(win.getBounds())), minAgentW) : [];
     return {
-      active: !!s, sessionId: s?.sessionId ?? "", host: s?.label ?? "", client: s?.client ?? "", mode: s?.mode ?? "",
+      active: !!s, library: !!s?.library, sessionId: s?.sessionId ?? "", host: s?.label ?? "", client: s?.client ?? "", mode: s?.mode ?? "",
       movedAgent: s?.movedAgent ?? false, blocked: [...blocked], minAgentW: minAgentW ?? 0, hostVisible: !!s && this.hostVisible, ratio: this.layout.ratio, side: this.layout.side,
       trusted: this.d.trusted(false), onlyNami: this.onlyNami,
       ask: this.ask ? { host: this.ask.label, client: this.ask.client, video: this.ask.video } : null,
@@ -136,7 +136,7 @@ export class BesideController {
     }
     if (!this.origin) this.origin = { nami: namiNow, agents: new Map() };
     if (move && agentFrame && !this.origin.agents.has(t.host.pid)) this.origin.agents.set(t.host.pid, agentFrame);
-    this.state = { sessionId: t.sessionId, client: t.client, video: t.video, host: t.host, label: t.label, mode, movedAgent: move };
+    this.state = { library: t.library, sessionId: t.sessionId, client: t.client, video: t.video, host: t.host, label: t.label, mode, movedAgent: move };
     this.hostVisible = true;
     this.misses = 0;
     await this.arrange(agentFrame ?? namiNow);

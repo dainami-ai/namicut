@@ -20,7 +20,7 @@ import { hasMedia, postFacts, readTimelineEdited } from "./project-stage";
 import { PendingHistory, prepareChange, finishChange, recoverChange, markTakeover, readChangeValues, readChanges, recordTakeover, savedReceipts, savedTakeovers } from "./change-log";
 import { RECEIPT_LIMIT, changeSummary, newChangeId, rebase, touchedValues, touches, type ChangeOwner, type Receipt } from "./change-touch";
 import { UndoBlocked, ownerAfter, takeBack, undoRight, type ChangeValues, type Takeover, type UndoActor } from "./selective-undo";
-import { constants, promises as fs, renameSync } from "node:fs";
+import { constants, promises as fs, linkSync, renameSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -36,6 +36,13 @@ import {
   upgradeProject,
   migrateLaneRoles,
 } from "./index";
+type ReserveProject = (id: string, digest: string) => Promise<void>;
+function newProjectDirectory(root: string, name: string, id: string) {
+  const slug = name.normalize("NFKD").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "video";
+  return path.join(root, "NamiCut Projects", `${slug}--${id.slice(0, 8)}`);
+}
+const fingerprint = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+
 export async function atomic(file: string, data: unknown, beforeReplace?: () => void) {
   await fs.mkdir(path.dirname(file), { recursive: true });
   const tmp = file + "." + uid() + ".tmp";
@@ -56,6 +63,21 @@ export async function atomic(file: string, data: unknown, beforeReplace?: () => 
     throw error;
   }
 }
+/** Publish a staged directory without replacing an existing library item. */
+export async function publishNewDirectory(stage: string, target: string) {
+  // Windows refuses to rename a directory onto even an empty directory.
+  // POSIX can replace an empty one, so first reserve the name exclusively.
+  if (process.platform === "win32") return fs.rename(stage, target);
+  await fs.mkdir(target);
+  try {
+    await fs.rename(stage, target);
+  } catch (error) {
+    // Remove only the empty reservation, never files another writer added.
+    await fs.rmdir(target).catch(() => {});
+    throw error;
+  }
+}
+
 // Recheck the live permission after flushing the temporary file. Once a
 // project is replaced, completing its recovery journal must still be allowed.
 export function saveDocument(file: string, data: unknown) {
@@ -847,9 +869,34 @@ export class ProjectStore {
     await bound.open(projectId);
     return bound;
   }
+  /** Finish an interrupted first save only when the original staged bytes remain. */
+  async resumeCreation(name: string, id: string, digest: string) {
+    await this.ws.exclusive(async () => {
+      const root = this.ws.root;
+      if (!root || !/^[a-f0-9-]{36}$/.test(id)) throw new Error("Invalid reservation");
+      const d = newProjectDirectory(root, name, id);
+      const stage = path.join(d, ".pending-" + id);
+      const info = await fs.lstat(stage).catch((e: NodeJS.ErrnoException) => {
+        if (e.code !== "ENOENT") throw e;
+      });
+      if (!info) return; // Already published. Load by ID, including after a move.
+      if (!info.isFile() || await confined(root, stage) !== stage ||
+          fingerprint(await fs.readFile(stage)) !== digest) throw new Error("Project reservation changed");
+      const target = path.join(d, "project.nami.json");
+      const published = await fs.lstat(target).catch((e: NodeJS.ErrnoException) => {
+        if (e.code !== "ENOENT") throw e;
+      });
+      checkOperation();
+      // Publish exclusively. Another interruption after link only leaves a
+      // second name for the same document, which the next retry can unlink.
+      if (!published) linkSync(stage, target);
+      else if (published.dev !== info.dev || published.ino !== info.ino) throw new Error("Project already exists");
+      unlinkSync(stage);
+    });
+  }
   /** Creates a project without showing it and returns a store bound to it. */
-  async createHidden(name: string, meta: ChangeMeta | undefined = this.meta) {
-    const created = await new ProjectStore(this.ws, "\0hidden").create(name);
+  async createHidden(name: string, meta: ChangeMeta | undefined = this.meta, reserve?: ReserveProject) {
+    const created = await new ProjectStore(this.ws, "\0hidden").create(name, reserve);
     return this.view(created!.id, meta);
   }
   exclusive<T>(fn: () => Promise<T>): Promise<T> {
@@ -1008,7 +1055,7 @@ export class ProjectStore {
     this.ws.trim(this.keep);
     this.ws.onChange();
   }
-  async create(name: string) {
+  async create(name: string, reserve?: ReserveProject) {
     const session = await this.ws.exclusive(async () => {
       const root = this.ws.root;
       if (!root) throw new Error("Choose a workspace folder first");
@@ -1019,13 +1066,7 @@ export class ProjectStore {
       const p = createProject(name);
       // New projects use computed layouts (Screen + camera by default).
       p.layoutStyle = { auto: true };
-      const slug =
-        name
-          .normalize("NFKD")
-          .replace(/[^a-zA-Z0-9_-]+/g, "-")
-          .replace(/^-|-$/g, "")
-          .slice(0, 60) || "video";
-      const d = path.join(root, "NamiCut Projects", `${slug}--${p.id.slice(0, 8)}`);
+      const d = newProjectDirectory(root, name, p.id);
       await fs.mkdir(d); // Never merge into an existing folder.
       await confined(root, d);
       await fs.mkdir(path.join(d, "media"), { recursive: true });
@@ -1033,8 +1074,19 @@ export class ProjectStore {
       await fs.mkdir(path.join(d, "exports"), { recursive: true });
       // The app adds its default background (copied into the project) before the first save.
       await newProjectSetup?.(d, p);
-      checkOperation();
-      await saveDocument(path.join(d, "project.nami.json"), p);
+      const target = path.join(d, "project.nami.json");
+      if (reserve) {
+        // Flush the complete initial document before recording a retry receipt.
+        // Only the final rename makes it discoverable as a project.
+        const stage = path.join(d, ".pending-" + p.id);
+        await saveDocument(stage, p);
+        await reserve(p.id, fingerprint(Buffer.from(JSON.stringify(p, null, 2))));
+        checkOperation();
+        renameSync(stage, target);
+      } else {
+        checkOperation();
+        await saveDocument(target, p);
+      }
       await registerLocation(root, p.id, d);
       const session = new ProjectSession(this.ws, d, p);
       this.ws.sessions.set(p.id, session);

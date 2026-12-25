@@ -3,15 +3,23 @@
 export const roles = ["viewer", "editor", "full"] as const;
 export type AgentRole = typeof roles[number];
 export const isRole = (role: unknown): role is AgentRole => roles.some(r => r === role);
-export type AccessOptions = { folder?: string; library?: boolean; posting?: boolean };
+export type ProjectRule = { id: string; role: AgentRole | "none"; created?: boolean };
+export type AccessOptions = {
+  createProjects?: boolean;
+  rules?: readonly ProjectRule[];
+  policyVersion?: number;
+  folder?: string; library?: boolean; posting?: boolean;
+};
 
 export const methodRoles = {
+  requestAccess: "viewer", handoffUpdate: "full",
   discover: "viewer", guide: "viewer", projects: "viewer", open: "viewer", state: "viewer",
   transcriptRange: "viewer", inspectFrame: "viewer", agentPreview: "viewer", history: "viewer",
   edit: "editor", team: "editor", focus: "editor", pageRead: "editor", partsRead: "editor",
   partsWrite: "editor", partPlace: "editor",
   agentTranscription: "full", processAudio: "full", reference: "full", quality: "full", visualCheck: "full",
   create: "workspace", import: "full", materialsImport: "full", transcriptImport: "full", replaceMedia: "full",
+  showStyles: "library", privatePack: "library", libraryGraphicAdd: "library", graphicMatches: "full",
   libraryList: "library", libraryItem: "library", projectContext: "full", selectGuidance: "library", stylePrefs: "library",
   reviewPacket: "full", reviewImage: "full", reviewResult: "full", reviewReport: "full",
   sourceFrames: "full", sourceSearch: "full", firstCut: "full", pageWrite: "full",
@@ -28,9 +36,31 @@ export function permitsMethod(access: ToolAccess, method: string) {
   switch (methodRoles[method as keyof typeof methodRoles]) {
     case "viewer": return true;
     case "editor": return access.role !== "viewer";
-    case "workspace": return access.role === "full" && access.projects === "workspace";
+    case "workspace": return canCreate(access);
     case "library": return access.role === "full" && access.library === true;
     case "posting": return access.role === "full" && access.posting === true;
     case "full": return access.role === "full";
   }
+}
+
+// Per-project exceptions override both the default role and workspace-wide access.
+export function projectRole(access: ToolAccess, id: string): AgentRole | undefined {
+  if (!id) return;
+  const rule = access.rules?.find(r => r.id === id);
+  if (rule) return rule.role === "none" ? undefined : rule.role;
+  if (access.projects === "workspace" || access.projects.includes(id)) return access.role;
+}
+
+export function canCreate(access: ToolAccess) {
+  return access.role === "full" && (access.createProjects ?? access.projects === "workspace");
+}
+
+export function resolvedAccess<T extends ToolAccess>(access: T, id?: string): T {
+  let role = id ? projectRole(access, id) ?? "viewer" : access.role;
+  if (!id && access.rules) {
+    for (const rule of access.rules) {
+      if (rule.role === "full" || (role === "viewer" && rule.role === "editor")) role = rule.role;
+    }
+  }
+  return { ...access, role, createProjects: canCreate(access) };
 }

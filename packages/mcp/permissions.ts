@@ -1,4 +1,4 @@
-import { isRole, permitsMethod, type ToolAccess } from "./roles";
+import { projectRole, canCreate, isRole, permitsMethod, type ToolAccess } from "./roles";
 import type { BatchableCommand, Command } from "../project-core/index";
 import { TOOL_METHODS } from "./tools";
 import { ToolFailure } from "./failures";
@@ -50,7 +50,7 @@ const productionBatch = new Set<string>([
   "caption", "effectAdd", "adjustAdd", "effectUpdate", "effectRemove", "maskAdd", "maskUpdate", "maskRemove", "restoreMedia",
 ] satisfies BatchableCommand["type"][]);
 const productionSingle = new Set<string>([
-  "gradeApply", "gradeRemove", "gradeSave", "speedRamp", "audioApply",
+  "graphicStyle", "gradeApply", "gradeRemove", "gradeSave", "speedRamp", "audioApply",
   "background", "lookSave", "lookApply", "layoutBackgroundReset", "layoutStyle", "layoutApplyAll",
   "zoomApplyAll", "screenLook", "separateAudio", "link", "overlayTrack", "comment", "resolve",
   "scene", "moveScene", "sceneRemove", "useTake", "takeRename", "takeArchive", "moveTake", "takeEditReset",
@@ -82,7 +82,14 @@ function checkOps(ops: unknown, allowed: string[]) {
   for (const op of ops) if (!object(op) || !allowed.includes(id(op.op))) denied();
 }
 
+export function writesStylePrefs(a: Args) {
+  return a.add !== undefined ||
+    (object(a.graphics) && a.graphics.action !== "read") ||
+    (object(a.feedback) && !["read", "assess"].includes(String(a.feedback.action)));
+}
+
 const rules: Record<string, Rule> = {
+  requestAccess: catalogue, handoffUpdate: (_,full) => full ? edit : denied(),
   discover: catalogue, guide: catalogue, projects: catalogue, open: view,
   agentTranscription: (_, full) => full ? edit : denied(),
   processAudio: (_, full) => full ? edit : denied(),
@@ -91,11 +98,21 @@ const rules: Record<string, Rule> = {
   visualCheck: (_, full) => full ? view : denied(),
   create: need("workspace", "edit"),
   state: (a, full) => full || (a.detail === undefined && a.demo === undefined) ? view : denied(), pointer: view, show: denied, showBeside: denied,
-  libraryList: need("workspace", "library"), libraryItem: need("workspace", "library"),
-  projectContext: view, selectGuidance: need("project", "edit", "library"),
+  libraryList: need("workspace", "library"),
+  libraryItem: (a, full) => !full ? need("workspace", "library") : a.projectId === undefined ? catalogue : view,
+  showStyles: (_, full) => full ? catalogue : denied(),
+  graphicMatches: (_, full) => full ? view : denied(),
+  libraryGraphicAdd: (_, full) => full ? need("project", "library", "edit") : denied(),
+  privatePack(a, full) {
+    if (!full) denied();
+    if (a.action === "draft") return need("project", "library");
+    if (a.action === "save") return need("project", "library", "preferences");
+    return a.action === "apply" ? need("project", "library", "edit") : denied();
+  },
+  projectContext: a => a.editing === undefined ? view : need("project", "library"), selectGuidance: need("project", "edit", "library"),
   stylePrefs(a) {
-    if (a.add === undefined) return need("project", "library");
-    if (!object(a.add)) denied();
+    if (a.add !== undefined && !object(a.add)) denied();
+    if (!writesStylePrefs(a)) return need("project", "library");
     return need("project", "library", "preferences");
   },
   transcriptRange: view, sourceFrames: view, sourceSearch: view,
@@ -106,8 +123,9 @@ const rules: Record<string, Rule> = {
     return a.dryRun ? need("project", "files") : files;
   },
   cutout: denied, // May download a model and start a background job.
-  firstCut(a) {
-    if (a.action === "plan" && !a.writeReport) return view;
+  firstCut(a, full) {
+    if ((a.action === "plan" || (full && a.action === "status")) && !a.writeReport) return view;
+    if (full && a.action === "prepare" && !a.writeReport) return edit;
     return a.action === "apply" ? edit : denied();
   },
   edit(a, full) { checkCommand(a.command, full); return edit; },
@@ -119,11 +137,15 @@ const rules: Record<string, Rule> = {
   },
   motion: files, motionSource: view, motionProject: need("workspace", "files"), motionRefresh: files,
   inspectFrame: view,
-  agentPreview(a) {
-    if (a.show === undefined) return view; // planPreview defaults to frames and sound.
+  agentPreview(a, full) {
+    const library = a.graphic !== undefined || a.walkthrough !== undefined;
+    if (!full && (library || a.graphicStyle !== undefined || a.story !== undefined)) denied();
+    const extras: Right[] = library ? ["library"] : [];
+    if (a.show === undefined) return need("project", ...extras); // planPreview defaults to frames and sound.
     if (!Array.isArray(a.show) || !a.show.length || a.show.length > 3 ||
         a.show.some(s => !["frames", "sound", "video"].includes(s))) denied();
-    return a.show.includes("video") ? need("project", "export") : view;
+    if (a.show.includes("video")) extras.push("export");
+    return need("project", ...extras);
   },
   reviewPacket: edit, reviewImage: view, reviewResult: edit, reviewReport: edit,
   team: edit, focus: edit, takeover: denied,
@@ -146,9 +168,8 @@ const rules: Record<string, Rule> = {
 };
 
 export function classifiedMethods() { return Object.keys(rules); }
-export function includesProject(grant: Pick<AgentGrant, "projects">, projectId: string) {
-  return !!projectId && (grant.projects === "workspace" ||
-    (Array.isArray(grant.projects) && grant.projects.includes(projectId)));
+export function includesProject(grant: Pick<AgentGrant, "projects" | "rules">, projectId: string) {
+  return !!projectRole({role:"viewer", ...grant}, projectId);
 }
 
 export type JobOwner = { jobId: string; grantId: string; workspace: string; projectId: string };
@@ -165,14 +186,14 @@ export function authorizeTool(grant: AgentGrant, context: {
   if (!grant || !grant.id || !Number.isSafeInteger(grant.version) || grant.version < 1 ||
       !grant.workspace || context.workspace !== grant.workspace ||
       !isRole(grant.role) ||
-      (grant.projects !== "workspace" && (!Array.isArray(grant.projects) || !grant.projects.length)) ||
+      (grant.projects !== "workspace" && (!Array.isArray(grant.projects) || (!grant.projects.length && !grant.policyVersion && !canCreate(grant)))) ||
       typeof name !== "string" || !Object.hasOwn(TOOL_METHODS, name) || !object(args)) denied();
   const method = TOOL_METHODS[name];
   if (!Object.hasOwn(rules, method)) denied();
   const full = grant.role === "full";
   if (full && !permitsMethod(grant, method)) denied();
   const rule = full && ["show", "showBeside", "cutout", "takeover", "motionProject"].includes(method)
-    ? edit : full && ["libraryList", "libraryItem"].includes(method) ? catalogue : rules[method];
+    ? edit : full && method === "libraryList" ? catalogue : rules[method];
   const { scope, rights } = typeof rule === "function" ? rule(args, full) : rule;
   for (const right of rights) {
     if (full) {
@@ -183,11 +204,11 @@ export function authorizeTool(grant: AgentGrant, context: {
     if (right === "edit" ? grant.role !== "editor"
       : !Array.isArray(grant.extras) || !grant.extras.includes(right)) denied();
   }
-  if (scope === "workspace" && grant.projects !== "workspace") denied();
+  if (scope === "workspace" && grant.projects !== "workspace" && !(method === "create" && canCreate(grant))) denied();
   if (scope !== "project" && args.projectId !== undefined) denied();
   if (scope === "job") {
     const job = context.job;
-    if (!job || job.jobId !== id(args.jobId) || !ownsJob(grant, job)) denied();
+    if (!job || job.jobId !== id(args.jobId) || !ownsJob(grant, job) || projectRole(grant,job.projectId) !== grant.role) denied();
     return { scope, projectId: job.projectId };
   }
   if (scope !== "project") return { scope };
@@ -195,6 +216,6 @@ export function authorizeTool(grant: AgentGrant, context: {
   const target = method === "open" ? args.id : args.projectId === undefined ? context.pinnedId : args.projectId;
   const projectId = id(target);
   if (method !== "open" && context.pinnedId && projectId !== context.pinnedId) denied();
-  if (!includesProject(grant, projectId)) denied();
+  if (projectRole(grant, projectId) !== grant.role) denied();
   return { scope, projectId };
 }

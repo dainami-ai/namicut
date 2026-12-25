@@ -28,6 +28,8 @@ function NavIcon({ name, size = 16 }: { name: string; size?: number }) {
         <path d="M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4" />
       ) : name === "search" ? (
         <><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></>
+      ) : name === "library" ? (
+        <path d="M4 4v16M9 4v16M14 5l6 14" />
       ) : name === "grid" ? (
         <><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></>
       ) : name === "posts" ? (
@@ -95,7 +97,7 @@ export function NewVideoMenu({ anchor, onPick, onClose }: {
 export function ProjectNavigation({
   workspace, projects, agents = [], current, busy, send, onOpen, onNew, onSettings,
   open: shown, overlay, onToggle, withPill, fullScreen, folderId, onFolder, archivedCount, archived, onArchived, onTrash,
-  newMenu, setNewMenu, searching, setSearching, projectsOn, onProjects, postsOn, postsWaiting, onPosts,
+  newMenu, setNewMenu, searching, setSearching, projectsOn, onProjects, libraryOn, onLibrary, postsOn, postsWaiting, onPosts,
 }: {
   workspace: string;
   projects: NavProject[];
@@ -128,6 +130,8 @@ export function ProjectNavigation({
   /** Home shows every project (no folder, not Posts, not Archived). */
   projectsOn: boolean;
   onProjects: () => void;
+  libraryOn: boolean;
+  onLibrary: () => void;
   postsOn: boolean;
   /** Posts waiting for approval (the count on the Posts item). */
   postsWaiting: number;
@@ -390,6 +394,9 @@ export function ProjectNavigation({
           )}
           <button className={`sb-item sb-home ${projectsOn ? "on" : ""}`} aria-current={projectsOn ? "page" : undefined} onClick={onProjects} disabled={!workspace}>
             <NavIcon name="grid" /><span className="sb-text">All projects</span>
+          </button>
+          <button className={`sb-item sb-library ${libraryOn ? "on" : ""}`} aria-current={libraryOn ? "page" : undefined} onClick={onLibrary} disabled={!workspace || busy}>
+            <NavIcon name="library" /><span className="sb-text">Library</span>
           </button>
           <button className={`sb-item sb-posts ${postsOn ? "on" : ""}`} aria-current={postsOn ? "page" : undefined} onClick={onPosts} disabled={!workspace}>
             <NavIcon name="posts" /><span className="sb-text">Posts</span>

@@ -96,8 +96,8 @@ export class AudioProcessing {
   active(projectId: string) {
     return [...this.jobs.values()].some(({job}) => job.projectId === projectId && (job.state === "queued" || job.state === "running"));
   }
-  revoke(owner: string) {
-    for (const [id, entry] of this.jobs) if (entry.owner === owner) {
+  revoke(owner: string, projectId?: string) {
+    for (const [id, entry] of this.jobs) if (entry.owner === owner && (!projectId || entry.job.projectId === projectId)) {
       entry.controller.abort();
       this.jobs.delete(id);
     }

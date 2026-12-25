@@ -4,8 +4,8 @@ import { methodRoles } from "./roles";
 import { TOOL_METHODS } from "./tools";
 
 const label = {
-  viewer: "Viewer", editor: "Editor", full: "Full access", workspace: "Full access + all projects",
-  library: "Full access + connected styles and instructions", posting: "Full access + publishing requests",
+  viewer: "Viewer", editor: "Timeline only", full: "Editor", workspace: "Editor + Allow new projects",
+  library: "Editor + connected styles and instructions", posting: "Editor + publishing requests",
 };
 
 export function reference() {

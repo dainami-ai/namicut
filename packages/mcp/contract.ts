@@ -1,4 +1,4 @@
-import { TOOLS, TOOL_METHODS, WRITE_METHODS } from "./tools";
+import { pairedOnly, TOOLS, TOOL_METHODS, WRITE_METHODS } from "./tools";
 import { ToolFailure } from "./failures";
 
 // Effects describe what a call can do. They are not authorization decisions.
@@ -27,11 +27,18 @@ const operations: Record<string, Operation> = {
   guide: op("start", ["read"], "guide text", { topic: "start" }),
   projects: op("projects", ["read"], "project summaries with shown and pinned flags"),
   open: op("projects", ["session"], "project state and session pin", { id: projectId }),
+  requestAccess: op("projects", ["session"], "access status or a private request receipt", {link:"namicut://project/v1/example",action:"resolve"}),
+  handoffUpdate: op("projects", ["edit"], "shared note with a new version", {projectId,version:0,revision,requestId:"note-1",summary:"Travel video",done:"First cut",next:"Check the opening title"}),
   create: op("projects", ["edit","session"], "new project state and session pin", { name: "Short film" }),
   state: op("projects", ["read"], "project, revision and capabilities or a requested browser demo plan"),
   pointer: op("projects", ["read","render"], "shared selection and optional frame", {}, { selection: ["read"], frame: ["read","render"] }),
   show: op("projects", ["show"], "shown project and window status"),
+  showStyles: op("library", ["show"], "style browser, preview or shortlist and window status"),
   showBeside: op("projects", ["show"], "shown project and window status"),
+  privatePack: op("library", ["read","preferences","edit"], "walkthrough draft, saved private pack or editable placements", { action: "draft", revision },
+    { draft: ["read"], save: ["preferences"], apply: ["edit"] }),
+  graphicMatches: op("graphics", ["read"], "matches, exceptions and proposed command", { clipId: "clip-id", parameters: {} }),
+  libraryGraphicAdd: op("graphics", ["edit"], "editable graphic placement", { id: "item-id", digest: "item-digest", start: 0, revision }),
   libraryList: op("library", ["read"], "available library items and IDs"),
   libraryItem: op("library", ["read"], "item text, files and requirements", { id: "item-id" }),
   projectContext: op("library", ["read"], "selected style, instructions and materials", { projectId }),
@@ -47,12 +54,12 @@ const operations: Record<string, Operation> = {
     { dryRun: ["read"], replace: ["edit"] }),
   agentTranscription: op("sources", ["render","edit"], "local transcription queue or status", { action:"status" }, { start:["render","edit"],status:["read"] }),
   processAudio: op("sources", ["render","edit"], "local audio job, comparison or status", { action:"auto",revision,assetId }, { status:["read"] }),
-  reference: op("sources", ["read","render"], "creative reference, comparison or saved direction", {revision,assetId:"asset-id"}),
+  reference: op("sources", ["read","render"], "style or scene study, creative reference, comparison or saved direction", {revision,assetId:"asset-id"}),
   quality: op("sources", ["read","render"], "timeline and export quality review", {revision}),
   visualCheck: op("sources", ["read","render"], "source statistics or sampled export comparison", { revision,clipIds:["clip-id"] }),
   cutout: op("sources", ["render","edit"], "local job progress and optional asset", { assetId }),
   firstCut: op("timeline", ["read","edit"], "plan {assetId,revision,softBoundaries,judgementCalls,reviewNote} or apply {revision,cutsApplied,undoSteps,reportWritten,reviewStop}", { action: "plan" },
-    { plan: ["read"], apply: ["edit"] }),
+    { prepare: ["edit"], status: ["read"], plan: ["read"], apply: ["edit"] }),
   edit: op("timeline", ["edit"], "updated project with revision and change receipts", { revision, command: { type: "canvas", value: { width: 1080, height: 1080 } } }),
   history: op("timeline", ["read","edit"], "change availability or undo/redo result", { action: "status" },
     { status: ["read"], undo: ["edit"], redo: ["edit"] }),
@@ -95,14 +102,16 @@ export const CONTRACT_VERSION = 1;
 
 // A tool may have a read path even when the write path supports receipts.
 export function recordsEdit(method: string, args: Record<string, unknown>) {
-  if (method === "firstCut") return args.action === "apply";
+  if (method === "privatePack") return args.action !== "draft";
+  if (method === "firstCut") return args.action === "apply" || args.action === "prepare";
   if (["history","agentTranscription","processAudio"].includes(method)) return args.action !== "status";
   if (method === "replaceMedia") return !args.dryRun;
   return WRITE_METHODS.has(method);
 }
-export function capabilities() {
+export function capabilities(shared=false) {
   const groups: Record<string, string[]> = {};
   for (const tool of TOOLS) {
+    if (shared && pairedOnly.has(tool.name)) continue;
     const info = operations[TOOL_METHODS[tool.name]];
     if (info) (groups[info.group] ??= []).push(tool.name);
   }
@@ -118,6 +127,6 @@ export function describeTool(name: string) {
     ? "Same session, project, requestId and arguments within ten minutes. Check state first after reconnecting."
     : info.effects.every(e => e === "read") ? "Read again if needed." : "Check current state before repeating.";
   return { contractVersion: CONTRACT_VERSION, ...tool, ...info, retry,
-    access: "shared workspace",
+    access: pairedOnly.has(name) ? "paired setup" : "shared workspace",
     recovery: "Follow the error recovery field. Refresh the revision or version after a conflict." };
 }

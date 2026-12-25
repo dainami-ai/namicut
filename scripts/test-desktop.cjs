@@ -174,7 +174,10 @@ async function checkPermissions(call, project) {
   const profile = process.env.NAMI_USER_DATA;
   const workspace = (await call("state")).workspace;
   const read = () => call("agentApps", { progress: true });
-  const change = (action, fields) => call("agentPermissions", { workspace, action, ...fields });
+  const change = async (action, fields) => {
+    const version = action === "approve" ? (await read()).approvals.find(r => r.id === fields.id)?.policyVersion : undefined;
+    return call("agentPermissions", { workspace, action, version, ...fields });
+  };
   const connect = async (name, config) => {
     const client = new Client({ name, version: "1" });
     await client.connect(new StdioClientTransport({ ...config, stderr: "ignore" }));
@@ -228,6 +231,26 @@ async function checkPermissions(call, project) {
     await approve(manualSlot, "editor");
     assert.ok(!(await tools(desktop)).includes("editor_edit"));
     assert.ok((await tools(manual)).includes("editor_edit"));
+    // Wait for a fresh notification on the same live connector for each
+    // direct project change, including a downgrade back to the default.
+    const { ToolListChangedNotificationSchema } = require("@modelcontextprotocol/sdk/types.js");
+    async function directShare(role, editing) {
+      const row = (await read()).approvals.find(r => r.slot === "desktop");
+      let signal;
+      const changed = new Promise(resolve => { signal = resolve; });
+      desktop.setNotificationHandler(ToolListChangedNotificationSchema, signal);
+      await change("share", { id: row.id, projectId: project.id, role, version: row.policyVersion ?? 0 });
+      let timer;
+      try {
+        await Promise.race([changed, new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Missing tool list notification")), 6500);
+        })]);
+      } finally { clearTimeout(timer); }
+      assert.equal((await tools(desktop)).includes("editor_edit"), editing);
+    }
+    await directShare("full", true);
+    await directShare("default", false);
+    console.log("Direct sharing tool notifications verified");
     const args = { id: project.id };
     await run(desktop, "editor_open", args);
     const state = await run(manual, "editor_open", args);
@@ -328,7 +351,7 @@ async function checkPermissions(call, project) {
     const permit = async (slot, projects, extra = {}) =>
       change("approve", { id: (await read()).approvals.find(r => r.slot === slot).id, role: "full", projects, ...extra });
     await permit(manualSlot, "workspace", { folder: sourceDir, library: true, posting: true });
-    assert.equal((await tools(manual)).length, 61);
+    assert.equal((await tools(manual)).length, 67);
     await permit("cli", "workspace", { library: true, posting: true });
     assert.deepEqual(JSON.parse((await cli("discover")).stdout).tools.sort(), (await tools(manual)).sort());
     for (const name of await tools(manual)) {
@@ -338,7 +361,14 @@ async function checkPermissions(call, project) {
       assert.deepEqual(sdk.example, command.example, name);
     }
     // A browser take survives reconnect, with the same approved inputs in MCP and CLI.
-    const demo = (await run(manual, "editor_create", { name: "Browser demo" })).project;
+    const creation = { name: "Browser demo", requestId: "create-demo" };
+    const createdDemo = await run(manual, "editor_create", creation);
+    const createRetry = await connect("New session", setup);
+    try {
+      assert.equal((await run(createRetry, "editor_create", creation)).project.id, createdDemo.project.id);
+    } finally { await createRetry.close(); }
+    assert.ok(createdDemo.skills?.available.some(skill => skill.name === "First Cut"));
+    const demo = createdDemo.project;
     await permit(manualSlot, [demo.id], { folder: sourceDir });
     await permit("cli", [demo.id], { folder: sourceDir });
     const demoCall = (name, input) => named("Demo", name, { ...input, projectId: demo.id });
@@ -472,6 +502,7 @@ async function checkPermissions(call, project) {
       assert.ok(JSON.stringify(await run(manual, "editor_page_read")).includes("The opening"));
       const motion = await run(crew[3], "editor_add_motion", { revision, templateId: "clear-title", start: 0, duration: 1000000 });
       assert.equal(motion.project.motions.length, 1);
+      assert.equal(motion.project.clips.at(-1).duration, 1000000);
       revision = motion.project.revision;
       assert.deepEqual(fs.readFileSync(clip), fs.readFileSync(process.env.TEST_CLIP));
     } finally {
@@ -483,6 +514,14 @@ async function checkPermissions(call, project) {
     assert.equal(ids.length, 2);
     await run(manual, "editor_quality", { revision });
     await run(manual, "editor_reference", { revision, assetId });
+    for (const mode of ["style", "scene"]) {
+      const study = await run(manual, "editor_reference", { assetId, mode, end: 500000, fps: 12 });
+      assert.equal(study.revision, revision);
+      assert.equal(study.mode, mode);
+    }
+    await run(manual, "editor_reference", { revision: revision - 1, assetId, mode: "style" }, true);
+    await run(manual, "editor_reference", { revision, assetId, mode: "scene", saved: true }, true);
+    assert.equal((await run(manual, "editor_state")).project.revision, revision);
     await run(manual, "editor_visual_check", { revision, clipIds: ids });
     await run(manual, "editor_transcribe", { action: "status" });
     const editPicture = async (command, refused = false) => {
@@ -567,9 +606,11 @@ async function checkPermissions(call, project) {
       await new Promise(resolve => setTimeout(resolve, 50));
     assert.equal(await currentStage(), "cancelled");
     await run(manual, "editor_export_status", { jobId: pending.id }, true);
-    assert.equal((await tools(manual)).length, 9);
+    const inspection = await tools(manual);
+    assert.equal(inspection.length, 10);
+    assert.ok(inspection.includes("editor_request_access") && !inspection.includes("editor_handoff_update"));
     await run(manual, "editor_export_status", { jobId: output.jobId }, true);
-    console.log("Full access: 61 matching MCP and CLI schemas, lead + four helpers, split, captions, Page, title, video + audio export, isolated jobs and downgrade cancellation verified");
+    console.log("Editor with all options has 67 matching MCP and CLI schemas, lead + four helpers, split, captions, Page, title, video + audio export, isolated jobs and downgrade cancellation verified");
 
     const folder = path.join(profile, "agent-permissions");
     const records = fs.readdirSync(folder);
@@ -774,6 +815,95 @@ async function checkSetupCopy(call) {
   console.log("Async setup copy verified");
 }
 
+async function verifyLibrarySelection(win, call, evaluate, waitFor) {
+  const { workspace, project } = await call("state");
+  assert.ok(!project.library?.style);
+  const folder = path.join(workspace, ".nami-editor", "packs", "preview-check");
+  fs.mkdirSync(folder, { recursive: true });
+  const write = (name, data) => fs.writeFileSync(path.join(folder, name), typeof data === "string" ? data : JSON.stringify(data));
+  const version = "1.0.0", root = "private:preview-check:";
+  const items = [["old", "style"], ["bundle", "style"], ["rules", "instruction"], ["title", "graphic"]]
+    .map(([id, kind]) => ({ id, kind, version, manifest: id + ".json" }));
+  write("collection.json", { schema: "namicut.collection/1", id: "preview-check", name: "Preview check", version, items });
+  write("STYLE.md", "Keep titles brief.");
+  write("SKILL.md", "Use a title.");
+  write("rules.json", { schema: "namicut.instruction/1", id: "rules", name: "Rules", version, entry: "SKILL.md" });
+  const style = { schema: "namicut.style/1", version, guide: "STYLE.md" };
+  write("old.json", { ...style, id: "old", name: "Original style" });
+  write("bundle.json", { ...style, id: "bundle", name: "Updated style", instructions: ["rules"], entryInstruction: "rules", graphics: ["title"] });
+  function title(text) {
+    const html = '<html><body><main data-composition-id="main" data-width="320" data-height="180" data-duration="1">' + text +
+      '</main><script>window.__timelines={main:{seek(){},duration(){return 1},pause(){}}}</script></body></html>';
+    write("index.html", html);
+    write("title.json", { schema: "namicut.graphic/1", id: "title", name: "Title", version, entry: "index.html",
+      engine: "hyperframes/1", width: 320, height: 180, duration: 1000000, variables: [], parameters: {},
+      files: [{ path: "index.html", bytes: Buffer.byteLength(html), hash: require("node:crypto").createHash("sha256").update(html).digest("hex") }] });
+  }
+  title("Original title");
+  const projectId = project.id;
+  win.webContents.send("nami:event", { type: "showStyles", workspace, projectId, ids: [root + "old"], key: "legacy" });
+  const button = 'document.querySelector(".library-style-detail button.primary")';
+  await waitFor(button);
+  assert.equal(await evaluate(button + ".disabled"), false, "An unstyled video must allow the first legacy selection");
+  await evaluate(button + ".click()");
+  await waitFor(button + '?.textContent === "Current style"');
+  const selected = (await call("state")).project;
+  assert.equal(selected.library.style.ref.itemId, "old");
+  assert.deepEqual(selected.clips, project.clips);
+  const id = root + "title", pack = await call("libraryStyle", { id: root + "bundle" });
+  const pinned = (await call("selectGuidance", { projectId, revision: selected.revision, style: root + "bundle", styleDigest: pack.digest })).project;
+  const preview = () => call("libraryGraphicPreview", { id });
+  const old = await preview();
+  title("Revised title");
+  const updated = await preview();
+  assert.match(updated.motion.source, /Revised title/);
+  assert.notEqual(old.digest, updated.digest);
+  const add = value => call("libraryGraphicAdd", { projectId, revision: pinned.revision, previewId: value.motion.id, start: 0, fitToCanvas: true });
+  await assert.rejects(add(old), /changed since preview/);
+  const result = (await add(updated)).project;
+  assert.ok(result.motions.some(m => m.source.includes("Revised title")));
+  assert.deepEqual(result.library.style, pinned.library.style);
+  console.log("First legacy selection and updated Library preview and placement verified");
+}
+
+async function checkHandoff(call, evaluate, waitFor, project) {
+  const { workspace } = await call("state");
+  const projectId = project.id;
+  const note = (action, fields) => call("agentPermissions", { workspace, action, projectId, ...fields });
+  const panel = 'document.querySelector(".project-share")';
+  const click = selector => evaluate(panel + ".querySelector(" + JSON.stringify(selector) + ").click()");
+  const text = panel + '.querySelector("textarea")';
+  await evaluate('window.dispatchEvent(new CustomEvent("namicut-share", { detail: ' +
+    JSON.stringify({id:projectId, name:project.name}) + ' }))');
+  await waitFor(panel);
+  await click("nav button:nth-child(3)");
+  await waitFor(text + '?.disabled === false');
+  await evaluate(`(() => {
+    const input = ${text};
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(input, "Draft");
+    input.dispatchEvent(new Event("input", {bubbles:true}));
+  })()`);
+  await click("nav button:first-child");
+  await click("nav button:nth-child(3)");
+  await waitFor(text + '.value === "Draft"');
+  await click("header button");
+  await waitFor(panel + '.querySelector(".handoff-leave")');
+  await click(".handoff-leave button");
+  await note("saveHandoff", { note: { summary:"Incoming", done:"", next:"", version:0,
+    revision:project.revision, requestId:"other-writer" } });
+  await waitFor(panel + '.querySelector(".handoff-conflict")');
+  assert.equal(await evaluate(text + ".value"), "Draft");
+  assert.ok(await evaluate(panel + '.querySelector(".handoff-actions .primary").disabled'));
+  await click(".handoff-actions button:first-of-type");
+  await waitFor(text + '.value === "Incoming"');
+  await note("saveHandoff", { note: { summary:"Refreshed", done:"", next:"", version:1,
+    revision:project.revision, requestId:"refresh" } });
+  await waitFor(text + '.value === "Refreshed"');
+  await click("header button");
+  await waitFor("!" + panel);
+  console.log("Handoff draft, conflict and live refresh verified");
+}
+
 async function exercise(win) {
   const evaluate = code => win.webContents.executeJavaScript(code);
   const call = (name, args = {}) => evaluate(`window.nami.call(${JSON.stringify(name)}, ${JSON.stringify(args)})`);
@@ -804,6 +934,7 @@ async function exercise(win) {
     }
     ({ project } = await call("create", { name: "Portable edit" }));
     ({ project } = await call("import", { revision: project.revision, files: [process.env.TEST_CLIP], mode: "copy" }));
+    await checkHandoff(call, evaluate, waitFor, project);
     const edit = async command => (await call("edit", { revision: project.revision, command })).project;
     project = await edit({ type: "canvas", value: { width: 320, height: 180 } });
     project = await edit({ type: "cutRange", start: 500000, end: 1000000, ripple: true });
@@ -829,6 +960,13 @@ async function exercise(win) {
     await click('[aria-label="Open Portable edit"]');
     await click(".project-view-tabs button:nth-child(2)");
     await waitFor('document.querySelector(".timeline-viewport")?.offsetWidth');
+    // Simulate the two navigation events without moving any desktop windows.
+    const { workspace } = await call("state");
+    win.webContents.send("nami:event", { type: "showStyles", workspace, projectId: project.id, ids: [], key: "browse" });
+    await waitFor('document.querySelector(".library-browser")?.offsetWidth');
+    win.webContents.send("nami:event", { type: "showVideo", workspace });
+    await waitFor('!document.querySelector(".library-browser") && document.querySelector(".timeline-viewport")?.offsetWidth');
+    console.log("Return from Library to the editor verified");
     const current = await call("state");
     assert.equal(current.project.id, project.id);
     const frame = await call("reviewCapture", { projectId: project.id, revision: project.revision, time: 0 });
@@ -848,7 +986,22 @@ async function exercise(win) {
       ["-v", "error", "-i", result.file, "-vn", "-ac", "1", "-f", "s16le", "-"]);
     assert.ok(samples.some(byte => byte !== 0), "Exported audio is silent");
     console.log("Export verified", video.width, video.height, probe.format.duration, "seconds with audio");
-    if (process.env.TEST_RUNTIME) await verifyRuntime(call, project, evaluate);
+    // Load while the editor panel is hidden. A zero-width frame at script
+    // startup would cache zero advances and stack letters after reopening.
+    await click(".project-view-tabs button:first-child");
+    const measured = await call("motion", { revision: project.revision, duration: 1000000, start: 0,
+      source: `<!doctype html><html><body><main data-composition-id="main" data-duration="1" data-width="320" data-height="180">
+      <svg><text id="word" y="20">Layout</text></svg></main><script>
+      window.initialWidth=document.getElementById('word').getComputedTextLength();
+      window.__timelines={main:{seek(){},duration(){return 1},pause(){}}}
+      </script></body></html>` });
+    await click(".project-view-tabs button:nth-child(2)");
+    await waitFor('document.querySelector(".stage .motion-player[data-state=ready]")');
+    const graphic = win.webContents.mainFrame.framesInSubtree.find(f=>f.url.startsWith("nami-motion://composition/"));
+    assert.ok(graphic && await graphic.executeJavaScript("window.initialWidth > 0"),"Graphic initialized before text could be measured");
+    console.log("Graphic measured text on first load");
+    if (process.env.TEST_RUNTIME) await verifyRuntime(call, measured.project, evaluate);
+    await verifyLibrarySelection(win, call, evaluate, waitFor);
   }
   fs.writeFileSync(path.join(process.env.NAMI_USER_DATA, phase + ".ok"), "passed");
   console.log("Editor verified", phase);

@@ -1,9 +1,10 @@
-import { isRole, type AgentRole, type AccessOptions } from "../../packages/mcp/roles";
+import { canCreate, isRole, projectRole, type ProjectRule, type AgentRole, type AccessOptions } from "../../packages/mcp/roles";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
-import { constants, promises as fs, fstatSync, ftruncateSync, lstatSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { fsyncSync, constants, promises as fs, fstatSync, ftruncateSync, lstatSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { atomic } from "../../packages/project-core/store";
 import { pairFile, validSlot } from "../../packages/mcp/paired";
+import { AgentLinks } from "./agent-links";
 import { AgentGrants } from "./agent-grants";
 import { agentName } from "./agent-access";
 
@@ -11,14 +12,22 @@ export type Approval = AccessOptions & {
   id: string; slot: string; name: string; role: AgentRole; projects: string[] | "workspace";
 };
 type Request = Pick<Approval, "id" | "name" | "slot">;
+function validRules(row: AccessOptions, version: number) {
+  if (version < 3) return row.createProjects === undefined && row.rules === undefined && row.policyVersion === undefined;
+  if (row.createProjects !== undefined && typeof row.createProjects !== "boolean") return false;
+  if (row.policyVersion !== undefined && (!Number.isSafeInteger(row.policyVersion) || row.policyVersion < 1)) return false;
+  if (row.rules === undefined) return true;
+  return Array.isArray(row.rules) && new Set(row.rules.map(r => r?.id)).size === row.rules.length &&
+    row.rules.every(r => r && typeof r.id === "string" && !!r.id.trim() && (isRole(r.role) || r.role === "none"));
+}
 function validOptions(row: AccessOptions & { role: AgentRole }) {
-  if (!isRole(row.role)) return false;
+  if (!isRole(row.role) || (row.createProjects && row.role !== "full")) return false;
   if (row.role !== "full") return !row.library && !row.folder && !row.posting;
   return (row.folder === undefined || (typeof row.folder === "string" && path.isAbsolute(row.folder))) &&
     [row.library, row.posting].every(value => value === undefined || typeof value === "boolean");
 }
 const invalid = () => new Error("Permissions changed. Reopen Agent connections.");
-function validScope(projects: unknown): projects is Approval["projects"] {
+function validScope(projects: unknown): boolean {
   return projects === "workspace" || (Array.isArray(projects) && projects.length > 0 &&
     projects.every(p => typeof p === "string" && p.trim()));
 }
@@ -46,9 +55,11 @@ function decode(raw: string): Approval[] {
   let data;
   try { data = JSON.parse(raw); }
   catch { return []; }
-  if (![1, 2].includes(data?.version) || !Array.isArray(data.rows) ||
+  if (![1, 2, 3].includes(data?.version) || !Array.isArray(data.rows) ||
       data.rows.some((r: Approval) => !r || !validSlot(r.slot) || !validSlot(r.id) ||
-        typeof r.name !== "string" || !validScope(r.projects) || !validOptions(r) || (r.role === "full" && data.version !== 2)) ||
+        typeof r.name !== "string" || (!validScope(r.projects) && !(data.version === 3 && r.policyVersion && Array.isArray(r.projects) && !r.projects.length)) ||
+        !validRules(r, data.version) || !validOptions(r) || (r.role === "full" && data.version === 1)) ||
+      new Set(data.rows.map((r: Approval) => r.id)).size !== data.rows.length ||
       new Set(data.rows.map((r: Approval) => r.slot)).size !== data.rows.length) throw invalid();
   return data.rows;
 }
@@ -62,14 +73,16 @@ export async function migrate(connection: string, workspace: string) {
 // every enable. Only the local connector reads its owner-only session file.
 export class Pairings {
   readonly grants: AgentGrants;
+  readonly links: AgentLinks;
   readonly enrollment = randomBytes(32).toString("hex");
   readonly pending = new Map<string, Request>();
   private active = new Map<string, string>();
   private closed = false;
   private changing = false;
   constructor(readonly connection: string, readonly workspace: string, private saved: Approval[],
-              private readonly onRevoke?: (id: string) => void) {
-    this.grants = new AgentGrants(workspace);
+              private readonly onRevoke?: (id: string, projectId?: string) => void, notify = () => {}) {
+    this.links = new AgentLinks(connection,workspace,notify);
+    this.grants = new AgentGrants(workspace, id => this.lookup(id));
   }
   private revoke(slot: string) {
     for (const [key, activeSlot] of this.active) if (activeSlot === slot) {
@@ -87,6 +100,8 @@ export class Pairings {
     catch { disk = []; }
     const kept = this.saved.filter(row => disk.some(r => r.slot === row.slot && r.id === row.id &&
       r.role === row.role && r.name === row.name && r.folder === row.folder &&
+      r.policyVersion === row.policyVersion && r.createProjects === row.createProjects &&
+      JSON.stringify(r.rules) === JSON.stringify(row.rules) &&
       r.posting === row.posting && r.library === row.library && JSON.stringify(r.projects) === JSON.stringify(row.projects)));
     if (kept.length !== this.saved.length) {
       const lost = this.saved.filter(row => !kept.includes(row));
@@ -132,9 +147,9 @@ export class Pairings {
       name: slot === "desktop" ? "Claude Desktop" : slot === "cli" ? "Command-line agent" : agentName(name) });
     return true;
   }
-  private async save(prior: Approval[], rows: Approval[]) {
+  private async save(prior: Approval[], rows: Approval[], committed?: () => void) {
     const target = file(this.connection, this.workspace);
-    const data = { version: 2, rows };
+    const data = { version: rows.some(r => r.policyVersion) ? 3 : 2, rows };
     if (!prior.length) {
       // Creating a file is safe only when no prior permissions carry over.
       await atomic(target, data);
@@ -157,21 +172,101 @@ export class Pairings {
       // from a previous decision.
       ftruncateSync(handle.fd, 0);
       writeFileSync(handle.fd, json);
-      await handle.sync();
+      fsyncSync(handle.fd);
       if (!sameFile() || readFileSync(target, "utf8") !== json) throw invalid();
+      committed?.();
     } finally {
       await handle.close();
     }
+  }
+  private creations = Promise.resolve();
+  // Serialize creates on this bridge. The reservation is written before the project
+  // file. A crash may leave an owner-only project, never a grant for an input ID.
+  create<T extends { id: string }>(approvalId: string, requestId: string | undefined, name: string,
+      make: (reserve?: (id: string, digest: string) => Promise<void>) => Promise<T>,
+      load: (id: string, pending?: string) => Promise<T>, check: () => void) {
+    const operation = this.creations.then(async () => {
+      const current = () => {
+        check();
+        const row = this.reconcile().find(r => r.id === approvalId);
+        if (!row || !canCreate(row)) throw invalid();
+        return row;
+      };
+      const row = current();
+      const key = createHash("sha256").update(JSON.stringify([this.workspace, approvalId, requestId])).digest("hex");
+      const receipt = path.join(path.dirname(this.connection), "agent-creates", key + ".json");
+      const version = row.policyVersion ?? 0;
+      let prior;
+      if (requestId) {
+        try { prior = JSON.parse(await fs.readFile(receipt, "utf8")); }
+        catch (e: any) { if (e.code !== "ENOENT") throw invalid(); }
+      }
+      if (prior !== undefined && (!prior || prior.name !== name || !validSlot(prior.id) ||
+          !Number.isSafeInteger(prior.version) || (prior.pending !== undefined &&
+            (typeof prior.pending !== "string" || !/^[a-f0-9]{64}$/.test(prior.pending))))) throw invalid();
+      if (prior && projectRole(row,prior.id) !== "full" &&
+          (prior.version !== version || row.rules?.some(rule => rule.id === prior.id))) throw invalid();
+      current();
+      const video = prior ? await load(prior.id, prior.pending) : await make(requestId ? async (id, pending) => {
+        await atomic(receipt, { name, id, version, pending }, () => { current(); });
+      } : undefined);
+      if (!video || (prior && video.id !== prior.id)) throw invalid();
+      if (requestId && (!prior || prior.pending))
+        await atomic(receipt, { name, id: video.id, version }, () => { current(); });
+      const live = current();
+      if (projectRole(live, video.id) !== "full") {
+        if (live !== row || (prior && prior.version !== version) || live.rules?.some(r => r.id === video.id)) throw invalid();
+        await this.share(approvalId, version, video.id, "full", true);
+      }
+      if (projectRole(current(), video.id) !== "full") throw invalid();
+      return video;
+    });
+    this.creations = operation.then(() => {}, () => {});
+    return operation;
+  }
+  // Project-only changes preserve the connection and other projects' jobs.
+  // Replace the policy synchronously at the same commit point as its disk record.
+  async share(id: string, version: number, projectId: string, role: ProjectRule["role"] | "default", created = false) {
+    if (this.closed || this.changing || !projectId || !(isRole(role) || role === "none" || role === "default")) throw invalid();
+    const prior = this.reconcile();
+    const row = prior.find(r => r.id === id);
+    if (!row || (row.policyVersion ?? 0) !== version || (created && !canCreate(row))) throw invalid();
+    const rules = (row.rules ?? []).filter(r => r.id !== projectId);
+    if (role !== "default") rules.push({ id: projectId, role, ...(created ? { created } : {}) });
+    const next = { ...row, rules, policyVersion: version + 1 };
+    const rows = prior.map(r => r === row ? next : r);
+    this.changing = true;
+    try {
+      await this.save(prior, rows, () => {
+        this.saved = rows;
+        this.links.projectChanged(next, projectId);
+        if (projectRole(row, projectId) && projectRole(row, projectId) !== projectRole(next, projectId))
+          this.onRevoke?.(id, projectId);
+      });
+    } catch {
+      this.reconcile();
+      throw invalid();
+    } finally { this.changing = false; }
+    // Signal this setup even on platforms where a read-only credential
+    // handle cannot change timestamps. Never rewrite or recreate its key.
+    await atomic(pairFile(this.connection, row.slot) + ".tools", randomUUID()).catch(() => {});
   }
   async change(id: string, choice?: Pick<Approval, "role" | "projects"> & AccessOptions) {
     if (this.closed || this.changing) throw invalid();
     const prior = this.reconcile();
     const current = [...prior, ...this.pending.values()].find(r => r.id === id);
-    if (!current || (choice && (!validScope(choice.projects) || !validOptions(choice)))) throw invalid();
+    if (!current) throw invalid();
+    if (choice) {
+      const empty = Array.isArray(choice.projects) && choice.projects.length === 0;
+      const limited = choice.role === "viewer" && choice.policyVersion === 1;
+      if (!validOptions(choice) || !validRules(choice, 3) ||
+          (!validScope(choice.projects) && !(empty && (limited || choice.createProjects || choice.rules?.length)))) throw invalid();
+    }
     this.changing = true;
     try {
       const rows = prior.filter(r => r.slot !== current.slot);
       const next = choice && { name: current.name, slot: current.slot, id: randomUUID(), role: choice.role, projects: choice.projects,
+        ...(choice.policyVersion || choice.createProjects !== undefined || choice.rules ? { policyVersion: 1, rules: choice.rules, createProjects: choice.createProjects } : {}),
         ...(choice.role === "full" ? { library: choice.library, posting: choice.posting, folder: choice.folder } : {}) };
       if (next) rows.push(next);
       this.revoke(current.slot);

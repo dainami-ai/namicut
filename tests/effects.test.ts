@@ -288,3 +288,28 @@ test("one source key can be corrected without losing its other values, easing or
   assert.throws(() => correct(ticks(11) + 1, .2), /existing key/);
   assert.throws(() => correct(ticks(11), 7), /Key x/);
 });
+
+test("undoing a graphic move and effect retime together leaves the next shot in place", () => {
+  const source = project();
+  source.clips.push({ ...clipOf(source), id: "next", start: ticks(20), in: ticks(30) });
+  const picture = run(source, { type: "effectAdd", clipId: "c1", effect: { id: "fx", type: "colour",
+    from: ticks(12), to: ticks(16), params: { saturation: 1.08 } } });
+  const before = run(picture, { type: "motion", start: ticks(2), motion: {
+    id: "result", engine: "hyperframes/1", name: "Result", revision: 1, source: "<html></html>",
+    duration: ticks(4), parameters: { title: "Smaller" },
+  } });
+  const graphic = before.clips.find(c => c.motionId === "result")!;
+  const after = run(before, { type: "batch", commands: [
+    { type: "patch", id: graphic.id, value: { start: ticks(1.5) } },
+    { type: "effectUpdate", id: "fx", value: { from: ticks(11.5), to: ticks(15.5) } },
+  ] });
+  function undo(a: Project, b: Project) {
+    const t = touches(a, b);
+    const receipt: Receipt = { id: uid(), revision: b.revision, kind: "commit", at: "", owner: { kind: "user" }, summary: "", touches: t };
+    return takeBack(b, receipt, { before: touchedValues(a, t), after: touchedValues(b, t) }, []);
+  }
+  const restored = undo(before, after);
+  assert.deepEqual(restored.clips, before.clips);
+  assert.deepEqual(undo(after, restored).clips, after.clips);
+  assert.equal(touches(before, after).ripple, undefined);
+});

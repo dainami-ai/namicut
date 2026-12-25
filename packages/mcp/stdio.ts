@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { callEditor } from "./client";
 import { failure } from "./failures";
-import { TOOLS } from "./tools";
+import { pairedOnly, TOOLS } from "./tools";
 declare const __NAMI_VERSION__: string | undefined; // set from package.json by scripts/build.mjs
 const index = process.argv.indexOf("--connection");
 const desktop = process.argv[2] === "--claude-desktop";
@@ -36,9 +36,9 @@ const slot = desktop ? "desktop" : setup === "desktop" || setup === "cli" ? "" :
 if (validSlot(slot)) {
   const file = pairFile(connectionFile, slot);
   const changed = () => { void server.sendToolListChanged().catch(() => {}); };
-  watchFile(file, { persistent: false, interval: 1500 }, changed);
-  watchFile(connectionFile, { persistent: false, interval: 1500 }, changed);
-  server.onclose = () => { unwatchFile(file, changed); unwatchFile(connectionFile, changed); };
+  const watched = [file, connectionFile, file + ".tools"];
+  for (const name of watched) watchFile(name, { persistent: false, interval: 1500 }, changed);
+  server.onclose = () => { for (const name of watched) unwatchFile(name, changed); };
 }
 server.setRequestHandler(ListToolsRequestSchema, async () => {
   let restricted = false;
@@ -49,7 +49,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
   }
   // Let the editor retire its setup prompt without delaying tool discovery when offline.
   if (!desktop && process.env.NAMICUT_SETUP_ID) void call("agent_loaded", {}).catch(() => {});
-  return { tools: [...TOOLS] };
+  return { tools: TOOLS.filter(t=>!pairedOnly.has(t.name)) };
 });
 /** Each connector process is one agent session; NamiCut pins it to a project and shows it by name. */
 const sessionId = randomUUID();

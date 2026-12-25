@@ -30,10 +30,25 @@ test("all advertised tools have a route, effects, recovery and a schema-valid ex
   assert.equal(recordsEdit("firstCut", { action: "plan" }), false);
   assert.equal(recordsEdit("firstCut", { action: "apply" }), true);
   assert.equal(recordsEdit("replaceMedia", { dryRun: true }), false);
-  assert.deepEqual(describeTool("editor_first_cut").variants, { plan: ["read"], apply: ["edit"] });
+  assert.equal(recordsEdit("privatePack", {action:"draft"}), false);
+  assert.equal(recordsEdit("firstCut", {action:"status"}), false);
+  assert.equal(recordsEdit("firstCut", {action:"prepare"}), true);
+  validateRequest("editor_first_cut", {action:"plan", options:{preserve:[{startUs:2,endUs:4}]}});
+  assert.deepEqual(describeTool("editor_first_cut").variants, { prepare: ["edit"], status: ["read"], plan: ["read"], apply: ["edit"] });
   assert.deepEqual(describeTool("editor_style_prefs").variants?.add, ["preferences"]);
   assert.ok(describeTool("editor_publish_send").effects.includes("external"));
   assert.throws(() => describeTool("constructor"), { code: "unsupported" });
+});
+
+test("showing styles needs no project, never authorizes edits and takes a bounded shortlist", () => {
+  const tool = "editor_show_styles";
+  assert.deepEqual(describeTool(tool).effects, ["show"]);
+  assert.equal(recordsEdit(TOOL_METHODS[tool],{}),false);
+  validateRequest(tool,{});
+  validateRequest(tool,{styleIds:["one","two"],beside:true});
+  for (const args of [{styleIds:["one","one"]}, {styleIds:[""]}, {styleIds:[]},
+    {styleIds:Array.from({length:13},(_,i)=>String(i))},{apply:true}, {beside:"yes"}])
+    assert.throws(()=>validateRequest(tool,args), {code:"invalid_input"});
 });
 
 test("discovery is compact, honors hidden selections and never returns the full project or the guide", () => {

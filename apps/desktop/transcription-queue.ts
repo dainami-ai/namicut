@@ -297,9 +297,10 @@ export class TranscriptionQueue {
     return { queued: added, snapshot: this.status(projectId, opts.owner) };
   }
 
-  detach(owner: string) {
+  detach(owner: string, projectId?: string) {
     const affected = new Set<string>();
     const keep = (item: QueueItem) => {
+      if (projectId && item.projectId !== projectId) return true;
       if (!item.subscribers.some(s => s.owner === owner)) return true;
       affected.add(item.projectId);
       item.subscribers = item.subscribers.filter(s => s.owner !== owner);
@@ -312,7 +313,7 @@ export class TranscriptionQueue {
       this.deps.cancelCurrent?.();
     }
     for (const [key, error] of this.errors) {
-      if (error.owners.delete(owner) && !error.owners.size) this.errors.delete(key);
+      if ((!projectId || key.startsWith(projectId + ":")) && error.owners.delete(owner) && !error.owners.size) this.errors.delete(key);
     }
     for (const id of affected) this.broadcast(id);
   }

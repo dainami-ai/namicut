@@ -11,6 +11,7 @@ const validator = new AjvJsonSchemaValidator();
 // requests from older connectors. Leave other legacy dispatchers unchanged.
 const checks = new Map(["editor_discover", "editor_guide", "editor_transcript_range", "editor_first_cut", "editor_frame", "editor_preview", "editor_reference"]
   .map(name => [name, validator.getValidator(describeTool(name).inputSchema)]));
+checks.set("editor_show_styles", validator.getValidator(describeTool("editor_show_styles").inputSchema));
 export function validateRequest(name: string, args: any) {
   const invalid = (message: string) => { throw new ToolFailure("invalid_input", message); };
   if (!args || typeof args !== "object" || Array.isArray(args)) invalid("Send a JSON object.");
@@ -23,9 +24,17 @@ export function validateRequest(name: string, args: any) {
   if (check && !check.valid) invalid(check.errorMessage);
   if (args.requestId !== undefined && (typeof args.requestId !== "string" || !args.requestId.trim() || args.requestId.length > 120))
     invalid("Use a nonempty requestId of at most 120 characters.");
+  if (name === "editor_reference") {
+    if (args.mode !== undefined) {
+      if (!args.assetId || ["saved", "compareAssetId", "exportId", "compareStart", "compareEnd"].some(k => args[k] !== undefined))
+        invalid("Choose a single video asset for a style or scene study.");
+    } else if (args.revision === undefined || args.crop !== undefined || args.fps !== undefined) {
+      invalid("Supply the current revision. Only style and scene studies accept crop or fps.");
+    }
+  }
   if (name === "editor_first_cut") {
     if (args.action === "apply" && args.revision === undefined) invalid("Read the revision before applying a first cut.");
-    for (const span of [...(args.options?.keeps ?? []), ...(args.options?.overrides ?? [])])
+    for (const span of [...(args.options?.preserve ?? []), ...(args.options?.keeps ?? []), ...(args.options?.overrides ?? [])])
       if (span.endUs <= span.startUs) invalid("Each source range must end after it starts.");
   }
   if ((name === "editor_preview" || name === "editor_transcript_range") && args.end <= args.start)
@@ -50,7 +59,7 @@ export function discover(editorVersion: string, connectorVersion: string | null,
       wordKeys: selected.parts.words ? trim(selected.wordKeys) : undefined,
       noteIds: selected.parts.notes ? trim(selected.noteIds) : undefined,
     } : null,
-    timeUnit: "microseconds", capabilities: capabilities(), topics: GUIDE_TOPICS,
+    timeUnit: "microseconds", capabilities: capabilities(true), topics: GUIDE_TOPICS,
     next: project ? "Confirm the target before editing. Pass its ID explicitly or pin with editor_open." :
       "Use editor_projects, then editor_open. Create a project only if requested.",
   };
