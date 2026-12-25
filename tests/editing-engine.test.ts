@@ -7,7 +7,7 @@ import { resolveOutput } from "../packages/project-core/output";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { apply, createProject, fullRect, ticks, timelineTranscript, validate, type Command, type Project } from "../packages/project-core";
-import { refineMatte } from "../packages/project-core/cutout";
+import { matteHistory, refineMatte } from "../packages/project-core/cutout";
 import { cleanupFilter, loudnessGain, AudioProcessing, voicePlacement } from "../apps/desktop/process-audio";
 import { PROJECT_METHODS, TOOLS, TOOL_METHODS } from "../packages/mcp/tools";
 import { ProjectStore } from "../packages/project-core/store";
@@ -682,7 +682,7 @@ test("shared cutout registration survives one approval loss and stops on the las
   t.after(()=>fs.rm(dir,{recursive:true,force:true}));
   const file = path.join(dir,"source");
   await fs.writeFile(file,"source");
-  const output = path.join(dir,cutoutPath(p.assets[0],"edge4-"+sourceKey(p.assets[0],await fs.stat(file))));
+  const output = path.join(dir,cutoutPath(p.assets[0],"edge5-"+sourceKey(p.assets[0],await fs.stat(file))));
   await fs.mkdir(path.dirname(output),{recursive:true});
   await fs.writeFile(output,"cached matte");
   for (const revokeBoth of [false,true]) {
@@ -901,4 +901,53 @@ test("cutout polling is scoped, prompts once and never submits after revocation"
   await new Promise(resolve=>setImmediate(resolve));
   assert.throws(()=>poll(session), /revoked/);
   assert.equal(starts,1);
+});
+
+test("a textured target can turn, grow and reappear after two missing frames", () => {
+  const width=192, height=108, count=32;
+  const raw = new Uint8Array(width*height*count).fill(32);
+  const box={x:38/width,y:42/height,width:24/width,height:24/height};
+  for (let n=0;n<count;n++) {
+    if (n===12 || n===13) continue;
+    const a=n*Math.PI/90, scale=1+n/80;
+    for(let y=-24;y<=24;y++) for(let x=-24;x<=24;x++) {
+      const u=(x*Math.cos(a)+y*Math.sin(a))/scale, v=(y*Math.cos(a)-x*Math.sin(a))/scale;
+      if(Math.abs(u)<12 && Math.abs(v)<12)
+        raw[(n*height+54+y)*width+50+2*n+x]=Math.round(135+48*Math.sin(u*.84)+42*Math.cos(v*.58)+28*Math.cos((v-u)*.37));
+    }
+  }
+  const keys=trackCentres(raw,box,0,1e6/30);
+  assert.equal(keys.length,count);
+  assert.ok(Math.abs(keys.at(-1)!.scale!-1.39)<.12);
+  assert.throws(()=>trackCentres(raw,box,0,1e6/30,false),/target/);
+  for(const [n,k] of keys.entries()){
+    assert.ok(Math.hypot(k.params.cx*width-(50+2*n), k.params.cy*height-54)<1.6, "drift at frame "+n);
+  }
+  assert.throws(()=>trackCentres(raw.subarray(0,width*height*14),box,0,1e6/30),/target/);
+});
+
+test("a second identical feature must not silently hijack the path",()=>{
+  const raw=new Uint8Array(192*108*2);
+  for(const [n,x0] of [[0,50],[1,39],[1,61]])
+    for(let y=-8;y<=8;y++) for(let x=-8;x<=8;x++)
+      raw[192*(108*n+54+y)+x0+x]=(x*51+y*23+124)&255;
+  assert.throws(()=>trackCentres(raw,{x:41/192,y:45/108,width:18/192,height:18/108},0),/ambiguous/);
+});
+
+test("matte repairs survive brief occlusion without following a moving edge or freezing a change", () => {
+  const side = 16, count = side ** 2;
+  const stabilize = matteHistory(side);
+  const frame = (value: number, grey: number) => {
+    const alpha = Buffer.alloc(count, value);
+    stabilize(alpha, Buffer.alloc(count * 3, grey));
+    return alpha[127];
+  };
+  for (let n = 0; n < 15; n++) assert.equal(frame(255, 220), 255);
+  assert.equal(frame(0, 72), 0, "different colour moves over the old foreground");
+  assert.equal(frame(0, 72), 0);
+  assert.ok(frame(0, 220) > 225, "fill a transient hole on the returning surface");
+  for (let n = 0; n < 16; n++) frame(0, 220);
+  assert.equal(frame(0, 220), 0);
+  for (let n = 0; n < 15; n++) frame(0, 220);
+  assert.ok(frame(255, 220) < 30, "suppress transient background leakage");
 });

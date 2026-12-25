@@ -410,7 +410,9 @@ function present(now: number) {
     for (const l of layers) if (l.reader && l.run) l.reader.release(l.run.id, l.src);
     post({ type: "presented", time: Math.round(time), key: model.key, playing: true });
   }
-  if (!playing && !preparing && !scrubbing && landed === seekId) planStills();
+  // Let preview copies answer repeated seeks before competing for the
+  // decoder with a full-resolution still that would immediately be discarded.
+  if (!playing && !preparing && !scrubbing && landed === seekId && now - lastSeekAt >= 100) planStills();
   // Review captures: the exact frame of every layer for the latest model is on the canvas.
   if (shownAsks.length && paused && !scrubbing && !editSince && !dirty && complete && table.covers(target) && frames.every((f, i) => f === lastDrawn[i])) {
     for (const a of shownAsks.filter((a) => a.time === target)) post({ type: "shown", id: a.id });

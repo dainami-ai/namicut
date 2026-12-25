@@ -10,6 +10,7 @@ import { binary, type ProjectStore } from "../packages/project-core/store";
 import { exportFrameCount, frameTime, SOURCE_FRAME_SLACK } from "../packages/project-core/frames";
 import { recordExport } from "../packages/project-core/delivery";
 import { pictureFix, visualCheck } from "../apps/desktop/visual-check";
+import { trackMask } from "../apps/desktop/track-mask";
 import sharp from "sharp";
 import { exportProject } from "../packages/motion/export";
 
@@ -121,4 +122,67 @@ test("visual review checks the displayed frame up to the last microsecond of an 
   const preview = await sharp({create:{width:160,height:90,channels:3,background:"black"}}).png().toBuffer();
   const result = await visualCheck(store,{revision,clipIds:[],exportId:video.id,times:[33332,33333,999999]},async()=>preview);
   assert.deepEqual(result.samples!.map(s=>[s.frame,s.time]),[[0,0],[1,33333],[29,966667]]);
+});
+
+test("a translucent static wallpaper is blended once and repeated on the delivery clock",async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),"nami-backdrop-"));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  await sharp({create:{width:32,height:32,channels:4,background:{r:255,g:255,b:255,alpha:.5}}})
+    .png().toFile(path.join(root,"paper.png"));
+  const p=createProject("Backdrop");
+  p.canvas={...p.canvas,width:32,height:32,fps:30,background:"#000000",backgroundAssetId:"paper",wallpaperSet:undefined};
+  p.assets=[{id:"paper",name:"paper.png",path:"paper.png",kind:"image",width:32,height:32,hasAudio:false,duration:0}];
+  const chunks:Buffer[]=[];
+  const stream=new Writable({write(chunk,_,done){chunks.push(Buffer.from(chunk));done()}});
+  await exportProject(p,root,()=>{},{output:path.join(root,"unused"),losslessVideoOnly:true,
+    videoStream:stream,range:{start:1_333_333,end:1_566_667},videoFrames:7});
+  stream.end();
+  const data=Buffer.concat(chunks),stride=32*32*1.5;
+  assert.equal(data.length,7*stride);
+  assert.ok(data[0]>110&&data[0]<145,"retains translucent white over black");
+  for(let i=1;i<7;i++) assert.deepEqual(data.subarray(i*stride,(i+1)*stride),data.subarray(0,stride));
+});
+
+test("tracking covers a 24 fps cut beginning between 30 fps source frames", async t => {
+  const {project, file, store} = await sampleVideo(t);
+  // Use a static textured feature to isolate sampling from pose changes.
+  execFileSync(binary("ffmpeg"), ["-v","error","-y","-f","lavfi","-i","testsrc2=s=160x90:r=30:d=1",
+    "-vf","trim=end_frame=1,loop=loop=29:size=1,setpts=N","-threads","1",file]);
+  project.canvas.fps = 24;
+  const clip = project.clips[0];
+  clip.in = 250000;
+  clip.duration = 500000;
+  const command = await trackMask(store, project.revision, {
+    clipId: clip.id, mode: "focus", box: {x:.23,y:.1,width:.18,height:.28},
+  });
+  const updated = apply(project, command, project.revision);
+  const keys = updated.clips[0].effects![0].keys!;
+  assert.equal(keys.length, 12);
+  assert.equal(keys[0].at, 250000);
+  assert.equal(keys.at(-1)!.at, 708333);
+});
+
+test("follow adds a slide path to editable text over a moving feature", async t => {
+  const {project, file} = await sampleVideo(t);
+  execFileSync(binary("ffmpeg"), ["-v","error","-y","-f","lavfi","-i","color=s=160x90:r=30:d=1",
+    "-vf","drawbox=x=31:y=30:w=23:h=24:color=white:t=4,drawbox=x=36:y=38:w=5:h=5:color=red:t=fill,scroll=horizontal=.00625",
+    "-threads","1",file]);
+  const { template } = await import("../packages/motion");
+  const motion = { ...template("clear-title"), duration: 500000 };
+  project.canvas = { ...project.canvas, width: 160, height: 90, fps: 30 };
+  project.layoutStyle = { ...project.layoutStyle, padding: 0 };
+  const p = apply(project, {type: "motion", motion, start: 0}, project.revision);
+  const layer = p.clips.at(-1)!;
+  const store = {project:p,assetPath:async()=>file} as unknown as ProjectStore;
+  const command = await trackMask(store, p.revision, {clipId:p.clips[0].id, mode:"follow", followId:layer.id,
+    box:{x:29/160,y:29/90,width:27/160,height:26/90},to:500000});
+  const next = apply(p, command, p.revision);
+  const moved = next.clips.at(-1)!;
+  assert.equal(moved.motionId, motion.id);
+  assert.equal(moved.effects![0].type, "slide");
+  assert.equal(moved.effects![0].keys!.length,15);
+  assert.ok(Math.abs(moved.effects![0].keys!.at(-1)!.params.x) > .06);
+  assert.throws(() => apply(next,{type:"effectAdd",clipId:layer.id,effect:{
+    type:"zoom",from:0,to:500000,params:{scale:2},
+  }},next.revision), /slide/);
 });

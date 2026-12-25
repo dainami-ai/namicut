@@ -116,7 +116,7 @@ export class CutoutService {
   private async prepare(store: CutoutStore, p: Project, asset: Asset, id: string, fast: boolean, agent: boolean) {
     const assetId = asset.id;
     const file = await store.assetPath(assetId);
-    const key = (fast ? "fast-" : "edge4-") + sourceKey(asset, await fs.stat(file));
+    const key = (fast ? "fast-" : "edge5-") + sourceKey(asset, await fs.stat(file));
     checkOperation();
     const cached = cachedCutout(p, asset, key);
     if (cached) return this.done(id, { projectId: p.id, assetId, progress: 1, state: "ready", resultId: cached.id });

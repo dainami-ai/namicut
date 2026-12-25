@@ -136,3 +136,13 @@ test("Smooth time runs on evenly between the sound's uneven steps, never ahead b
   assert.ok(Math.abs(out[60] - 1_000_000) <= 40_000, "stays within a step of the sound");
   assert.equal(smooth.at(200_000, 1100, 1000), 200_000, "a seek back is followed at once");
 });
+
+test("a moving text overlay follows its canvas offset at the displayed time", () => {
+  const overlay: Clip = { ...clip, assetId: undefined, motionId: "label", trackId: "motion", punch: undefined,
+    rect: {x: .1, y: .2, width: .5, height: .25},
+    effects: [{id: "path", type: "slide", from: 0, to: 1000000, params: {}, keys: [
+      {at: 0, params: {x: 0, y: 0}}, {at: 500000, params: {x: .125, y: -.0625}},
+    ]}] };
+  const look = paintLayer({clip: overlay, time: 500000, hidden: false, warm: false}, undefined, canvas, null, false);
+  assert.equal(look.outer.transform, "translate(25%, -25%)");
+});

@@ -5,7 +5,7 @@ import { arch, platform } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import sharp from "sharp";
-import { CUTOUT_ENCODE, CUTOUT_MODEL, stabilizeMatte, refineMatte, matteQuality, combineMattes } from "../../packages/project-core/cutout";
+import { CUTOUT_ENCODE, CUTOUT_MODEL, stabilizeMatte, refineMatte, matteHistory, matteQuality, combineMattes } from "../../packages/project-core/cutout";
 
 /**
  * Make cut-out, in its own process (plain Node inside the NamiCut binary): reads the whole source at a constant
@@ -58,6 +58,7 @@ async function render(q: Request, part: string, ort: typeof import("onnxruntime-
   let pending = Buffer.allocUnsafe(bytes), filled = 0, n = 0, lastSay = 0;
   /** One frame: person model on a small copy, mask scaled back, picture + mask as RGBA. */
   let priorShare:number|undefined;
+  const stabilize = q.fast ? undefined : matteHistory(S);
   const segment = async (rgb: Buffer) => {
     const small = await sharp(rgb, { raw: { width: W, height: H, channels: 3 } }).resize(S, S, { kernel: "lanczos3", fit: "fill" }).raw().toBuffer();
     let max = 1;
@@ -77,9 +78,10 @@ async function render(q: Request, part: string, ort: typeof import("onnxruntime-
       return result;
     };
     const mask=await predict(false);
-    if(!q.fast){
+    if(stabilize){
       if(matteQuality(mask,priorShare).retry) combineMattes(mask,await predict(true),priorShare);
       priorShare=matteQuality(mask).share;
+      stabilize(mask, small);
     }
     // One channel out (sharp would otherwise widen a grey picture to three).
     const full = await sharp(mask, { raw: { width: S, height: S, channels: 1 } }).resize(W, H, { kernel: "lanczos3", fit: "fill" }).toColourspace("b-w").extractChannel(0).raw().toBuffer();

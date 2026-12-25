@@ -395,6 +395,18 @@ export async function exportProject(
       } else file = await backdropFile(canvas, cache);
       // A still is read once and repeated by reference (repeat()); a looped input re-decodes
       // a full canvas picture for every frame and queues several of them.
+      // A constant backdrop can be blended with the solid canvas just once.
+      // Repeat the flattened picture, preserving alpha, colour conversion and
+      // the canvas clock even when the wallpaper itself has another frame rate.
+      if (file && options.videoStream && options.losslessVideoOnly && boundaries.length === 2) {
+        args.push("-i",file);
+        filters.push(
+          `[${v}:v]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,setpts=PTS-STARTPTS[bg${v}]`,
+          `[0:v][bg${v}]overlay,trim=end_frame=1${repeat(frames / fps)}[backdrop]`,
+        );
+        layer = "backdrop";
+        continue;
+      }
       if (file) args.push("-i", file);
       else
         args.push(

@@ -276,6 +276,19 @@ test("a display refresh between adjacent shaders keeps the current program and i
   assert.equal(out[LAYER.customValues], 20);
 });
 
+test("one source key can be corrected without losing its other values, easing or neighbours", () => {
+  const keys = [10, 11, 12].map((t, i) => ({ at: ticks(t), ease: "smooth" as const, params: { x: i / 10, y: .1 } }));
+  const p = run(project(), { type: "effectAdd", clipId: "c1", effect: {
+    type: "slide", id: "path", from: ticks(10), to: ticks(13), params: {}, keys,
+  }});
+  const correct = (at: number, x: number) => run(p, { type: "effectUpdate", id: "path", value: { key: { at, params: { x } } } });
+  const corrected = correct(ticks(11), .125);
+  assert.deepEqual(clipOf(corrected).effects![0].keys, [keys[0], { ...keys[1], params: { x: .125, y: .1 } }, keys[2]]);
+  assert.deepEqual(clipOf(p).effects![0].keys, keys);
+  assert.throws(() => correct(ticks(11) + 1, .2), /existing key/);
+  assert.throws(() => correct(ticks(11), 7), /Key x/);
+});
+
 test("undoing a graphic move and effect retime together leaves the next shot in place", () => {
   const source = project();
   source.clips.push({ ...clipOf(source), id: "next", start: ticks(20), in: ticks(30) });
