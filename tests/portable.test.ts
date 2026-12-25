@@ -3,6 +3,7 @@ import "./agent-apps.test";
 import "./mcp-discovery.test";
 import "./mcp-permissions.test";
 import "./mcp-roles.test";
+import "./mcp-handoff.test";
 import "./agent-pairing.test";
 import "./editor-layout.test";
 import "./review-state.test";

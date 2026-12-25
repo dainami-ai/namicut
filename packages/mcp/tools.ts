@@ -302,6 +302,8 @@ export const TOOL_METHODS: Record<string, string> = {
   editor_style_prefs: "stylePrefs",
   editor_state: "state",
   editor_projects: "projects",
+  editor_request_access: "requestAccess",
+  editor_handoff_update: "handoffUpdate",
   editor_create: "create",
   editor_open: "open",
   editor_show_styles: "showStyles",
@@ -397,6 +399,7 @@ const block = {
   properties: { type: { enum: BLOCK_TYPES_LIST } },
   required: ["type"],
 };
+export const pairedOnly = new Set(["editor_request_access", "editor_handoff_update"]);
 export const TOOLS = [
   {
     name: "editor_guide",
@@ -407,6 +410,18 @@ export const TOOLS = [
     name: "editor_discover",
     description: "Start here. Read current access, project, revision, selection and available tools without pinning. Pass a tool name for its input, example, effects and recovery.",
     inputSchema: schema({ tool: string }),
+  },
+  {
+    name: "editor_request_access",
+    description: "Resolve a local project link. Only use action request if the user wants access. Check a pending receipt with action status. Only the desktop owner can approve.",
+    inputSchema: schema({ action: {enum:["resolve","request","status"]}, link:{type:"string",maxLength:100}, receipt:{type:"string",maxLength:64} }),
+  },
+  {
+    name: "editor_handoff_update",
+    description: "Save a shared editing note when requested. Read editor_state with includeHandoff first. Pass empty strings to clear. Never include private chats, credentials or paths.",
+    inputSchema: schema({projectId,version:number,revision:number,requestId,
+      summary:{type:"string",maxLength:2000},done:{type:"string",maxLength:2000},next:{type:"string",maxLength:2000}},
+      ["version","revision","requestId","summary","done","next"]),
   },
   ...BASE_TOOLS.map((tool: any) => {
     const method = TOOL_METHODS[tool.name];

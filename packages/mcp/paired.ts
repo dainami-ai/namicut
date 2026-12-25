@@ -64,13 +64,13 @@ export function scopedTools(access: ToolAccess) {
   return pairedTools.filter(t => permitsMethod(access, TOOL_METHODS[t.name])).map(t => {
     if (access.role !== "full") {
       if (TOOL_METHODS[t.name] === "agentPreview") return previewInputs(t, false, false);
-      if (TOOL_METHODS[t.name] === "state") return { ...t, inputSchema: schema({ projectId: string }),
+      if (TOOL_METHODS[t.name] === "state") return { ...t, inputSchema: schema({ projectId: string, includeHandoff: {type:"boolean"} }),
         description: access.role === "editor" ? "Read clips and zoom IDs. Use zoomUpdate with id and value to revise an existing zoom." : t.description };
       return t;
     }
     switch (TOOL_METHODS[t.name]) {
       case "state": return { ...t, description: "Read the current timeline. For editable IDs and safe settings, send detail with the current revision and clipIds or zero-based captionOffset and gradeOffset. Each page has up to 50 entries. Send demo {action,revision,...} alone for browser preflight, actions, focus, pace and replace plans.",
-        inputSchema: schema({ ...t.inputSchema.properties, detail: schema({
+        inputSchema: schema({ ...t.inputSchema.properties, includeHandoff:{type:"boolean"}, detail: schema({
           revision: number, clipIds: { type: "array", items: string, minItems: 1, maxItems: 8 },
           captionOffset: { ...number, minimum: 0 }, gradeOffset: { ...number, minimum: 0 },
         }, ["revision"]) }) };
@@ -116,8 +116,8 @@ export function accessHelp(access: ToolAccess) {
       "Read editor_state with detail {revision,clipIds,gradeOffset:0,captionOffset:0} to revise effects or captions by ID."
     ], inputs: ["media/", "page-files/", "exports/", ...(access.folder ? ["source/"] : [])] } : {}),
     choices: [
-      ...(access.role === "viewer" ? ["Editor enables timeline editing and teams."] : []),
-      ...(!full ? ["Full access enables local production and export."] : [
+      ...(access.role === "viewer" ? ["Timeline only enables editing and teams."] : []),
+      ...(!full ? ["Editor enables local production and export."] : [
         ...(!access.folder ? ["Share a source folder to import outside the project."] : []),
         ...(!canCreate(access) ? ["Allow new projects in Agent connections to enable editor_create."] : []),
         ...(!access.library ? ["Enable connected styles and instructions to use the library."] : []),

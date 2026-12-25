@@ -550,10 +550,11 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
   function managedChoice(a: AgentApp): Permission {
     return { id:"", slot:a.pairSlot!, name:a.name, managed:a.id, revision:a.revision };
   }
+  const requestOnly = role === "viewer" && !all && !selected.length && !permission?.rules?.length;
   const change = (action: "switch" | "approve" | "revoke") => void run(async () => {
     await window.nami.call("agentPermissions", { action, workspace, enabled, confirm: true,
       id: permission?.id, slot: permission?.slot, managed: permission?.managed, revision: permission?.revision,
-      version: permission?.policyVersion, createProjects: role === "full" && allowCreate, projects: all ? "workspace" : selected, role, ...(role === "full" ? options : {}) });
+      version: permission?.policyVersion, requestOnly, createProjects: role === "full" && allowCreate, projects: all ? "workspace" : selected, role, ...(role === "full" ? options : {}) });
     open();
     notify(action === "switch" ? "Shared access ended" : action === "approve" ? "Permissions saved" : "Access removed");
   });
@@ -757,7 +758,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
                   <button onClick={() => open({ action: "Manual setup", host: { name: a.name } })}>Advanced setup</button>}
               </> : (!a.available ? "Command unavailable. Check the app’s MCP settings." :
                 <>
-                  {!a.tracked && !a.outdated && <button disabled={working} onClick={() => open({action:"Track activity",app:a})}>Track activity</button>}
+                  {!a.tracked && !a.outdated && <button disabled={working} onClick={() => open({action:restricted?"Repair":"Track activity",app:a})}>{restricted?"Reconnect":"Track activity"}</button>}
                   <button disabled={working} onClick={() => open({action: "Remove setup", app: a})}>Remove setup</button>
                 </>)}
             {a.sessions.map((id, i) => <button key={id} disabled={working} onClick={() => void run(async () => {
@@ -840,6 +841,9 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
               <button key={r} aria-pressed={role === r} onClick={() => setRole(r)}>
                 {mark(r)}<span><strong>{roleLabels[r]}</strong><small>{roleHelp[r]}</small></span><i/>
               </button>)}</div>
+            {requestOnly && <small>No projects shared. This setup can request access by link.</small>}
+            {!!permission.rules?.length && permission.role && ((permission.role === "full" && role !== "full") || (permission.role === "editor" && role === "viewer")) &&
+              <small>This also limits higher project roles to {roleLabels[role]}.</small>}
             {role === "full" && <label><input type="checkbox" checked={allowCreate} onChange={e => setAllowCreate(e.target.checked)}/>Allow new projects</label>}
             {role === "full" && <details className="permission-more">
               <summary>{mark("settings")}Sources and permissions{mark("next")}</summary>
@@ -858,7 +862,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
           <div className="connect-actions">
             {!permission.managed && <button className="permission-revoke" disabled={working} onClick={() => permission.role ? open({action:"Revoke access",permission}) : change("revoke")}>{permission.role ? "Revoke" : "Decline"}</button>}
             <button disabled={working} onClick={close}>Cancel</button>
-            <button className="primary" disabled={working || (!all && !selected.length && !permission.rules?.length && !(role === "full" && allowCreate))} onClick={() => change("approve")}>{permission.role ? "Save" : "Allow access"}</button>
+            <button className="primary" disabled={working || (!requestOnly && !all && !selected.length && !permission.rules?.length && !(role === "full" && allowCreate))} onClick={() => change("approve")}>{permission.role ? "Save" : requestOnly ? "Connect only" : "Allow access"}</button>
           </div>
         </> : action === "Add agent" ? <>
           {availableCount > 0 ? <p>Found on this {/Mac/.test(navigator.platform) ? "Mac" : "computer"}</p> :

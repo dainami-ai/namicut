@@ -8,9 +8,11 @@ export type AccessOptions = {
   createProjects?: boolean;
   rules?: readonly ProjectRule[];
   policyVersion?: number;
- folder?: string; library?: boolean; posting?: boolean };
+  folder?: string; library?: boolean; posting?: boolean;
+};
 
 export const methodRoles = {
+  requestAccess: "viewer", handoffUpdate: "full",
   discover: "viewer", guide: "viewer", projects: "viewer", open: "viewer", state: "viewer",
   transcriptRange: "viewer", inspectFrame: "viewer", agentPreview: "viewer", history: "viewer",
   edit: "editor", team: "editor", focus: "editor", pageRead: "editor", partsRead: "editor",

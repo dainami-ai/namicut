@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { callEditor } from "./client";
 import { failure } from "./failures";
-import { TOOLS } from "./tools";
+import { pairedOnly, TOOLS } from "./tools";
 declare const __NAMI_VERSION__: string | undefined; // set from package.json by scripts/build.mjs
 const index = process.argv.indexOf("--connection");
 const desktop = process.argv[2] === "--claude-desktop";
@@ -49,7 +49,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
   }
   // Let the editor retire its setup prompt without delaying tool discovery when offline.
   if (!desktop && process.env.NAMICUT_SETUP_ID) void call("agent_loaded", {}).catch(() => {});
-  return { tools: [...TOOLS] };
+  return { tools: TOOLS.filter(t=>!pairedOnly.has(t.name)) };
 });
 /** Each connector process is one agent session; NamiCut pins it to a project and shows it by name. */
 const sessionId = randomUUID();

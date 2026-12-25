@@ -89,6 +89,7 @@ export function writesStylePrefs(a: Args) {
 }
 
 const rules: Record<string, Rule> = {
+  requestAccess: catalogue, handoffUpdate: (_,full) => full ? edit : denied(),
   discover: catalogue, guide: catalogue, projects: catalogue, open: view,
   agentTranscription: (_, full) => full ? edit : denied(),
   processAudio: (_, full) => full ? edit : denied(),
@@ -207,7 +208,7 @@ export function authorizeTool(grant: AgentGrant, context: {
   if (scope !== "project" && args.projectId !== undefined) denied();
   if (scope === "job") {
     const job = context.job;
-    if (!job || job.jobId !== id(args.jobId) || !ownsJob(grant, job)) denied();
+    if (!job || job.jobId !== id(args.jobId) || !ownsJob(grant, job) || projectRole(grant,job.projectId) !== grant.role) denied();
     return { scope, projectId: job.projectId };
   }
   if (scope !== "project") return { scope };
@@ -215,6 +216,6 @@ export function authorizeTool(grant: AgentGrant, context: {
   const target = method === "open" ? args.id : args.projectId === undefined ? context.pinnedId : args.projectId;
   const projectId = id(target);
   if (method !== "open" && context.pinnedId && projectId !== context.pinnedId) denied();
-  if (!includesProject(grant, projectId)) denied();
+  if (projectRole(grant, projectId) !== grant.role) denied();
   return { scope, projectId };
 }

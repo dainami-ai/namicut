@@ -73,9 +73,11 @@ export class AgentGrants {
     const base = this.authenticate(authorization);
     const policy = this.policy?.(base.id);
     const input = args as {id?: string; projectId?: string} | null;
-    const project = context.job?.projectId ?? (name === "editor_open" ? input?.id : input?.projectId ?? context.pinnedId);
+    const isJob = ["exportRetry","exportCancel","exportJobStatus"].includes(TOOL_METHODS[name]);
+    const project = isJob ? context.job?.projectId : name === "editor_open" ? input?.id : input?.projectId ?? context.pinnedId;
     const resolve = (access?: ToolAccess) => {
-      const scoped = access ? { ...base, ...access, id: base.id } : base;
+      const scoped = access ? { ...base, role:access.role, projects:access.projects, rules:access.rules,
+        policyVersion:access.policyVersion, createProjects:access.createProjects } : base;
       return resolvedAccess(scoped, name === "editor_create" || name === "editor_export_list" ? undefined : project);
     };
     const grant = resolve(policy);

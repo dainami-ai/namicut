@@ -135,7 +135,7 @@ import { PagePanel } from "./page-blocks";
 import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, ToggleRow, ChoiceRow, TimecodeBox } from "./panel-controls";
 import { units, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, layerChoices, clipSettings, type InKind, type InDir } from "./panel-values";
 import { AgentGroupBar, AgentLightRuler, AgentLightTimeline, agentsOnVideo } from "./agent-light";
-import { ProjectSharing } from "./project-sharing";
+import { ProjectSharing, RequestNotice } from "./project-sharing";
 import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, TakeoverNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent, type TakeoverNoticeEvent } from "./agents-ui";
 import { DEFAULT_PARTS } from "../pointer";
 declare global {
@@ -1936,7 +1936,8 @@ function App() {
           onAgents={() => {setInviteProject(undefined);setSettingsPanel("agents")}}
         />
       )}
-      {sharing && <ProjectSharing key={sharing.id} workspace={state.workspace} project={sharing} enabled={state.mcpEnabled}
+      {!sharing && !settingsPanel && !showSettings && state.mcpEnabled && <RequestNotice workspace={state.workspace} open={setSharing}/>}
+      {sharing && <ProjectSharing key={state.workspace+sharing.id} workspace={state.workspace} project={sharing} enabled={state.mcpEnabled}
         close={()=>setSharing(undefined)} connect={()=>{setInviteProject(sharing.id);setSharing(undefined);setSettingsPanel("agents")}}/>}
       {settingsPanel && (
         <div

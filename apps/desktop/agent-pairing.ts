@@ -4,6 +4,7 @@ import { fsyncSync, constants, promises as fs, fstatSync, ftruncateSync, lstatSy
 import path from "node:path";
 import { atomic } from "../../packages/project-core/store";
 import { pairFile, validSlot } from "../../packages/mcp/paired";
+import { AgentLinks } from "./agent-links";
 import { AgentGrants } from "./agent-grants";
 import { agentName } from "./agent-access";
 
@@ -72,13 +73,15 @@ export async function migrate(connection: string, workspace: string) {
 // every enable. Only the local connector reads its owner-only session file.
 export class Pairings {
   readonly grants: AgentGrants;
+  readonly links: AgentLinks;
   readonly enrollment = randomBytes(32).toString("hex");
   readonly pending = new Map<string, Request>();
   private active = new Map<string, string>();
   private closed = false;
   private changing = false;
   constructor(readonly connection: string, readonly workspace: string, private saved: Approval[],
-              private readonly onRevoke?: (id: string, projectId?: string) => void) {
+              private readonly onRevoke?: (id: string, projectId?: string) => void, notify = () => {}) {
+    this.links = new AgentLinks(connection,workspace,notify);
     this.grants = new AgentGrants(workspace, id => this.lookup(id));
   }
   private revoke(slot: string) {
@@ -198,6 +201,8 @@ export class Pairings {
         catch (e: any) { if (e.code !== "ENOENT") throw invalid(); }
       }
       if (prior && (prior.name !== name || !validSlot(prior.id))) throw invalid();
+      if (prior && projectRole(row,prior.id) !== "full" &&
+          (prior.version !== version || row.rules?.some(rule => rule.id === prior.id))) throw invalid();
       current();
       const video = prior ? await load(prior.id) : await make(async id => {
         if (requestId) await atomic(receipt, { name, id, version }, () => { current(); });
@@ -241,12 +246,18 @@ export class Pairings {
     if (this.closed || this.changing) throw invalid();
     const prior = this.reconcile();
     const current = [...prior, ...this.pending.values()].find(r => r.id === id);
-    if (!current || (choice && ((!validScope(choice.projects) && !((choice.createProjects || choice.rules?.length) && Array.isArray(choice.projects) && !choice.projects.length)) || !validOptions(choice)))) throw invalid();
+    if (!current) throw invalid();
+    if (choice) {
+      const empty = Array.isArray(choice.projects) && choice.projects.length === 0;
+      const limited = choice.role === "viewer" && choice.policyVersion === 1;
+      if (!validOptions(choice) || !validRules(choice, 3) ||
+          (!validScope(choice.projects) && !(empty && (limited || choice.createProjects || choice.rules?.length)))) throw invalid();
+    }
     this.changing = true;
     try {
       const rows = prior.filter(r => r.slot !== current.slot);
       const next = choice && { name: current.name, slot: current.slot, id: randomUUID(), role: choice.role, projects: choice.projects,
-        ...(choice.createProjects !== undefined || choice.rules ? { policyVersion: 1, rules: choice.rules, createProjects: choice.createProjects } : {}),
+        ...(choice.policyVersion || choice.createProjects !== undefined || choice.rules ? { policyVersion: 1, rules: choice.rules, createProjects: choice.createProjects } : {}),
         ...(choice.role === "full" ? { library: choice.library, posting: choice.posting, folder: choice.folder } : {}) };
       if (next) rows.push(next);
       this.revoke(current.slot);

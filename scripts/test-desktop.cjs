@@ -174,7 +174,10 @@ async function checkPermissions(call, project) {
   const profile = process.env.NAMI_USER_DATA;
   const workspace = (await call("state")).workspace;
   const read = () => call("agentApps", { progress: true });
-  const change = (action, fields) => call("agentPermissions", { workspace, action, ...fields });
+  const change = async (action, fields) => {
+    const version = action === "approve" ? (await read()).approvals.find(r => r.id === fields.id)?.policyVersion : undefined;
+    return call("agentPermissions", { workspace, action, version, ...fields });
+  };
   const connect = async (name, config) => {
     const client = new Client({ name, version: "1" });
     await client.connect(new StdioClientTransport({ ...config, stderr: "ignore" }));
@@ -328,7 +331,7 @@ async function checkPermissions(call, project) {
     const permit = async (slot, projects, extra = {}) =>
       change("approve", { id: (await read()).approvals.find(r => r.slot === slot).id, role: "full", projects, ...extra });
     await permit(manualSlot, "workspace", { folder: sourceDir, library: true, posting: true });
-    assert.equal((await tools(manual)).length, 65);
+    assert.equal((await tools(manual)).length, 67);
     await permit("cli", "workspace", { library: true, posting: true });
     assert.deepEqual(JSON.parse((await cli("discover")).stdout).tools.sort(), (await tools(manual)).sort());
     for (const name of await tools(manual)) {
@@ -577,9 +580,11 @@ async function checkPermissions(call, project) {
       await new Promise(resolve => setTimeout(resolve, 50));
     assert.equal(await currentStage(), "cancelled");
     await run(manual, "editor_export_status", { jobId: pending.id }, true);
-    assert.equal((await tools(manual)).length, 9);
+    const inspection = await tools(manual);
+    assert.equal(inspection.length, 10);
+    assert.ok(inspection.includes("editor_request_access") && !inspection.includes("editor_handoff_update"));
     await run(manual, "editor_export_status", { jobId: output.jobId }, true);
-    console.log("Full access: 65 matching MCP and CLI schemas, lead + four helpers, split, captions, Page, title, video + audio export, isolated jobs and downgrade cancellation verified");
+    console.log("Editor with all options has 67 matching MCP and CLI schemas, lead + four helpers, split, captions, Page, title, video + audio export, isolated jobs and downgrade cancellation verified");
 
     const folder = path.join(profile, "agent-permissions");
     const records = fs.readdirSync(folder);

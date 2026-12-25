@@ -34,7 +34,7 @@ test("every MCP method has a role, a valid example, and a current reference", as
   const editor = connection("editor", ["project-id"]);
   const full = connection("full", ["project-id"]);
   const trusted = connection("full", "workspace", { library: true, posting: true });
-  assert.deepEqual([viewer, editor, full, trusted].map(c => c.tools.length), [9, 16, 52, 65]);
+  assert.deepEqual([viewer, editor, full, trusted].map(c => c.tools.length), [10, 17, 54, 67]);
   assert.deepEqual(trusted.tools, TOOLS.map(tool => tool.name));
   for (const { name } of TOOLS) {
     const example = pairedExample(name);
