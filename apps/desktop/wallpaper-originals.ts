@@ -36,10 +36,20 @@ export class WallpaperOriginals {
   async available(project?: Project | null) {
     if (!this.origin) return premiumWallpapers.map(d => d.id);
     const present = new Set(await fs.readdir(this.cache).catch(() => []));
-    const names = new Set(project?.assets.map(a => a.name));
+    const names = new Set<string>();
+    for (const a of project?.assets || []) {
+      if (a.kind !== "image" || !a.path.startsWith("media/")) continue;
+      names.add(a.name);
+      // Older imports used e.g. prism-08/portrait.webp. The source path is
+      // a display hint only. Never open the old installation's files.
+      if (a.originalPath) {
+        const parts = a.originalPath.split(/[\\/]/);
+        if (parts.at(-1) === a.name) names.add(parts.slice(-2).join("/"));
+      }
+    }
     return premiumWallpapers.filter(d => d.id === DEFAULT_WALLPAPER ||
       wallpaperFormats.every(f => present.has(path.basename(this.file(d.variants[f]))) ||
-        names.has(assetName(d, f)))).map(d => d.id);
+        names.has(assetName(d, f)) || names.has(d.variants[f].file))).map(d => d.id);
   }
 
   async local(id: string, format: WallpaperFormat) {
@@ -121,9 +131,12 @@ const assetName = (design: WallpaperDesign, format: WallpaperFormat) => design.n
 export async function projectOriginal(store: ProjectStore, id: string, format: WallpaperFormat) {
   const v = wallpaperVariant(id, format);
   const name = assetName(premiumWallpapers.find(d => d.id === id)!, format);
+  // A portable copy may have lost its originalPath. Legacy filenames are
+  // shared by many designs, so still verify the exact catalogue bytes.
+  const legacyName = path.posix.basename(v.file);
   const media = path.join(store.directory, "media");
   for (const asset of store.project?.assets || []) {
-    if (asset.name !== name || asset.kind !== "image" || !asset.path.startsWith("media/")) continue;
+    if ((asset.name !== name && asset.name !== legacyName) || asset.kind !== "image" || !asset.path.startsWith("media/")) continue;
     try {
       const file = await confined(media, path.join(store.directory, asset.path));
       if ((await fs.stat(file)).size === v.bytes && verified(await fs.readFile(file), v)) return asset;

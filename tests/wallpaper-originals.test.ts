@@ -198,3 +198,29 @@ test("storage refuses redirected cache directories and stays hidden on fully bun
   assert.equal(await readFile(file, "utf8"), "saved project");
   assert.equal(await new WallpaperStorage(new WallpaperOriginals(pack, cache, ""), () => {}).run("status"), null);
 });
+
+test("legacy wallpaper filenames reuse the right local originals offline across platforms", async t => {
+  const { store, cache, library, requests } = await fixture(t);
+  const { id, revision } = store.project!;
+  const selected = await installWallpaper(store, library, design.id, id, revision, signal(), true);
+  await rm(cache, { recursive: true });
+  const p = store.project!;
+  for (const a of p.assets) {
+    const format = wallpaperFormats.find(f => selected.assets[f] === a.id)!;
+    a.name = format + ".webp";
+    const relative = design.variants[format].file;
+    a.originalPath = format === "portrait" ? "C:\\old\\" + relative.replaceAll("/", "\\") : "/old/" + relative;
+  }
+  const available = await library.available(p);
+  assert(available.includes(design.id));
+  assert(!available.includes(premiumWallpapers[1].id));
+  // Project exchange can drop provenance. Only the verified copy under media counts.
+  for (const a of p.assets) delete a.originalPath;
+  const again = await installWallpaper(store, library, design.id, id, p.revision, signal(), false);
+  assert.deepEqual(again, selected);
+  assert.equal(requests.length, 4);
+  assert.equal(await projectOriginal(store, premiumWallpapers[1].id, "portrait"), undefined);
+  const file = await store.assetPath(selected.assets.portrait);
+  await writeFile(file, new Uint8Array(design.variants.portrait.bytes));
+  assert.equal(await projectOriginal(store, design.id, "portrait"), undefined);
+});
