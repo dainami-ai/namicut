@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { release, tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { CaptureSetup } from "../apps/desktop/capture-start";
 import { captureFrameRate } from "../packages/project-core/capture-selection";
@@ -27,6 +28,21 @@ test("capture rejects malformed or unsupported rates instead of silently recordi
     [],
   ])
     assert.throws(() => captureFrameRate(value), /frame rate/);
+});
+
+test("screen and camera start together without shifting subsequent camera frames", t => {
+  if (process.platform !== "darwin" || Number(release().split(".")[0]) < 24)
+    return t.skip("Requires macOS 15 capture APIs");
+  const dir = mkdtempSync(resolve(tmpdir(), "camera-start-"));
+  try {
+    const binary = resolve(dir, "timing");
+    execFileSync("xcrun", ["swiftc", "-swift-version", "5", "-parse-as-library",
+      "-D", "CAPTURE_TIMING_TEST", "native/capture-macos/Capture.swift",
+      "tests/capture-start.swift", "-o", binary], { timeout: 90000 });
+    execFileSync(binary, [dir], { timeout: 30000 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("camera and microphone discovery finishes when the screen service never responds", t => {

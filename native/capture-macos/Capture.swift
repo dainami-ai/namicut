@@ -525,6 +525,14 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         if sink.input.mediaType == .audio, pausedAt == nil, stopBoundary == nil {
             previewLevel(sample, channel: name == "microphone.m4a" ? "microphone" : "system")
         }
+        // Screen capture can seed the opening frame at the countdown boundary.
+        // Hold only the first recorded camera image over a short startup gap.
+        // Keep all later timestamps on the microphone clock and never use pre-roll.
+        if name == "camera.mov", sink.first == nil, pauses.isEmpty,
+           let screenStart = sinks["screen.mov"]?.first?.seconds {
+            let lead = timestamp - screenStart
+            if lead > 0 && lead <= 0.1 { offset = lead }
+        }
         sink.append(sample, offset: offset)
     }
     var stream: SCStream?
@@ -1096,6 +1104,7 @@ func readTextLines() {
     return result
 }
 
+#if !CAPTURE_TIMING_TEST
 @main struct Main {
  @MainActor static func main() async {
     let application = NSApplication.shared
@@ -1148,3 +1157,4 @@ func readTextLines() {
     catch { emit(["event":"error", "message":"Could not finish saving. Files remain in the recordings folder. " + error.localizedDescription]) }
  }
 }
+#endif
