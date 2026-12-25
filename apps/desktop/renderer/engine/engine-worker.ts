@@ -3,7 +3,7 @@ import { CLOCK, LAYER, playbackAnchor, playbackTime, type EngineCommand, type En
 import { Compositor, type DrawLayer } from "./compositor";
 import { LayerStore } from "./layer-store";
 import { alphaFrame, frameCount, UnsupportedSource, VideoSourceReader } from "./source-pool";
-import { PlaybackCadence, scrubRestMs, lookahead, runSourceTime, sameRuns, type Segment } from "./scheduler";
+import { LayerCadence, scrubRestMs, lookahead, runSourceTime, sameRuns, type Segment } from "./scheduler";
 import { AudioFeeder } from "./audio-feeder";
 import { bandOfLane } from "../../../../packages/project-core/playback-model";
 
@@ -52,7 +52,7 @@ let lastSeekAt = 0;
 let keyAsk = { at: 0, time: -1 };
 /** Lanes bottom to top and their runs. */
 let lanes: { id: string; runs: VideoRun[] }[] = [];
-const cadence = new PlaybackCadence();
+const cadence = new LayerCadence();
 let playing = false;
 let preparing = 0;
 let rate = 1;
@@ -309,18 +309,17 @@ function askKeyframes(now: number) {
 }
 
 function steadyPlayback(layers: Layer[]) {
-  // Multiple sources (including file masks) must stay on the same clock.
-  const active = layers.filter(l => l.run);
-  const l = active[0];
-  if (rate !== 1 || active.length !== 1 || l.run?.laneId.endsWith("#mask") || !l.wanted || !l.fresh || !l.frame || !l.run || !l.reader) {
+  const active = layers.filter((l): l is Layer & { run: VideoRun } => !!l.run);
+  if (rate !== 1 || !active.length || active[0].run.laneId.endsWith("#mask") ||
+      active.some(l => !l.wanted || !l.fresh || !l.frame || !l.reader)) {
     cadence.reset();
     return;
   }
-  const { reader, run } = l;
-  l.frame = cadence.select(run, l.src, l.frame, stamp => {
-    const got = reader.frameFor(run.id, stamp);
+  const frames = cadence.select(active.map(l => ({ run: l.run, src: l.src, frame: l.frame! })), (i, stamp) => {
+    const l = active[i], got = l.reader!.frameFor(l.run.id, stamp);
     return got.fresh ? got.held?.frame : undefined;
   });
+  frames?.forEach((frame, i) => { active[i].frame = frame; });
 }
 
 function present(now: number) {

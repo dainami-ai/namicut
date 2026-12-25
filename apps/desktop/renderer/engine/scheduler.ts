@@ -66,6 +66,47 @@ export class PlaybackCadence {
   }
 }
 
+/** Prefer a common shift for stacked videos. Slower inserts can hold their
+ * normal frame. Never shift a picture separately from its file mask. */
+export class LayerCadence {
+  private clocks: PlaybackCadence[] = [];
+  private runs: VideoRun[] = [];
+
+  reset() {
+    this.clocks.length = this.runs.length = 0;
+  }
+
+  select<T extends TimedFrame>(layers: readonly { run: VideoRun; src: number; frame: T }[],
+    readyAt: (index: number, stamp: number) => T | undefined): T[] | undefined {
+    if (layers.length !== this.runs.length || layers.some((l, i) => l.run !== this.runs[i])) {
+      this.runs = layers.map(l => l.run);
+      this.clocks = layers.map(() => new PlaybackCadence());
+    }
+    const selected = layers.map(({ run, src, frame }, i) =>
+      this.clocks[i].select(run, src, frame, stamp => readyAt(i, stamp)));
+    if (layers.length < 2) return selected;
+    const leader = selected.findIndex((f, i) => f !== layers[i].frame);
+    if (leader < 0) return selected;
+
+    const shift = selected[leader].timestamp - layers[leader].frame.timestamp;
+    const phase = selected[leader].timestamp - layers[leader].src;
+    const period = selected[leader].duration!;
+    const masked = layers.some(l => l.run.laneId.endsWith("#mask"));
+    if (selected.every((f, i) => {
+      const { frame, src, run } = layers[i];
+      // A 30 fps insert on a 60 Hz display should repeat. Keep its exact
+      // audio-clock choice while the 60 fps camera corrects a jittery tick.
+      if (!masked && f === frame && run.speed === 1 && f.duration && f.duration >= 1.5 * period) return true;
+      return Math.abs(f.timestamp - frame.timestamp - shift) <= 2 &&
+        Math.abs(f.timestamp - src - phase) <= 2;
+    })) return selected;
+    // A late decoder or conflicting correction vetoes the whole group.
+    // Discard the proposed selections since they were never displayed.
+    this.reset();
+    return undefined;
+  }
+}
+
 /** A stretch of one source the decoder must produce, in the order the timeline needs it. */
 export type Segment = {
   /** The run it belongs to (frames are tagged with it). */

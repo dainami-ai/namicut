@@ -5,7 +5,7 @@ import { playbackModel, playbackAudioRuns, playbackBands, laneSegments, laneLaye
 import { buildChunk, tablePlan } from "../apps/desktop/renderer/engine/layer-table";
 import { CLOCK, LAYER, playbackAnchor, playbackTime } from "../apps/desktop/renderer/engine/contract";
 import { heavyAssets, needsPreviewCopy } from "../packages/project-core/preview-copies";
-import { PlaybackCadence, scrubRestMs, pickFrame, lookahead, frameCap, canRunOn, RUN_ON_MAX, sameRuns } from "../apps/desktop/renderer/engine/scheduler";
+import { LayerCadence, PlaybackCadence, scrubRestMs, pickFrame, lookahead, frameCap, canRunOn, RUN_ON_MAX, sameRuns } from "../apps/desktop/renderer/engine/scheduler";
 import { pairAlpha } from "../apps/desktop/renderer/engine/source-pool";
 import { LinearResampler } from "../apps/desktop/renderer/engine/resample";
 import { mixGain, toSample } from "../apps/desktop/renderer/engine/audio-ring";
@@ -68,6 +68,62 @@ test("playback keeps intentional repeats on faster displays and stays bounded ag
       const chosen = c.select(camera, src, direct, t => frames[pickFrame(frames, t)]);
       if (hz / fps >= 2) assert.equal(chosen, direct);
       assert.ok(chosen.timestamp <= src + 2500 && chosen.timestamp + chosen.duration >= src - 1500);
+    }
+  }
+});
+
+test("overlays and file masks only move together on matching frame grids", () => {
+  const mask = { ...camera, id: "alpha", laneId: "camera#mask", in: 1_000_000 };
+  const overlay = { ...camera, id: "pip", laneId: "motion", in: 2_000_000 };
+  const runs = [camera, mask, overlay];
+  function sample(n: number, offset: number, group = runs) {
+    return group.map(run => ({
+      run, src: picture(n).timestamp + run.in + offset,
+      frame: picture(n + run.in * 60 / 1e6 - (offset < -500 ? 1 : 0)),
+    }));
+  }
+  function primed() {
+    const c = new LayerCadence();
+    for (let i = 1; i <= 3; i++) c.select(sample(i, 0), () => undefined);
+    return c;
+  }
+  const layers = sample(4, -1200);
+  const next = (i: number) => picture(4 + 60 * i);
+  const c = primed();
+  assert.deepEqual(c.select(layers, next), [next(0), next(1), next(2)]);
+  assert.deepEqual(c.select(sample(5, 0), next), sample(5, 0).map(l => l.frame));
+
+  const late = primed();
+  assert.equal(late.select(layers, i => i === 1 ? undefined : next(i)), undefined);
+  const after = sample(5, -1200);
+  assert.deepEqual(late.select(after, next), after.map(l => l.frame));
+  const shifted = sample(4, -1200);
+  shifted[2].src += 300;
+  assert.equal(primed().select(shifted, next), undefined);
+  const cut = sample(4, -1200, [camera, mask, { ...overlay, id: "new" }]);
+  assert.deepEqual(primed().select(cut, next), cut.map(l => l.frame));
+  const solo = sample(4, -1200, [camera]);
+  assert.deepEqual(primed().select(solo, next), [solo[0].frame]);
+});
+
+test("a slower insert holds its normal frame while the camera advances, in either layer order", () => {
+  const slower = { ...camera, id: "screen", laneId: "video" };
+  for (const runs of [[camera, slower], [slower, camera], [camera, { ...slower, laneId: "camera#mask" }]]) {
+    const c = new LayerCadence();
+    for (let n = 1; n <= 4; n++) {
+      const src = picture(n).timestamp - (n === 4 ? 1200 : 0);
+      const layers = runs.map(run => ({ run, src, frame: run === camera
+        ? picture(Math.min(n, 3)) : picture(Math.floor((src + 500) * 30 / 1e6), 30) }));
+      const chosen = c.select(layers, i => {
+        assert.equal(runs[i], camera);
+        return picture(n);
+      });
+      if (n !== 4) continue;
+      if (runs[1].laneId.endsWith("#mask")) assert.equal(chosen, undefined);
+      else {
+        assert.deepEqual(chosen?.[runs.indexOf(camera)], picture(4));
+        assert.deepEqual(chosen?.[runs.indexOf(slower)], picture(1, 30));
+      }
     }
   }
 });
