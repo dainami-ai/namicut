@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, stat, readdir, writeFile, rm } from "node:fs/
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
-import { setupReference } from "../apps/desktop/agent-formats";
+import { projectScopeLabel, setupReference } from "../apps/desktop/agent-formats";
 import { approvals, migrate, Pairings } from "../apps/desktop/agent-pairing";
 import { pairFile } from "../packages/mcp/paired";
 
@@ -270,4 +270,130 @@ test("a failed replacement session still closes the downgraded approval", async 
   const fresh = "Bearer " + JSON.parse(await readFile(session, "utf8")).token;
   assert.equal(pairs.grants.authenticate(fresh).role, "viewer");
   assert.deepEqual(closed, [old.id]);
+});
+
+test("a saved setup has separate project roles, exclusions and live commit guards", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "namicut-roles-"));
+  t.after(() => rm(dir, {recursive:true,force:true}));
+  const file = join(dir, "mcp-connection.json");
+  await migrate(file,"studio");
+  const closed: string[] = [];
+  const pairs = new Pairings(file,"studio",[],(_,p)=>closed.push(p ?? "all"));
+  pairs.request("cli","CLI");
+  await pairs.change(pairs.pending.get("cli")!.id,{role:"viewer",projects:["A"]});
+  const [setup] = pairs.reconcile();
+  const token = "Bearer " + JSON.parse(await readFile(pairFile(file,"cli"),"utf8")).token;
+  const call = (id:string, name="editor_state", args={}) =>
+    pairs.grants.authorize(token,{workspace:"studio",pinnedId:id},name,args);
+  const a = call("A");
+  await pairs.share(setup.id,0,"B","full");
+  assert.equal(call("B").grant.role,"full");
+  assert.equal(call("A").grant.role,"viewer");
+  assert.throws(()=>call("C"));
+  assert.throws(()=>call("B","editor_create",{name:"Unapproved"}));
+  assert.throws(()=>call("A","editor_state",{detail:{revision:0}}));
+  assert.throws(()=>call("A","editor_state",{projectId:"B"}));
+  const b = call("B");
+  await assert.rejects(pairs.share(setup.id,0,"A","full"));
+  await pairs.share(setup.id,1,"B","none");
+  assert.deepEqual(closed,["B"]);
+  assert.throws(()=>call("B"));
+  assert.throws(b.assertCurrent);
+  a.assertCurrent();
+  pairs.close();
+  const next = new Pairings(file,"studio",(await approvals(file,"studio"))!);
+  await next.restore();
+  const fresh = "Bearer " + JSON.parse(await readFile(pairFile(file,"cli"),"utf8")).token;
+  const read = (id:string) => next.grants.authorize(fresh,{workspace:"studio",pinnedId:id},"editor_state",{});
+  assert.equal(read("A").grant.role,"viewer");
+  assert.throws(()=>read("B"));
+  next.close();
+});
+
+test("create-only never lists unrelated projects and retries cannot restore an exclusion", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "namicut-create-"));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const file = join(dir,"mcp-connection.json");
+  await migrate(file,"studio");
+  const pairs = new Pairings(file,"studio",[]);
+  pairs.request("desktop","desktop");
+  await pairs.change(pairs.pending.get("desktop")!.id,{role:"full",projects:[],createProjects:true});
+  const id = pairs.reconcile()[0].id;
+  const token = "Bearer " + JSON.parse(await readFile(pairFile(file,"desktop"),"utf8")).token;
+  const ctx = {workspace:"studio"};
+  const open = (id:string) => pairs.grants.authorize(token,ctx,"editor_open",{id});
+  assert.throws(()=>open("other"));
+  let count = 0;
+  const create = (key:string, name="Video") => {
+    const {assertCurrent} = pairs.grants.authorize(token,ctx,"editor_create",{name,requestId:key});
+    return pairs.create(id,key,name,async reserve=>{
+      count++;
+      const id = randomUUID();
+      await reserve!(id,"a".repeat(64));
+      return {id};
+    },async id=>({id}),assertCurrent);
+  };
+  const [a,b,retry] = await Promise.all([create("1"),create("2"),create("1")]);
+  assert.equal(count,2);
+  assert.deepEqual(a,retry);
+  assert.notEqual(a.id,b.id);
+  assert.equal(open(a.id).grant.role,"full");
+  await assert.rejects(create("1","Other"));
+  await pairs.share(id,3,a.id,"none");
+  await assert.rejects(create("1"));
+  assert.throws(()=>open(a.id));
+  assert.equal(open(b.id).grant.role,"full");
+  pairs.close();
+});
+
+test("a restarted connector finishes a reserved project once and never restores deleted videos", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "namicut-retry-"));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const file = join(dir, "mcp-connection.json");
+  const { ProjectStore } = await import("../packages/project-core/store");
+  await migrate(file, dir);
+  let pairs = new Pairings(file, dir, []);
+  pairs.request("desktop", "desktop");
+  await pairs.change(pairs.pending.get("desktop")!.id, {role:"full",projects:[],createProjects:true});
+  const approval = pairs.reconcile()[0].id;
+  const name = "First video";
+  const store = new ProjectStore();
+  await store.setWorkspace(dir);
+  let reserved = "";
+  const create = async (interrupt = false) => {
+    const token = "Bearer " + JSON.parse(await readFile(pairFile(file,"desktop"),"utf8")).token;
+    const {assertCurrent} = pairs.grants.authorize(token,{workspace:dir},"editor_create",{name,requestId:"retry"});
+    return pairs.create(approval, "retry", name, async reserve => {
+      const video = await store.createHidden(name, undefined, async (id, digest) => {
+        reserved = id;
+        await reserve!(id, digest);
+        if (interrupt) throw new Error("interrupted");
+      });
+      return video.project!;
+    }, async (id, pending) => {
+      if (pending) await store.resumeCreation(name, id, pending);
+      return (await store.load(id)).project!;
+    }, assertCurrent);
+  };
+  await assert.rejects(create(true), /interrupted/);
+  assert.ok(reserved);
+  const initial = reserved;
+  pairs.close();
+  pairs = new Pairings(file, dir, (await approvals(file, dir))!);
+  await pairs.restore();
+  assert.equal((await create()).id, initial);
+  assert.equal((await create()).id, initial);
+  assert.deepEqual((await store.list()).map(p=>p.id), [initial]);
+  await rm(await store.directoryFor(initial), {recursive:true});
+  await assert.rejects(create(), /Project not found/);
+  assert.equal((await store.list()).length,0);
+  pairs.close();
+});
+
+test("project summary includes retained shares and exclusions when selection changes", () => {
+  const rules = [{id:"shared", role:"viewer"}, {id:"excluded", role:"none"}] as const;
+  assert.equal(projectScopeLabel(false, [], rules, true, []), "1 project + projects this app creates");
+  assert.equal(projectScopeLabel(false, ["shared","next","excluded"], rules, false, []), "2 projects");
+  assert.equal(projectScopeLabel(true, [], rules, true, []), "All projects except 1");
+  assert.equal(projectScopeLabel(false, [], [], true, []), "Only projects this app creates");
 });

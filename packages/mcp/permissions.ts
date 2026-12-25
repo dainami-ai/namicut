@@ -1,4 +1,4 @@
-import { isRole, permitsMethod, type ToolAccess } from "./roles";
+import { projectRole, canCreate, isRole, permitsMethod, type ToolAccess } from "./roles";
 import type { BatchableCommand, Command } from "../project-core/index";
 import { TOOL_METHODS } from "./tools";
 import { ToolFailure } from "./failures";
@@ -89,6 +89,7 @@ export function writesStylePrefs(a: Args) {
 }
 
 const rules: Record<string, Rule> = {
+  requestAccess: catalogue, handoffUpdate: (_,full) => full ? edit : denied(),
   discover: catalogue, guide: catalogue, projects: catalogue, open: view,
   agentTranscription: (_, full) => full ? edit : denied(),
   processAudio: (_, full) => full ? edit : denied(),
@@ -167,9 +168,8 @@ const rules: Record<string, Rule> = {
 };
 
 export function classifiedMethods() { return Object.keys(rules); }
-export function includesProject(grant: Pick<AgentGrant, "projects">, projectId: string) {
-  return !!projectId && (grant.projects === "workspace" ||
-    (Array.isArray(grant.projects) && grant.projects.includes(projectId)));
+export function includesProject(grant: Pick<AgentGrant, "projects" | "rules">, projectId: string) {
+  return !!projectRole({role:"viewer", ...grant}, projectId);
 }
 
 export type JobOwner = { jobId: string; grantId: string; workspace: string; projectId: string };
@@ -186,7 +186,7 @@ export function authorizeTool(grant: AgentGrant, context: {
   if (!grant || !grant.id || !Number.isSafeInteger(grant.version) || grant.version < 1 ||
       !grant.workspace || context.workspace !== grant.workspace ||
       !isRole(grant.role) ||
-      (grant.projects !== "workspace" && (!Array.isArray(grant.projects) || !grant.projects.length)) ||
+      (grant.projects !== "workspace" && (!Array.isArray(grant.projects) || (!grant.projects.length && !grant.policyVersion && !canCreate(grant)))) ||
       typeof name !== "string" || !Object.hasOwn(TOOL_METHODS, name) || !object(args)) denied();
   const method = TOOL_METHODS[name];
   if (!Object.hasOwn(rules, method)) denied();
@@ -204,11 +204,11 @@ export function authorizeTool(grant: AgentGrant, context: {
     if (right === "edit" ? grant.role !== "editor"
       : !Array.isArray(grant.extras) || !grant.extras.includes(right)) denied();
   }
-  if (scope === "workspace" && grant.projects !== "workspace") denied();
+  if (scope === "workspace" && grant.projects !== "workspace" && !(method === "create" && canCreate(grant))) denied();
   if (scope !== "project" && args.projectId !== undefined) denied();
   if (scope === "job") {
     const job = context.job;
-    if (!job || job.jobId !== id(args.jobId) || !ownsJob(grant, job)) denied();
+    if (!job || job.jobId !== id(args.jobId) || !ownsJob(grant, job) || projectRole(grant,job.projectId) !== grant.role) denied();
     return { scope, projectId: job.projectId };
   }
   if (scope !== "project") return { scope };
@@ -216,6 +216,6 @@ export function authorizeTool(grant: AgentGrant, context: {
   const target = method === "open" ? args.id : args.projectId === undefined ? context.pinnedId : args.projectId;
   const projectId = id(target);
   if (method !== "open" && context.pinnedId && projectId !== context.pinnedId) denied();
-  if (!includesProject(grant, projectId)) denied();
+  if (projectRole(grant, projectId) !== grant.role) denied();
   return { scope, projectId };
 }

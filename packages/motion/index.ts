@@ -21,12 +21,14 @@ export const TEMPLATES = [
   },
 ];
 // Original example compositions. The seek interface follows the public HyperFrames contract.
-export function template(id: string): Motion {
+export function template(id: string, duration = ticks(5)): Motion {
+  if (!Number.isSafeInteger(duration) || duration <= 0) throw new Error("Use a positive duration in microseconds.");
+  const seconds = duration / ticks(1);
   const t = TEMPLATES.find((t) => t.id === id);
   if (!t) throw new Error("Template not found");
   const lower = id === "lower-third",
     stat = id === "stat-card";
-  const source = `<!doctype html><html><head><style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;font-family:Arial,sans-serif}.card{position:absolute;${lower ? "left:6%;bottom:9%;padding:2.5% 3.5%;border-radius:18px;background:#16181e;" : "left:12%;right:12%;top:27%;padding:4%;text-align:center;border-radius:28px;background:#16181ef0;"}color:#fff;box-shadow:0 22px 80px #0004}.eyebrow{font-size:2vw;letter-spacing:.15em;text-transform:uppercase;color:var(--accent);margin-bottom:1.3vw}h1{font-size:${stat ? "10" : "4.5"}vw;line-height:1.08;margin:0;letter-spacing:-.045em}p{font-size:2vw;opacity:.65;margin:1.3vw 0 0}.bar{height:5px;border-radius:4px;background:var(--accent);margin-top:2vw;transform-origin:left}</style></head><body><main id="root" data-composition-id="main" data-duration="5" data-width="1920" data-height="1080"><div id="card" class="card clip" data-start="0" data-duration="5" data-track-index="0"><div class="eyebrow" id="label"></div><h1 id="title"></h1><p id="subtitle"></p><div id="bar" class="bar"></div></div></main><script>let current=0;window.__setParameters=(p)=>{document.documentElement.style.setProperty('--accent',p.accent||'#ef6461');for(const k of ['title','subtitle','label'])document.getElementById(k).textContent=p[k]||''};window.__timelines={main:{seek(t){current=t;const a=Math.max(0,Math.min(1,t/.55));const b=Math.max(0,Math.min(1,(5-t)/.4));const ease=1-Math.pow(1-a,3);const card=document.getElementById('card');card.style.opacity=String(ease*b);card.style.transform='translateY('+((1-ease)*35)+'px)';document.getElementById('bar').style.transform='scaleX('+ease+')'},time(){return current}}};</script></body></html>`;
+  const source = `<!doctype html><html><head><style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;font-family:Arial,sans-serif}.card{position:absolute;${lower ? "left:6%;bottom:9%;padding:2.5% 3.5%;border-radius:18px;background:#16181e;" : "left:12%;right:12%;top:27%;padding:4%;text-align:center;border-radius:28px;background:#16181ef0;"}color:#fff;box-shadow:0 22px 80px #0004}.eyebrow{font-size:2vw;letter-spacing:.15em;text-transform:uppercase;color:var(--accent);margin-bottom:1.3vw}h1{font-size:${stat ? "10" : "4.5"}vw;line-height:1.08;margin:0;letter-spacing:-.045em}p{font-size:2vw;opacity:.65;margin:1.3vw 0 0}.bar{height:5px;border-radius:4px;background:var(--accent);margin-top:2vw;transform-origin:left}</style></head><body><main id="root" data-composition-id="main" data-duration="${seconds}" data-width="1920" data-height="1080"><div id="card" class="card clip" data-start="0" data-duration="${seconds}" data-track-index="0"><div class="eyebrow" id="label"></div><h1 id="title"></h1><p id="subtitle"></p><div id="bar" class="bar"></div></div></main><script>let current=0;window.__setParameters=(p)=>{document.documentElement.style.setProperty('--accent',p.accent||'#ef6461');for(const k of ['title','subtitle','label'])document.getElementById(k).textContent=p[k]||''};window.__timelines={main:{seek(t){current=t;const a=Math.max(0,Math.min(1,t/.55));const b=Math.max(0,Math.min(1,(${seconds}-t)/.4));const ease=1-Math.pow(1-a,3);const card=document.getElementById('card');card.style.opacity=String(ease*b);card.style.transform='translateY('+((1-ease)*35)+'px)';document.getElementById('bar').style.transform='scaleX('+ease+')'},time(){return current}}};</script></body></html>`;
   return {
     id: uid(),
     name: t.name,
@@ -35,7 +37,7 @@ export function template(id: string): Motion {
     source,
     templateId: id,
     templateVersion: t.version,
-    duration: ticks(5),
+    duration,
     parameters: {
       label: lower ? "CREATOR" : "THE BIG IDEA",
       title: stat ? "10×" : lower ? "Your name" : "Make room for your ideas.",

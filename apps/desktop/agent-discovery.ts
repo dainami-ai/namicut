@@ -59,7 +59,7 @@ export function discover(editorVersion: string, connectorVersion: string | null,
       wordKeys: selected.parts.words ? trim(selected.wordKeys) : undefined,
       noteIds: selected.parts.notes ? trim(selected.noteIds) : undefined,
     } : null,
-    timeUnit: "microseconds", capabilities: capabilities(), topics: GUIDE_TOPICS,
+    timeUnit: "microseconds", capabilities: capabilities(true), topics: GUIDE_TOPICS,
     next: project ? "Confirm the target before editing. Pass its ID explicitly or pin with editor_open." :
       "Use editor_projects, then editor_open. Create a project only if requested.",
   };

@@ -29,8 +29,8 @@ export class CutoutService {
     callers: Map<string | undefined, (() => void) | undefined>;
     ready: Promise<CutoutJob>;
   }>();
-  detach(owner: string) {
-    for (const task of this.pending.values()) task.callers.delete(owner);
+  detach(owner: string, projectId?: string) {
+    for (const [id, task] of this.pending) if (!projectId || id.startsWith(projectId + ":")) task.callers.delete(owner);
   }
   private queue: Promise<unknown> = Promise.resolve();
   constructor(private o: { slots?: MediaSlots; executable: string; workerPath: string; modelDir: string; scratch: string; onChange: () => void }) {}

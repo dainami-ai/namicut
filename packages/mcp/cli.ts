@@ -7,7 +7,7 @@ import { callEditor } from "./client";
 import { guide } from "./topics";
 import { describeTool } from "./contract";
 import { failure, ToolFailure } from "./failures";
-import { TOOLS } from "./tools";
+import { pairedOnly, TOOLS } from "./tools";
 declare const __NAMI_VERSION__: string | undefined;
 
 /**
@@ -63,8 +63,10 @@ async function main(args: string[]) {
     command = "call";
   }
   if (command === "tools") {
+    if (pairedOnly.has(tool)) throw new ToolFailure("denied","Use a paired connection.");
     if (tool) return console.log(JSON.stringify(describeTool(tool), null, 2));
     for (const t of TOOLS) {
+      if (pairedOnly.has(t.name)) continue;
       const props = (t.inputSchema as any).properties || {};
       console.log(`${t.name} ${JSON.stringify(Object.keys(props))}\n  ${t.description}\n`);
     }
