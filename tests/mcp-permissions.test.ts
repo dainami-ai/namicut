@@ -4,7 +4,7 @@ import { AgentGrants } from "../apps/desktop/agent-grants";
 import assert from "node:assert/strict";
 import { TOOLS, TOOL_METHODS } from "../packages/mcp/tools";
 import { describeTool } from "../packages/mcp/contract";
-import { authorizeTool, classifiedMethods, includesProject, ownsJob, type AgentGrant } from "../packages/mcp/permissions";
+import { writesStylePrefs, authorizeTool, classifiedMethods, includesProject, ownsJob, type AgentGrant } from "../packages/mcp/permissions";
 import { ToolFailure } from "../packages/mcp/failures";
 
 const viewer: AgentGrant = { id: "first", version: 1, workspace: "one", projects: ["project-id"], role: "viewer" };
@@ -25,7 +25,7 @@ test("each advertised tool has an explicit permission rule and known default rol
     "transcriptRange", "sourceFrames", "sourceSearch", "firstCut", "history", "motionSource", "inspectFrame",
     "agentPreview", "reviewImage", "pageRead", "partsRead"]);
   const edits = new Set(["edit", "reviewPacket", "reviewResult", "reviewReport", "pageWrite", "partsWrite", "partPlace", "team", "focus"]);
-  const blocked = new Set(["show", "showBeside", "cutout", "takeover", "agentTranscription", "processAudio", "visualCheck", "quality", "reference"]);
+  const blocked = new Set(["privatePack", "graphicMatches", "showStyles", "libraryGraphicAdd", "show", "showBeside", "cutout", "takeover", "agentTranscription", "processAudio", "visualCheck", "quality", "reference"]);
   for (const { name } of TOOLS) {
     const { example } = describeTool(name);
     const method = TOOL_METHODS[name];
@@ -252,4 +252,35 @@ test("paired teams enforce project, approval and run boundaries, even with the r
   agents.pin(bystander, "B");
   assert.equal(agents.teamOf(bystander), undefined);
   assert.equal(agents.team(next.code), undefined);
+});
+
+test("future feedback and graphic defaults require approval while assessments remain reads", () => {
+  for (const args of [{}, { graphics: { action: "read" } }, { feedback: { action: "read" } }, { feedback: { action: "assess" } }])
+    assert.equal(writesStylePrefs(args), false);
+  for (const args of [{ add: {} }, { graphics: { action: "remember" } }, { graphics: { action: "forget" } },
+    ...["remember", "replace", "forget"].map(action => ({ feedback: { action } }))])
+    assert.equal(writesStylePrefs(args), true);
+});
+
+test("the 0.11 catalogue remains available alongside the four Library operations", () => {
+  const released = [
+    "editor_add_motion", "editor_create", "editor_cutout", "editor_discover",
+    "editor_edit", "editor_export", "editor_export_cancel", "editor_export_list",
+    "editor_export_retry", "editor_export_status", "editor_export_submit", "editor_first_cut",
+    "editor_focus", "editor_frame", "editor_guide", "editor_history",
+    "editor_import", "editor_import_transcript", "editor_library_get", "editor_library_list",
+    "editor_materials_add", "editor_motion_project", "editor_motion_source", "editor_open",
+    "editor_page_read", "editor_page_write", "editor_part_place", "editor_parts_read",
+    "editor_parts_write", "editor_pointer", "editor_post_manage", "editor_post_record",
+    "editor_posts", "editor_preview", "editor_process_audio", "editor_project_context",
+    "editor_projects", "editor_publish_read", "editor_publish_review_status", "editor_publish_send",
+    "editor_publish_write", "editor_quality", "editor_reference", "editor_replace_media",
+    "editor_review_frame", "editor_review_image", "editor_review_packet", "editor_review_report",
+    "editor_select_guidance", "editor_show", "editor_show_beside", "editor_source_frames",
+    "editor_source_search", "editor_state", "editor_style_prefs", "editor_takeover",
+    "editor_team", "editor_transcribe", "editor_transcript_range", "editor_update_motion_source",
+    "editor_visual_check",
+  ];
+  const additions = ["editor_graphic_add", "editor_graphic_matches", "editor_pack", "editor_show_styles"];
+  assert.deepEqual(TOOLS.map(t => t.name).sort(), [...released, ...additions].sort());
 });

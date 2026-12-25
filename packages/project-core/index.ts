@@ -1,5 +1,7 @@
 import { replacementVoices } from "./replace-media";
 import { retime, type Ramp } from "./retime";
+
+import { applyGraphicStyle, type GraphicStyle } from "./graphic-matches";
 import { changeRecordingLayout, placeRecordingLayout, type RecordingStyle, type RecordingTemplate, type RecordingCommand } from "./recording-layout";
 import { validateLibraryContext, type LibraryContext, type GuidancePin } from "./library-context";
 import type { MotionBinding } from "./motion-bindings";
@@ -52,10 +54,12 @@ export type MotionSource = {
   provenance?: {author?:string;source?:string;license?:string};
   id: string; sourceId?:string; entry: string; originalEntry: string; originalRoot: string; targetId?: string;
   variables: { id: string; type: string; label?: string; default?: string | number | boolean; options?: {value:string;label?:string}[] }[];
-  files: {path:string;hash:string;bytes:number}[]; scripts: Record<string,string>; skipped?: string[];
+  files: {path:string;hash:string;bytes:number;libraryHash?:string}[]; scripts: Record<string,string>; skipped?: string[];
 };
 export function motionSourceKey(source?:MotionSource){return source?.sourceId || source?.id;}
 export type Motion = {
+  /** Presentation values before instance-specific edits, for propagating an edited example. */
+  graphicBase?: Motion["parameters"];
   id: string;
   name: string;
   engine: "hyperframes/1";
@@ -314,6 +318,8 @@ export type Command =
   | ReplaceDemoStep
   | Ramp
   | GradeCommand
+
+  | GraphicStyle
   | EffectCommand
   /** Background tile for one picture clip (looks.ts); one undo step. */
   | { type: "background"; clipId: string; style: BackgroundStyle; grow?: number; softness?: number; amount?: number; mediaId?: string; cutoutId?: string }
@@ -495,6 +501,9 @@ export type Command =
   | { type: "comment"; comment: Omit<Comment, "id" | "revision" | "resolved"> }
   | { type: "resolve"; id: string }
   | { type: "batch"; commands: BatchableCommand[] }
+  | { type: "applyWalkthrough"; style: GuidancePin; instructions: GuidancePin[];
+      graphics: { motion: Motion; start: number; rect: Rect }[];
+      effect?: Extract<EffectCommand, { type: "effectAdd" }> }
   | {
       type: "placePart";
       assets?: Asset[];
@@ -694,6 +703,17 @@ function audioTrack(p: Project, a: Asset, role?: LaneRole) {
 export function timelineWords(p: Project, assetId: string, bindings = transcriptBindings(p)) {
   const words = p.transcript.filter(w => w.assetId === assetId);
   if (!words.length) return [];
+  const quiet = p.assets.find(a => a.id === assetId)?.speech?.quiet;
+  const joins = new Set<string>();
+  if (quiet?.length) {
+    for (const gap of p.removedMedia ?? []) {
+      if (!gap.ripple || gap.parentId) continue;
+      for (const c of gap.clips) {
+        if (c.sourceStream !== "picture" && c.assetId && (bindings.get(c.assetId) ?? c.assetId) === assetId && c.instanceId)
+          joins.add(`${c.instanceId}:${c.in + Math.round(c.duration * (c.speed ?? 1))}`);
+      }
+    }
+  }
   return p.clips
     .filter((c) => c.sourceStream !== "picture" && c.assetId && (bindings.get(c.assetId) ?? c.assetId) === assetId)
     .flatMap((c) =>
@@ -701,6 +721,12 @@ export function timelineWords(p: Project, assetId: string, bindings = transcript
           const rate = c.speed ?? 1,
             start = Math.max(w.start, c.in),
             end = Math.min(w.end, c.in + c.duration * rate);
+          // An uncertain timestamp can stretch across a pause into the next
+          // take. Its short tail after a ripple cut is not another utterance.
+          if (end > start && w.timingUncertain && start === c.in && w.end - w.start > 800_000
+              && (w.end - start) * 4 < w.end - w.start && joins.has(`${c.instanceId}:${c.in}`)
+              && quiet?.some(q => q.start > w.start && q.start <= start && start <= q.end && q.end - q.start >= 450_000))
+            return [];
           return end > start
             ? [
                 {
@@ -889,7 +915,7 @@ export function validate(p: Project): void {
     for(const value of Object.values(m.parameters)) assert(["string","number","boolean"].includes(typeof value) && (typeof value!=="number" || Number.isFinite(value)),"Invalid motion parameter value");
     if(m.package) {
       assert(/^[a-zA-Z0-9-]+$/.test(m.package.id) && Array.isArray(m.package.files) && Array.isArray(m.package.variables),"Invalid motion package");
-      for(const f of m.package.files) assert(typeof f.path==="string" && !f.path.startsWith("/") && !f.path.split(/[\\/]/).includes("..") && /^[a-f0-9]{64}$/.test(f.hash) && time(f.bytes),"Invalid motion dependency");
+      for(const f of m.package.files) assert(typeof f.path==="string" && !f.path.startsWith("/") && !f.path.split(/[\\/]/).includes("..") && /^[a-f0-9]{64}$/.test(f.hash) && (f.libraryHash === undefined || /^[a-f0-9]{64}$/.test(f.libraryHash)) && time(f.bytes),"Invalid motion dependency");
       for(const [key,value] of Object.entries(m.parameters)) {
         const d=m.package.variables.find(d=>d.id===key);assert(d,"Unknown component variable: "+key);
         assert(d.type==="number" ? typeof value==="number" : d.type==="boolean" ? typeof value==="boolean" : typeof value==="string","Invalid variable type: "+key);
@@ -1448,6 +1474,20 @@ export function apply(
     project.revision === expectedRevision,
     `Project changed: expected revision ${expectedRevision}, current ${project.revision}. Read it again before editing.`,
   );
+  // Prepared only by the private pack service. Validate every native operation before
+  // exposing a single project change, so a failed binding never leaves half a scene.
+  if (command.type === "applyWalkthrough") {
+    let next = apply(project, { type: "guidanceSelect", style: command.style, instructions: command.instructions }, expectedRevision);
+    for (const { motion, start, rect } of command.graphics) {
+      next = apply(next, { type: "motion", motion, start }, next.revision);
+      const clip = next.clips.find(c => c.motionId === motion.id)!;
+      next = apply(next, { type: "patch", id: clip.id, value: { rect } }, next.revision);
+    }
+    if (command.effect) next = apply(next, command.effect, next.revision);
+    next.revision = expectedRevision + 1;
+    validate(next);
+    return next;
+  }
   if (command.type === "batch") {
     assert(
       Array.isArray(command.commands) && command.commands.length >= 1 && command.commands.length <= 200,
@@ -2574,6 +2614,9 @@ export function apply(
       }
       break;
     }
+    case "graphicStyle":
+      applyGraphicStyle(p, command, uid);
+      break;
     case "motion":
       p.motions.push(copy(command.motion));
       p.clips.push({

@@ -294,10 +294,10 @@ export function startEditInstruction(opts: {
   const counts = `${opts.total} parts total (${opts.waiting} waiting${opts.needsUser ? `, ${opts.needsUser} need user input` : ""}).`;
   return [
     `Edit "${opts.projectName}" (projectId: "${opts.projectId}") from its Page in NamiCut. ${counts}`,
-    `1. Read editor_guide ("Edit from Page"), editor_page_read, editor_parts_read, and editor_project_context.`,
+    `1. Read editor_guide ("Edit from Page"), editor_page_read, editor_parts_read, and editor_project_context with projectId and editing "plan". Decide what viewers need to see or hear in each passage.`,
     `2. ${styleLine}`,
-    `3. Work in parallel: split the remaining parts across helper sessions (each with its own NAMICUT_SESSION). Helpers only propose (no edit lock): search Materials with editor_source_search, inspect frames with editor_source_frames, audition 2–4 visual options by looking, and save picks, notes and status ("working", or "needs-user" with a clear question if something is missing) via editor_parts_write (retry with the new version if "Parts changed").`,
-    `4. One lead session places each ready part in one undoable step via editor_part_place (picked source range + crop/speed/zoom, graphic from the style pack, sound, and screen look), checks a composed frame with editor_frame, and leaves status "placed".`,
+    `3. Work in parallel: split the remaining parts across helper sessions (each with its own NAMICUT_SESSION). Helpers only propose (no edit lock): search Materials with editor_source_search, inspect frames with editor_source_frames, use editing "design" for treatments, preserve clear footage and listening passages, and save picks, notes and status ("working", or "needs-user" with a clear question if something is missing) via editor_parts_write (retry with the new version if "Parts changed").`,
+    `4. One lead session places each ready part in one undoable step via editor_part_place (picked source range + crop/speed/zoom, graphic from the style pack, sound, and screen look), uses editing "review" with editor_frame and editor_preview to check playback, and leaves status "placed".`,
     `5. If editor_parts_read shows open Review notes on a part, route those to that part's helper so only that part is redone. If NamiCut says "Stopped by the user in NamiCut", stop immediately and ask me.`,
   ].join("\n");
 }

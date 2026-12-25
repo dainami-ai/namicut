@@ -21,9 +21,10 @@ export function checkFramesArgs(a: any, duration: number): FramesRequest {
   return { times, crop, sheet, maxEdge };
 }
 
-const label = (t: number) => {
-  const s = t / 1e6, m = Math.floor(s / 60);
-  return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`;
+// Adjacent frames often share a tenth of a second. Round before splitting at the minute boundary.
+export const sourceTimeLabel = (t: number) => {
+  const ms = Math.round(t / 1000);
+  return `${Math.floor(ms / 60000)}:${((ms % 60000) / 1000).toFixed(3).padStart(6, "0")}`;
 };
 
 /** One full-size frame of a file at a source time, as PNG (ffmpeg, accurate seek). */
@@ -39,7 +40,7 @@ function grab(ffmpeg: string, file: string, t: number): Promise<Buffer> {
     child.on("close", (code) => {
       const png = Buffer.concat(out);
       if (code === 0 && png.length) resolve(png);
-      else reject(new Error("Could not read a frame at " + label(t) + (err ? `: ${err.trim().split("\n").at(-1)}` : "")));
+      else reject(new Error("Could not read a frame at " + sourceTimeLabel(t) + (err ? `: ${err.trim().split("\n").at(-1)}` : "")));
     });
   });
 }
@@ -68,8 +69,8 @@ export async function sourceFrames(ffmpeg: string, file: string, req: FramesRequ
   const W = cols * tileW + gap * (cols + 1), H = rows * tileH + gap * (rows + 1);
   const tiles = await Promise.all(pictures.map(async (p, i) => {
     const tag = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${tileW}" height="${tileH}">
-      <rect x="4" y="${tileH - 24}" rx="4" width="${label(req.times[i]).length * 8 + 12}" height="20" fill="rgba(0,0,0,0.7)"/>
-      <text x="10" y="${tileH - 9}" font-family="Menlo, monospace" font-size="13" fill="#fff">${label(req.times[i])}</text></svg>`);
+      <rect x="4" y="${tileH - 24}" rx="4" width="${sourceTimeLabel(req.times[i]).length * 8 + 12}" height="20" fill="rgba(0,0,0,0.7)"/>
+      <text x="10" y="${tileH - 9}" font-family="Menlo, monospace" font-size="13" fill="#fff">${sourceTimeLabel(req.times[i])}</text></svg>`);
     const input = await sharp(p).resize(tileW, tileH, { fit: "contain", background: "#000" }).composite([{ input: tag }]).png().toBuffer();
     return { input, left: gap + (i % cols) * (tileW + gap), top: gap + Math.floor(i / cols) * (tileH + gap) };
   }));

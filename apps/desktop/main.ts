@@ -13,13 +13,19 @@ import { DemoError } from "../../packages/project-core/browser-demo";
 import { applyDemo, inspectDemo, importDemo, demoPreflight, type DemoApply } from "./agent-demo";
 import { inputRoots, sourceFolder, jobReceipt, projectResult, editDetails, ownsExport } from "./agent-production";
 import { permitsMethod } from "../../packages/mcp/roles";
+import { graphicMatches } from "../../packages/project-core/graphic-matches";
+import { agentSkills, editingGuidance } from "../../packages/motion/agent-skills";
 import { FileDrags, stageFile, type DragSource } from "./file-drag";
 import { fetchCommunityArchive, decodeCommunityArchive, installCommunity, installedCommunity, communityPreview, type CommunityEntry } from "../../packages/motion/community";
 import { isolateMotionFrames, motionConnections } from "../../packages/motion/isolation";
-import { readLibraryInstruction, pinLibraryInstruction, readProjectContext } from "../../packages/motion/library-instructions";
+import { packDirectory, packInstruction, packSource } from "../../packages/motion/style-pack";
+import { agentContext, readLibraryInstruction, pinLibraryInstruction, readProjectContext } from "../../packages/motion/library-instructions";
 import { grantInstructionDestination, planInstructionSave, saveInstruction, type InstructionSavePlan } from "../../packages/motion/instruction-save";
-import { loadLibraryGraphic, readLibraryStyle, pinLibraryStyle, readPinnedStyle } from "../../packages/motion/library-items";
-import { addStylePref, readStylePrefs, styleIdForPin } from "../../packages/motion/style-prefs";
+import { authorPack } from "../../packages/motion/author-style";
+import { readPrivatePack } from "../../packages/motion/private-pack";
+import { applyWalkthrough, prepareWalkthrough } from "../../packages/motion/walkthrough";
+import { checkGraphic, describeGraphic, graphicParameters, loadLibraryGraphic, readLibraryStyle, pinLibraryStyle, readPinnedStyle } from "../../packages/motion/library-items";
+import { addStylePref, graphicPreferences, styleLessons, readStylePrefs, styleIdForPin, withGraphicDefaults } from "../../packages/motion/style-prefs";
 import { saveGraphic } from "../../packages/motion/portable-graphic";
 import { createHash } from "node:crypto";
 import { ExportJobs } from "../../packages/export/jobs";
@@ -30,7 +36,7 @@ import { planSnapshot } from "../../packages/export/snapshot";
 import { exportRange } from "../../packages/export/types";
 import { totalmem } from "node:os";
 import {motionSourceKey} from "../../packages/project-core/index";
-import { effectsGuide } from "../../packages/project-core/effects";
+import { EFFECTS, isBuiltIn, effectsGuide } from "../../packages/project-core/effects";
 import { looksGuide } from "../../packages/project-core/looks";
 import { AudioProcessing } from "./process-audio";
 import { CutoutService } from "./cutout-service";
@@ -41,7 +47,7 @@ import {parameterKey} from "../../packages/motion/preview-session";
 import { prepareCompositionMedia } from "../../packages/motion/prepare-media";
 import { configureMediaRuntime, configureMotionRuntime } from "../../packages/motion/index";
 import { assetRoots, grantAssetRoot, approvedFile } from "../../packages/project-core/asset-roots";
-import { listLibrary, readLibraryFile, resolveLibraryItem, connectRoot, updateRoot } from "../../packages/motion/catalogue";
+import { bundledSkills, resolveLibraryGraphicId, listLibrary, readLibraryFile, resolveLibraryItem, connectRoot, updateRoot } from "../../packages/motion/catalogue";
 import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, pinVariableAssets, pinProjectImages } from "../../packages/motion/source-package";
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
 import { matchesReviewBrief, reviewDone, type ReviewNote } from "../../packages/project-core/review";
@@ -75,7 +81,7 @@ import type { PageApp } from "../../packages/project-core/page";
 import { emptyParts, readParts } from "../../packages/project-core/parts";
 import { scenesOverview } from "../../packages/project-core/scenes";
 import { Pairings, approvals, migrate } from "./agent-pairing";
-import { includesProject } from "../../packages/mcp/permissions";
+import { includesProject, writesStylePrefs } from "../../packages/mcp/permissions";
 import { scopedTools, pairedExample, accessHelp, teamGuide } from "../../packages/mcp/paired";
 import { TOOLS, TOOL_METHODS, PROJECT_METHODS } from "../../packages/mcp/tools";
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
@@ -201,6 +207,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createInterface } from "node:readline";
 import { Updates, resolveFeed } from "./updates";
 import {
+  apply,
   Command,
   Motion,
   Project,
@@ -243,6 +250,8 @@ import {
 import { PreviewCopies, heavyAssets } from "../../packages/project-core/preview-copies";
 import { homeThumbnail } from "../../packages/project-core/home-thumbnail";
 import { replacementVoices, speechMatch } from "../../packages/project-core/replace-media";
+import { storySamples } from "../../packages/project-core/story-check";
+import { inspectStory } from "./story-check";
 import { makePreview, listPreviews, previewFile } from "./preview-service";
 // Development/review profiles can be isolated from the user's normal app.
 // Preserve the existing profile and model cache across the product rename.
@@ -261,7 +270,7 @@ async function communitySource(id:string) {
   const entry=(await communityEntries()).find(e=>e.id===id);if(!entry)throw new Error("Collection not found");
   return {entry,bytes:await fetchCommunityArchive(entry,path.join(__dirname,"community"),undefined,true)};
 }
-const templatePreviews = new Map<string, { motion: Motion; directory: string; libraryItem?: string; workspace?: string; digest?: string }>();
+const templatePreviews = new Map<string, { motion: Motion; directory: string; libraryItem?: string; workspace?: string; digest?: string; defaultsKey?: string }>();
 let preview: ChildProcessWithoutNullStreams | null = null;
 const captureSetup = new CaptureSetup();
 let previewGeneration = 0;
@@ -492,7 +501,9 @@ const materials = new MaterialsService({
     return next.id;
   },
 });
+const defaultSkills = bundledSkills(path.join(__dirname, "skills"));
 const firstCut = new FirstCutService({
+  speech: { queue: transcriptionQueue, preferences: readTranscriptionPrefs },
   ffmpeg: binary("ffmpeg"),
   emit: (e) => emit(e),
 });
@@ -509,35 +520,42 @@ const partsHelpers = new PartsHelpersService({
   },
   activeProjectHelpers: (projectId) =>
     agents.projectSessions(projectId).map((s) => (s.client === "namicut-cli" && s.id.startsWith("cli-") ? s.id.slice(4) : s.client)),
-  loadLibraryGraphic: (workspace, id, destination) => loadLibraryGraphic(workspace, id, destination),
-  resolveLibraryGraphicId: async (workspace, idOrSlug, styleId) => {
-    const listing = await listLibrary(workspace, { kind: "graphic", limit: 200 });
-    const exact = listing.items.find((it) => it.id === idOrSlug);
-    if (exact) return exact.id;
-    const bySlug = listing.items.filter((it) => it.itemId === idOrSlug || it.name.toLowerCase() === idOrSlug.toLowerCase());
-    if (styleId) {
-      const styled = bySlug.find((it) => it.styles.includes(styleId));
-      if (styled) return styled.id;
-    }
-    if (bySlug[0]) return bySlug[0].id;
-    throw new Error(`Library graphic not found: "${idOrSlug}". List graphics with editor_library_list {kind:"graphic"}.`);
-  },
+  loadLibraryGraphic,
+  resolveLibraryGraphicId,
   readProjectContext: (project, directory) => readProjectContext(project, directory),
-  prepareMotion: async (motion, parameters, targetStore) => {
-    let next = parameters ? { ...motion, parameters: { ...motion.parameters, ...parameters } } : motion;
-    if (next.package) {
-      const images = await pinProjectImages(next, next.parameters, targetStore.directory, async (id) => {
-        const asset = targetStore.project?.assets.find((x) => x.id === id);
-        if (!asset) throw new Error(`Image asset not found: ${id}`);
-        return { file: await targetStore.assetPath(id), kind: asset.kind };
-      });
-      next = { ...images.motion, parameters: images.parameters };
-      validateVariables(next.package!.variables, next.parameters);
-      next = await pinVariableAssets(next, next.parameters, targetStore.directory, await assetRoots(targetStore.root));
-    }
-    return prepareCompositionMedia(next, targetStore.directory);
-  },
+  prepareMotion,
 });
+
+async function prepareMotion(motion: Motion, parameters: Motion["parameters"] | undefined, targetStore: ProjectStore, destination = targetStore.directory) {
+  let next = parameters ? { ...motion, parameters: { ...motion.parameters, ...parameters } } : motion;
+  if (next.package) {
+    const images = await pinProjectImages(next, next.parameters, destination, async (id) => {
+      const asset = targetStore.project?.assets.find((x) => x.id === id);
+      if (!asset) throw new Error(`Image asset not found: ${id}`);
+      return { file: await targetStore.assetPath(id), kind: asset.kind };
+    });
+    next = { ...images.motion, parameters: images.parameters };
+    validateVariables(next.package!.variables, next.parameters);
+    next = await pinVariableAssets(next, next.parameters, destination, await assetRoots(targetStore.root));
+  }
+  return prepareCompositionMedia(next, destination);
+}
+
+async function graphicCommand(request: any, view: ProjectStore, project: Project, destination: string, source: "library" | "project") {
+  if (!request || typeof request.id !== "string" || !request.digest || !Number.isSafeInteger(request.start) || request.start < 0)
+    throw new Error("Use the full graphic ID and digest from editor_library_get and a start time in µs.");
+  // The Library must add the same source it previewed. Project operations keep their offline copy.
+  const loaded = await loadLibraryGraphic(view.root, request.id, destination, source === "project" ? project.library?.style : undefined, view.directory);
+  try {
+    const checked = checkGraphic(loaded, request, project.canvas, project.library?.style);
+    const motion = await prepareMotion(checked, undefined, view, destination);
+    return { type: "motion" as const, motion, start: request.start, trackId: request.trackId };
+  } catch (error) {
+    if (loaded.motion.package) await fs.rm(path.join(destination, "motion-sources", loaded.motion.package.id), { recursive: true, force: true });
+    throw error;
+  }
+}
+
 const frames = new FrameService(
   process.execPath,
   path.join(__dirname, "frame-worker.cjs"),
@@ -730,6 +748,8 @@ async function loadBeside() {
     normalMinimum: NORMAL_MINIMUM,
   }, { ...validLayout(saved), onlyNami: !!saved.onlyNami });
 }
+// Like the playhead selection, the open style is temporary. It grants no access.
+let libraryView: {workspace:string; styleId?:string; editing:boolean} | undefined;
 /** What the user is pointing at, per project, for editor_pointer. Kept in memory only. */
 const pointers = new Map<string, Pointer>();
 /** Clips each agent change touched (`projectId:revision`), for Jump and the glow. This run only. */
@@ -754,7 +774,11 @@ async function showBeside(sessionId: string) {
   if (!session) throw new Error("That agent is no longer connected.");
   if (!session.projectId) throw new Error(`${session.client} hasn't opened a video yet.`);
   if (capturing) throw new Error("NamiCut is recording right now. Ask again when the recording is done.");
+  if (libraryView?.workspace === ui.root && libraryView.editing)
+    throw new Error("Finish the open Library form before showing the video.");
   if (ui.displayedId !== session.projectId) await ui.open(session.projectId);
+  // Navigate on the explicit request, even if this chat is already tiled.
+  emit({type:"showVideo", workspace:ui.root});
   const video = ui.sessions.find((x) => x.id === session.projectId)?.project.name || "the video";
   return beside.show({ sessionId, client: session.client, video, connectorPid: session.pid, others: othersWorking(session.projectId) });
 }
@@ -980,6 +1004,7 @@ function state(s: ProjectStore = store) {
         "microphone and system audio are separate synchronized lanes; patch fadeIn/fadeOut in microseconds; embedded media uses the same sound mix",
       zooms:"Zoom blocks are pinned to a screen recording's own (source) time in microseconds: {id,assetId,start,end,level:1.1..4,focus:{kind:cursor}|{kind:point,x,y 0..1 of the screen picture},animation:smooth|instant,origin:auto|manual}. zoomAdd {zoom:{assetId,start,end,level,focus,animation}}; zoomUpdate {id,value:{start?,end?,level?,focus?,animation?}} (any edit makes it manual); zoomRemove {id}; zoomSplit {id,at:source µs}; zoomApplyAll {id}; zoomAuto {range?:{start,end} timeline µs} makes zooms from the recording's clicks and typing and replaces only untouched auto zooms; zoomStyle {value:{follow:steady|balanced|snappy,shrinkCamera,hideCameraUnderCursor,autoNewRecordings (default false),defaultLevel}}; cursorStyle {value:{visible,size:24..128,smoothing:off|smooth,click:none|ring,hideWhenStill,removeShakes}|null}. Zooms on one recording never overlap.",
       effects: effectsGuide(),
+      nativeEffects: EFFECTS,
       looks: looksGuide(),
       finishing:"Screen punches were replaced by zooms (old screen punches open as manual zooms); old camera punches read as zoom effects. patch bindings [{variable,kind:word,instanceId,wordId,offset?,index?}|{variable,kind:transcript,instanceId?}]; CSV index zero-based, offset timeline microseconds; graphics without embedded media only",
     },
@@ -2129,12 +2154,17 @@ async function dispatch(
       return materials.search(store, a);
     case "firstCut": {
       if (!store.project) throw new Error("Open a project first");
+      if (a?.action === "prepare" || a?.action === "status") {
+        if (a.action === "prepare") ensureIdle(store, agent);
+        return firstCut.prepare(store, a, ctx.approvalId);
+      }
       const action = a?.action === "apply" ? "apply" : "plan";
       if (action === "plan") return firstCut.plan(store, a);
       ensureIdle(store, agent);
       if (!Number.isSafeInteger(a?.revision)) throw new Error("Read the current revision before applying a first cut");
       return firstCut.apply(store, a, a.revision, {
-        author: agent ? { kind: "agent", client: ctx.client || "Agent", sessionId: ctx.owner } : { kind: "user" },
+        ...store.meta,
+        author: store.meta?.author ?? (agent ? { kind: "agent", client: ctx.client || "Agent", sessionId: ctx.owner } : { kind: "user" }),
         summary: typeof a.summary === "string" ? a.summary : "First cut",
       });
     }
@@ -3377,7 +3407,8 @@ async function dispatch(
       ensureIdle(store,agent);
       const id=store.project?.id;
       if(!id)throw Error("Open a project first");
-      return slots.run(()=>reference(store,id,a));
+      const revision = a.mode !== undefined && a.revision === undefined ? store.project!.revision : a.revision;
+      return slots.run(()=>reference(store,id,{ ...a, revision }));
     }
     case "quality":
     case "visualCheck": {
@@ -3717,11 +3748,16 @@ async function dispatch(
     case "libraryGraphicPreview": {
       if(agent)throw new Error("Preview library graphics in the app");
       const workspace=store.root, cache=path.join(app.getPath("userData"),"graphic-previews");
-      await fs.mkdir(cache,{recursive:true});const directory=await fs.mkdtemp(path.join(cache,"library-"));
+      await fs.mkdir(cache,{recursive:true});
+      // Match the resolved paths checked by the graphic importer, including macOS temporary folders.
+      const directory=await fs.mkdtemp(path.join(await fs.realpath(cache),"library-"));
       try {
         const result=await loadLibraryGraphic(workspace,a.id,directory);
         if(store.root!==workspace)throw new Error("Workspace changed. Reopen the library.");
-        templatePreviews.set(result.motion.id,{motion:result.motion,directory,workspace,libraryItem:a.id,digest:result.digest});
+        const defaults = store.project?.library?.style?.graphicDefaults;
+        result.motion = withGraphicDefaults(result.motion, defaults);
+        templatePreviews.set(result.motion.id, { motion: result.motion, directory, workspace,
+          libraryItem: a.id, digest: result.digest, defaultsKey: JSON.stringify(defaults) });
         // Cards load only when visible. Keep cache bounded without touching project pins.
         if(templatePreviews.size>100){const key=templatePreviews.keys().next().value!,old=templatePreviews.get(key)!;templatePreviews.delete(key);await fs.rm(old.directory,{recursive:true,force:true});}
         return result;
@@ -3731,52 +3767,87 @@ async function dispatch(
       if(agent)throw new Error("Edit library previews in the app");
       const preview=templatePreviews.get(a.previewId);
       if(!preview?.libraryItem||preview.workspace!==store.root)throw new Error("Preview expired. Reopen the graphic.");
-      if(!a.parameters||typeof a.parameters!=="object"||Array.isArray(a.parameters))throw new Error("Invalid graphic controls");
-      const values={...preview.motion.parameters,...a.parameters};
-      if(preview.motion.package)validateVariables(preview.motion.package.variables,values);
-      else if(Object.entries(a.parameters).some(([k,v])=>!(k in preview.motion.parameters)||typeof v!==typeof preview.motion.parameters[k]))throw new Error("Invalid graphic controls");
+      const values=graphicParameters(preview.motion,a.parameters);
       preview.motion={...preview.motion,parameters:values,revision:preview.motion.revision+1};
       return preview.motion;
     }
     case "libraryGraphicAdd": {
       ensureIdle(store,agent);
       const project=store.project,directory=store.directory,workspace=store.root;
-      if(!project||a.projectId!==project.id||a.revision!==project.revision)throw new Error("Project changed. Review the target video and retry.");
-      const preview=templatePreviews.get(a.previewId);
-      if(!preview?.libraryItem||preview.workspace!==workspace)throw new Error("Preview expired. Reopen the graphic.");
-      const result=await loadLibraryGraphic(workspace,preview.libraryItem,directory);
-      if(result.digest!==preview.digest)throw new Error("Graphic changed since preview. Reopen it before adding.");
-      if(result.item.width&&result.item.height&&Math.abs(result.item.width/result.item.height-project.canvas.width/project.canvas.height)>.01&&!a.fitToCanvas)throw new Error("Graphic and video formats differ. Choose Fit to video to continue.");
-      let motion={...result.motion,parameters:{...preview.motion.parameters}};
-      if(motion.package){validateVariables(motion.package.variables,motion.parameters);motion=await pinVariableAssets(motion,motion.parameters,directory,await assetRoots(workspace));}
-      motion=await prepareCompositionMedia(motion,directory);
-      await store.commit({type:"motion",motion,start:a.start??0,trackId:a.trackId},a.revision,{projectId:project.id,directory});
+      if (!project || (!agent && a.projectId !== project.id) || a.revision !== project.revision)
+        throw new Error("Project changed. Review the target video and retry.");
+      let request = a;
+      if (!agent) {
+        const preview = templatePreviews.get(a.previewId);
+        if (!preview?.libraryItem || preview.workspace !== workspace) throw new Error("Preview expired. Reopen the graphic.");
+        if (preview.defaultsKey !== JSON.stringify(project.library?.style?.graphicDefaults))
+          throw new Error("Graphic defaults changed. Reopen the preview before adding.");
+        request = { ...a, id: preview.libraryItem, digest: preview.digest, parameters: preview.motion.parameters, start: a.start ?? 0 };
+      }
+      const command = await graphicCommand(request, store, project, directory, agent ? "project" : "library");
+      const saved = await store.commit(command, a.revision, { projectId: project.id, directory });
+      if (agent) return {
+        projectId: project.id, revision: saved.revision,
+        clipId: saved.clips.find(c => c.motionId === command.motion.id)!.id,
+        motionId: command.motion.id, libraryId: command.motion.templateId, version: command.motion.templateVersion, digest: request.digest,
+      };
       return state(store);
     }
     case "libraryStyle": {
       const result=await readLibraryStyle(store.root,a.id);
-      return {...result,files:result.files.map(({source,...file})=>file)};
+      return {...result,pack:result.pack && packDirectory(result.pack),
+        files:result.files.filter(f=>f.role!=="pack").map(({source,...file})=>file)};
+    }
+    case "privatePack": {
+      if (!agent) throw new Error("Use a connected agent to prepare a private pack.");
+      if (a.action === "draft") return authorPack(store, a);
+      ensureIdle(store, agent);
+      if (a.action === "save") return authorPack(store, a, true);
+      if (a.action === "apply") return applyWalkthrough(store, a.revision, a.walkthrough, a.review, ctx.owner);
+      throw new Error("Choose draft, save or apply.");
     }
     case "libraryItem": {
-      const {item}=await resolveLibraryItem(store.root,a.id);
-      if(item.kind!=="style"&&item.kind!=="instruction")throw new Error("Choose a style or instruction for guidance context");
+      const style = ctx.store?.project?.library?.style;
+      const member = style?.pack?.members.find(m => m.id === a.id);
+      if (ctx.store && !member) throw new Error("Choose a selected pack member from editor_project_context or omit projectId to inspect the workspace library.");
+      if (member?.kind === "instruction") return packInstruction(store.directory, style!, a.id);
+      const item = member ?? (await resolveLibraryItem(store.root,a.id,defaultSkills)).item;
+      if (item.kind === "scene") {
+        const linked = await packSource(store.directory, style, item.id);
+        return (await readPrivatePack(store.root, item.id, linked)).info;
+      }
+      if (item.kind === "graphic") {
+        const dir = await fs.mkdtemp(path.join(await fs.realpath(app.getPath("temp")), "nami-inspect-"));
+        try { return describeGraphic(await loadLibraryGraphic(store.root, item.id, dir, style, store.directory)); }
+        finally { await fs.rm(dir, { recursive: true, force: true }); }
+      }
+      if(item.kind!=="style"&&item.kind!=="instruction")throw new Error("Choose a graphic, style or instruction.");
       return dispatch(item.kind==="style"?"libraryStyle":"libraryInstruction",a,agent,ctx);
     }
     case "libraryInstruction": {
-      const result=await readLibraryInstruction(store.root,a.id);
+      const result=await readLibraryInstruction(store.root,a.id,defaultSkills);
       return {...result,files:result.files.map(({source,...file})=>file)};
     }
     case "projectContext": {
       const project=store.project;
       if(!project||(!agent&&a.projectId!==project.id))throw new Error("Open the intended project first");
-      return {...await readProjectContext(project,store.directory),media:await materials.summary(store).catch(()=>undefined)};
+      if (a.story !== undefined && a.revision !== project.revision) throw new Error("Refresh the story cues at the current revision.");
+      const storyPlan = a.story === undefined ? undefined : {
+        status: "planned", samples: storySamples(a.story, { start: 0, end: duration(project) }, project.canvas.fps),
+        next: "Use the same story with editor_preview and video after composing. Recheck cues after timing changes.",
+      };
+      const context = await readProjectContext(project, store.directory, !agent || a.editing === "review");
+      const editing = a.editing === undefined ? {} : {
+        editing: await editingGuidance(store.root, defaultSkills, project.library, a.editing),
+      };
+      return { ...(agent ? agentContext(context, a.knownPackDigest, a.editing) : context), ...editing, ...(storyPlan ? { storyPlan } : {}), media: await materials.summary(store).catch(() => undefined) };
     }
     case "selectGuidance": {
       ensureIdle(store,agent);
       const project=store.project,directory=store.directory;
       if(!project||(!agent&&a.projectId!==project.id)||a.revision!==project.revision)throw new Error("Project changed. Read current context and retry.");
       const command: Extract<Command,{type:"guidanceSelect"}>={type:"guidanceSelect"};
-      if(a.style!==undefined)command.style=a.style===null?null:await pinLibraryStyle(store.root,a.style,directory);
+      if(a.style!==undefined)command.style=a.style===null?null:await pinLibraryStyle(store.root,a.style,directory,{expectedDigest:a.styleDigest});
       if(a.instructions!==undefined) {
         if(!Array.isArray(a.instructions)||a.instructions.length>50)throw new Error("Select up to 50 instructions");
         command.instructions=[];
@@ -3787,18 +3858,29 @@ async function dispatch(
             await readPinnedStyle(directory,pin);command.instructions.push(pin);
           } else {
             if(typeof ref?.id!=="string"||typeof ref.digest!=="string")throw new Error("Preview instructions before selecting them");
-            command.instructions.push(await pinLibraryInstruction(store.root,ref.id,directory,ref.digest));
+            command.instructions.push(await pinLibraryInstruction(store.root,ref.id,directory,ref.digest,defaultSkills));
           }
         }
       }
       if(a.style===undefined&&a.instructions===undefined)throw new Error("Choose style or instructions to update");
       await store.commit(command,a.revision,{projectId:project.id,directory});
-      return agent?readProjectContext(store.project!,directory):state(store);
+      return agent ? agentContext(await readProjectContext(store.project!,directory)) : state(store);
+    }
+    case "graphicMatches": {
+      if (!store.project) throw new Error("Open a project first");
+      return graphicMatches(store.project, a.clipId, a.parameters, a.exclude);
     }
     case "stylePrefs": {
       const project=store.project;
       if(!project||(!agent&&a.projectId!==project.id))throw new Error("Open the intended project first");
       if(!project.library?.style)throw new Error("This video has no style selected");
+      if ([a.feedback, a.graphics, a.add].filter(v => v !== undefined).length > 1)
+        throw new Error("Use one preference operation at a time.");
+      if (a.feedback !== undefined)
+        return styleLessons(store.root, project.library.style, a.feedback, () => store.project ?? undefined, store.directory);
+      if (a.graphics !== undefined) {
+        return graphicPreferences(store.root, project.library.style, a.graphics, () => store.project ?? undefined);
+      }
       const styleId=await styleIdForPin(store.root,project.library.style);
       if(!a.add)return readStylePrefs(store.root,styleId);
       return addStylePref(store.root,{styleId,note:a.add.note,expectedDigest:a.add.expectedDigest,project:project.name});
@@ -3869,10 +3951,19 @@ async function dispatch(
         const result=await installCommunity(workspace,a.rootId,bytes,a.expectedIndexDigest,controller.signal);store.onChange();return result;
       }finally{communityJobs.delete(a.requestId);}
     }
-    case "libraryList":
-      return {...await listLibrary(store.root, a),workspaceId:store.root};
+    case "libraryView":
+      if (agent) throw new Error("Only the editor can report the visible style");
+      if (a.workspace === store.root)
+        libraryView = a.open ? {workspace:store.root, styleId:a.styleId, editing:!!a.editing} : undefined;
+      return true;
+    case "libraryList": {
+      const listing = await listLibrary(store.root, a, defaultSkills);
+      const id = libraryView?.workspace === store.root && libraryView.styleId;
+      return {...listing,workspaceId:store.root,
+        ...(agent && id && listing.styles.some(s => s.id === id) ? {viewingStyleId:id} : {})};
+    }
     case "libraryGet":
-      return readLibraryFile(store.root, a.rootId, a.path);
+      return readLibraryFile(store.root, a.rootId, a.path, defaultSkills);
     case "libraryFolders": {
       if (agent) throw new Error("Manage connected folders in the app");
       const workspace = store.root;
@@ -4481,17 +4572,72 @@ async function dispatch(
     }
     case "agentPreview": {
       // editor_preview: drawn in the hidden worker from a frozen copy; the playhead never moves.
-      const p = store.snapshot();
-      if (!p || (a.projectId && a.projectId !== p.id)) throw new Error("Open the requested video first");
-      // Read-only: with several agents editing, always preview the newest video instead of refusing an old revision.
-      const made = await makePreview({
-        project: p, directory: store.directory, roots: await assetRoots(store.root), args: a, frames, exportActive: () => exportJobs.hasActive(),
-        frameRoot: path.join(app.getPath("userData"), "frames", "projects", p.id),
-        cacheRoot: path.join(app.getPath("userData"), "export-cache", "motion"),
-        owner: ctx.owner || "", client: ctx.client || (agent ? "Agent" : "You"),
-      });
-      if (made.record) emit({ type: "agentPreviews", projectId: p.id });
-      return { ...made.response, revision: p.revision, ...(made.sheet ? { image: { type: "image", mimeType: "image/png", data: made.sheet.toString("base64") } } : {}) };
+      const snapshot = store.snapshot();
+      if (!snapshot || (a.projectId && a.projectId !== snapshot.id)) throw new Error("Open the requested video first");
+      const checkingStory = a.story !== undefined;
+      if (checkingStory) {
+        if (!agent || a.revision !== snapshot.revision || !Array.isArray(a.show) || !a.show.includes("video"))
+          throw new Error("Check a story with the current revision and show including video.");
+        if (!Number.isSafeInteger(a.start) || !Number.isSafeInteger(a.end)) throw new Error("Specify the story preview range in timeline µs.");
+        const fps = a.mode === "quality" ? snapshot.canvas.fps : Math.min(15, snapshot.canvas.fps);
+        storySamples(a.story, { start: a.start, end: Math.min(a.end, duration(snapshot)) }, fps);
+      }
+      const scene = a.walkthrough !== undefined;
+      if (scene && (!agent || a.graphic !== undefined || a.effect !== undefined))
+        throw new Error("Preview the walkthrough separately from other proposals.");
+      const correction = a.graphicStyle !== undefined;
+      if (correction && (a.graphicStyle?.type !== "graphicStyle" || scene || a.effect !== undefined || a.graphic !== undefined))
+        throw new Error("Preview the matching graphic command separately.");
+      const proposal = correction || scene || a.graphic !== undefined || a.effect !== undefined;
+      if (proposal && a.revision !== snapshot.revision) throw new Error("Read editor_state and preview the proposal at the current revision.");
+      const directory = store.directory;
+      let p = correction ? apply(snapshot, a.graphicStyle, snapshot.revision) : snapshot;
+      if (a.effect !== undefined) {
+        if (a.effect?.type !== "effectAdd" || !isBuiltIn(a.effect.effect?.type))
+          throw new Error("Preview a native effectAdd command on a picture clip. See capabilities.nativeEffects.");
+        p = apply(p, a.effect, p.revision);
+      }
+      const temp = scene || a.graphic !== undefined ? await fs.mkdtemp(path.join(await fs.realpath(app.getPath("temp")), "nami-draft-")) : undefined;
+      try {
+        let draft, walkthrough;
+        if (temp && scene) {
+          const prepared = await prepareWalkthrough(store, snapshot, a.walkthrough, temp, undefined, ctx.owner);
+          const { placements } = prepared.summary;
+          if (!Number.isSafeInteger(a.start) || !Number.isSafeInteger(a.end) ||
+              a.start > placements[0].start || a.end < placements[1].end ||
+              (a.show && !a.show.includes("frames") && !a.show.includes("video")))
+            throw new Error("Include both graphics in a visual preview. Use the full demonstration range.");
+          if (prepared.review && !a.show?.includes("video"))
+            throw new Error("Include video in the placement preview to check animated text at playback size.");
+          p = prepared.project;
+          draft = { motionIds: prepared.command.graphics.map(g => g.motion.id), directory: temp };
+          walkthrough = { ...prepared.summary, review: prepared.review };
+        } else if (temp) {
+          const command = await graphicCommand(a.graphic, store, snapshot, temp, "project");
+          p = apply(p, command, p.revision);
+          draft = { motionIds: [command.motion.id], directory: temp };
+        }
+        // A draft is tied to the saved revision. No edit, selection or playhead change.
+        const made = await makePreview({
+          project: { ...p, revision: snapshot.revision }, directory, draft, roots: await assetRoots(store.root),
+          args: proposal ? { ...a, label: "Draft · " + (a.label || "Preview") } : a, frames, exportActive: () => exportJobs.hasActive(),
+          frameRoot: path.join(app.getPath("userData"), "frames", "projects", p.id),
+          cacheRoot: path.join(app.getPath("userData"), "export-cache", "motion"),
+          owner: ctx.owner || "", client: ctx.client || (agent ? "Agent" : "You"),
+        });
+        if (made.record) emit({ type: "agentPreviews", projectId: p.id });
+        const checked = checkingStory && made.record ? await inspectStory(a.story, made.record, helper()) : undefined;
+        if (checkingStory && (!checked || store.project?.id !== snapshot.id || store.project.revision !== snapshot.revision))
+          throw new Error("The story preview is stale. Recheck the current edit.");
+        const images = [made.sheet, checked?.sheet].flatMap(sheet => sheet ?
+          [{ type: "image", mimeType: "image/png", data: sheet.toString("base64") }] : []);
+        return { ...made.response, revision: snapshot.revision, ...(proposal ? { draft: true } : {}), ...(walkthrough ? { walkthrough } : {}),
+          ...(checked ? { story: checked.report } : snapshot.library?.style?.pack && made.record ?
+            { story: { status: "unchecked", next: "For demonstrations, check the intended steps with story before delivery." } } : {}),
+          ...(images.length > 1 ? { images } : images.length ? { image: images[0] } : {}) };
+      } finally {
+        if (temp) await fs.rm(temp, { recursive: true, force: true });
+      }
     }
     case "agentPreviews": {
       if (agent) throw new Error("Unknown editor operation");
@@ -4727,6 +4873,30 @@ async function dispatch(
 /** Write results by requestId for 10 minutes: a retried write (after a timeout) returns the first result. */
 const agentRequests = new RequestResults();
 /** One agent tool call: identify the session, pick its project, run it. Many agents may edit one project at once. */
+async function showStyles(session: AgentSession, args: any, callId: string, check: () => void, allowed: (id: string) => boolean) {
+  const workspace = ui.root;
+  const ids: string[] = args.styleIds ?? [];
+  if (ids.length) {
+    const styles = await listLibrary(workspace, {kind:"style", itemIds:ids}, defaultSkills);
+    if (styles.total !== ids.length) throw new Error("Style unavailable. List the current workspace styles again.");
+  }
+  check();
+  if (workspace !== ui.root) throw new ToolFailure("denied", "Workspace changed.");
+  if (capturing || !win || win.isDestroyed() || win.webContents.isLoading())
+    throw new Error("The editor is busy. Ask again when ready.");
+  if (libraryView?.workspace === workspace && libraryView.editing)
+    throw new Error("Finish the open Library form before showing another style.");
+  // Never switch to a background project or silently offer to apply to a different one.
+  const displayed = ui.displayedId;
+  const projectId = displayed && allowed(displayed) && (!session.projectId || session.projectId === displayed) ? displayed : null;
+  emit({type:"showStyles", workspace, ids, projectId, key:callId});
+  if (win.isMinimized()) win.restore();
+  win.showInactive();
+  const result = args.beside ? await beside.show({sessionId: session.id, client:session.client, connectorPid:session.pid, video:"My Library", library:true})
+    : {message:"Opened My Library.", movedAgent:false};
+  return {styleIds:ids, projectId, ...result};
+}
+
 async function agentCall(sessionId: string, client: string, name: string, args: any, pid: number, setup: string, version: string | null) {
   const bridge = mcp;
   if (name === "agent_release") {
@@ -4784,7 +4954,14 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
   }
   if (method === "exportSubmit" || method === "export")
     return dispatch(method, { ...args, projectId: args.projectId || session.projectId || undefined }, true);
-  if (!PROJECT_METHODS.has(method)) return dispatch(method, args, true);
+  if (method === "showStyles") return showStyles(session, args, callId, () => {
+    if (!bridge || bridge !== mcp || session.stopped || session.closed || agents.get(sessionId) !== session)
+      throw new ToolFailure("denied", "Agent access changed.");
+  }, () => true);
+  // Library browsing stays project-free. An explicit project requests an immutable member.
+  const projectMember = method === "libraryItem" && args.projectId !== undefined;
+  if (projectMember && (typeof args.projectId !== "string" || !args.projectId)) throw new Error("Choose a projectId.");
+  if (!PROJECT_METHODS.has(method) && !projectMember) return dispatch(method, args, true);
   const nameOf = (id: string) => `"${ui.sessions.find((s) => s.id === id)?.project.name || id}"`;
   const { projectId, pinnedNow } = agents.resolve(
     session,
@@ -4877,9 +5054,15 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     if (checking && session.state !== "ready") agents.activity(session, before.state === "checking" ? "idle" : before.state, before.activity);
   }
 }
-function agentState(view: ProjectStore, session: AgentSession, note?: string, base?: any) {
-  return {
-    ...(base ?? state(view)),
+async function agentState(view: ProjectStore, session: AgentSession, note?: string, base = state(view)) {
+  // Give agents the selection and directory entry, not a second copy of the
+  // internal dependency index on every state read. Keep the renderer snapshot intact.
+  const project = base.project, style = project?.library?.style;
+  const visible = style?.pack ? { ...project, library: { ...project?.library,
+    style: { name: style.name, ref: style.ref, path: style.path } } } : project;
+  // Snapshot session and project together before another request can switch projects.
+  const result = {
+    ...base, project: visible,
     agent: {
       sessionId: session.id,
       client: session.client,
@@ -4895,6 +5078,7 @@ function agentState(view: ProjectStore, session: AgentSession, note?: string, ba
     onThisVideo: videoAgents(view, session.projectId),
     ...(note ? { note } : {}),
   };
+  return { skills: await agentSkills(view.root, defaultSkills, base.project?.library), ...result };
 }
 /** Agents on one video with their team, area and last 3 changes (by current owner). */
 function videoAgents(view: ProjectStore, projectId: string) {
@@ -5038,7 +5222,9 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         target: p && includesProject(grant, p.id) ? { id: p.id, name: p.name, revision: p.revision } : null,
         next: "Use editor_projects, then editor_open with an approved ID. Read editor_state before editing." };
     }
-    if (name === "editor_guide" && grant.role === "full" && a.topic === "browser-demos")
+    if (name === "editor_guide" && grant.role === "full" &&
+        (["browser-demos", "first-cut", "creative-direction"].includes(a.topic) ||
+          (grant.library && ["graphics", "selected-styles-and-instructions", "check-a-demonstration"].includes(a.topic))))
       return { guide: guide(a.topic), access };
     if (name === "editor_guide") return { guide: "Choose a video with editor_projects and editor_open. Read editor_state for the revision. Times are in microseconds. Use editor_discover for your permitted tools." +
       (grant.role !== "viewer" ? " " + teamGuide : "") +
@@ -5053,7 +5239,9 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
       const { id, name: title, revision } = view.project!;
       agents.pin(session, id);
       emit({ type: "projectsChanged" });
-      return { project: { id, name: title, revision }, access };
+      const skills = grant.library ? await agentSkills(view.root, defaultSkills) : undefined;
+      check();
+      return { project: { id, name: title, revision }, ...(skills && { skills }), access };
     }
     if (proof.target.scope === "jobs") return exportJobs.list(store.root)
       .filter(job => job.approvalId === row.id && includesProject(grant, job.projectId)).map(jobReceipt);
@@ -5063,7 +5251,16 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
       if (name === "editor_export_cancel") await exportJobs.cancel(owned.id, store.root);
       return jobReceipt(exportJobs.get(owned.id, store.root));
     }
-    if (name === "editor_library_list" || name === "editor_library_get") {
+    if (name === "editor_show_styles") {
+      const response = await dialog.showMessageBox(win, {
+        type: "question", message: "Show styles in My Library?", detail: row.name,
+        buttons: ["Cancel", "Allow once"], cancelId: 0, defaultId: 0,
+      });
+      check();
+      if (response.response !== 1) return reject();
+      return showStyles(session, a, randomUUID(), check, id => includesProject(grant, id));
+    }
+    if (name === "editor_library_list" || (name === "editor_library_get" && !proof.target.projectId)) {
       return projectResult(await dispatch(TOOL_METHODS[name], a, true));
     }
     const projectId = proof.target.projectId;
@@ -5152,7 +5349,9 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
       }
       const detail = name === "editor_state" && grant.role === "full" && a.detail !== undefined
         ? editDetails(s.project, a.detail) : undefined;
-      return { project: { ...snapshot(), ...(detail && { detail }) }, access, team: team ?? null, onThisVideo };
+      const skills = grant.role === "full" && grant.library ? await agentSkills(view.root, defaultSkills, s.project.library) : undefined;
+      verify();
+      return { project: { ...snapshot(), ...(detail && { detail }) }, ...(skills && { skills }), access, team: team ?? null, onThisVideo };
     }
     if (name === "editor_transcript_range") return transcriptRange(s.project, a);
     if (name === "editor_frame" || name === "editor_preview") {
@@ -5198,7 +5397,8 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
           }
         }
         if (method === "cutout") await confirm("Run local cut-out? This may download the model.");
-        if (method === "stylePrefs" && a.add) await confirm("Update shared style preferences?");
+        if (method === "privatePack" && a.action === "save") await confirm("Save this private style to My Library?");
+        if (method === "stylePrefs" && writesStylePrefs(a)) await confirm("Update shared style preferences?");
         if (method === "export" || method === "exportSubmit") {
           const job = await dispatch("exportSubmit", { ...args, projectId }, true, ctx);
           verify();
@@ -5453,10 +5653,24 @@ async function enableMcp() {
             "Transcribe a source on the timeline first", "Only short word fragments remain. Extend the cut to include speech.",
             "Local speech tools missing. Repair the installation or import timed text.",
             "Download a local transcription model first", "Select 1–24 project sources with audio",
+            "Multiple cleaned copies have different transcripts. Choose a specific voice.",
+            "This source is excluded from transcription in the editor",
+            "This film has no audio. Choose the recording with speech.",
+            "No speech detected. Choose another source or check the Transcript panel.",
+            "No transcript produced. Check the Transcript panel before retrying.",
+            "Choose one exact agent name.",
+            "Missing saved style or instruction. Restore pin.json and its project folder.",
+            "Pinned style metadata changed",
+            "Graphic changed since preview. Reopen it or read editor_library_get again before adding.",
+            "Graphic and video formats differ. Choose Fit to video (fitToCanvas:true) or a matching aspect ratio.",
+            "Project changed. Review the target video and retry.",
+            "Project changed. Check graphic matches again.",
+            "Project changed. Read current context and retry.",
+            "Refresh the current project and revision before analysing reference media",
             "Invalid event JSON. Correct the events or retry with video only.",
             "Recording request ID already used with different input",
           ].includes(e.message))) {
-            const code = e.message.startsWith("Project changed.") || e.message.startsWith("Refresh the revision") ? "changed" : "invalid_input";
+            const code = e.message.startsWith("Project changed.") || e.message.startsWith("Refresh the revision") || e.message.startsWith("Refresh the current project") ? "changed" : "invalid_input";
             res.end(JSON.stringify(failure(new ToolFailure(code, e.message))));
             return;
           }

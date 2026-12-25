@@ -184,9 +184,17 @@ function FilmCard({ projectId, projectName, view, busy, onRecord, run, matched, 
   const [copiedCut, setCopiedCut] = useState(false);
   const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(copyTimer.current), []);
-  const copyFirstCut = () => {
+  const [copyFailed, setCopyFailed] = useState(false);
+  const copyFirstCut = async () => {
     const text = firstCutInstruction(projectName, projectId);
-    void navigator.clipboard?.writeText(text).catch(() => {});
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopyFailed(false);
+    } catch {
+      setCopiedCut(false);
+      setCopyFailed(true);
+      return;
+    }
     setCopiedCut(true);
     clearTimeout(copyTimer.current);
     copyTimer.current = setTimeout(() => setCopiedCut(false), 3500);
@@ -263,10 +271,11 @@ function FilmCard({ projectId, projectName, view, busy, onRecord, run, matched, 
         <strong title={film.name}>{film.name}</strong>
         <small>{film.missing ? <span className="page-source-bad">File missing</span> : facts}</small>
         <small>
-          {job?.state === "transcribing" ? <span>{job.message.replace(/…$/, "")}{job.percent !== undefined && !/%/.test(job.message) ? ` ${job.percent} %` : ""}</span>
+          {copyFailed ? <span className="page-source-bad">Couldn’t copy. Ask your agent for a first cut.</span>
+            : job?.state === "transcribing" ? <span>{job.message.replace(/…$/, "")}{job.percent !== undefined && !/%/.test(job.message) ? ` ${job.percent} %` : ""}</span>
             : job?.state === "failed" ? <span className="page-source-bad" title={job.message}>{job.message}</span>
             : copiedCut ? <span className="page-source-good">First cut instruction copied — paste into your connected agent</span>
-            : film.words ? <span className="page-source-good">Transcribed on this Mac ✓</span>
+            : film.words ? <span className="page-source-good">Transcribed locally ✓</span>
             : <span>Not transcribed</span>}
         </small>
         {job?.state === "transcribing" && <Bar value={job.percent} />}
@@ -286,10 +295,10 @@ function FilmCard({ projectId, projectName, view, busy, onRecord, run, matched, 
           <button disabled={busy} onClick={() => void run("filmTranscribe", {})}>{job?.state === "failed" ? "Try again" : "Transcribe"}</button>
         )}
         <button disabled={job?.state === "transcribing" || matching} onClick={() => void run("filmReplace", {})}>Replace…</button>
-        {film.words > 0 && job?.state !== "transcribing" && !film.missing && (
+        {!film.missing && (
           <button
             className="page-film-first-cut"
-            title="Copy the First cut instruction for your connected agent (stops for review before effects)"
+            title="Copy First Cut for your agent. Transcribes if needed and stops before effects."
             onClick={copyFirstCut}
           >
             {copiedCut ? "Copied ✓" : "First cut"}

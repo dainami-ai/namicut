@@ -73,3 +73,23 @@ test('archive expansion and file-count limits reject otherwise valid envelopes',
  const envelope=JSON.parse(json.toString());envelope.files=Array.from({length:1501},(_,i)=>({...envelope.files[0],path:`file-${i}.txt`}));
  assert.throws(()=>decodeCommunityArchive(gzipSync(JSON.stringify(envelope))),/file count/);
 });
+
+test("A folder with matching item versions and custom graphic filenames survives installation", async t => {
+  const f = await fixture(t);
+  const entry = f.entries.find((e:any)=>e.id==="studio-starter");
+  const {index,files} = decodeCommunityArchive(await fetchCommunityArchive(entry,bundled));
+  const original = index.version;
+  delete index.version;
+  const graphic = index.items.find((i:any)=>i.kind==="graphic");
+  const manifest = files.find(v=>v.path===graphic.manifest)!;
+  graphic.manifest = manifest.path = path.posix.join(path.posix.dirname(manifest.path),"custom.json");
+  const collection = files.find(v=>v.path==="collection.json")!;
+  collection.data = Buffer.from(JSON.stringify(index));
+  const bytes = encodeCommunityArchive(files);
+  const result = await installCommunity(f.workspace,f.root.id,bytes,null);
+  assert.equal(result.version,original);
+  assert.equal(JSON.parse(collection.data.toString()).version,undefined);
+  index.items.push({id:"other",version:"9.0.0",kind:"graphic",manifest:graphic.manifest});
+  collection.data = Buffer.from(JSON.stringify(index));
+  assert.throws(()=>encodeCommunityArchive(files),/Invalid collection index/);
+});

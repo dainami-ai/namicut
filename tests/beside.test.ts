@@ -1,3 +1,5 @@
+import { BesideController } from "../apps/desktop/beside-controller";
+import { WindowHelper } from "../apps/desktop/window-helper";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -101,4 +103,29 @@ test("pointer: resolves selected clips, words and notes to names, times and text
   assert.equal(resolvePointer(p, readPointer({ projectId: p.id })).empty, true);
   assert.throws(() => readPointer({}), /projectId/);
   assert.equal(clock(74.5e6), "1:14.5");
+});
+
+test("showing the library beside a chat preserves the destination through permission and never moves a denied host",async()=>{
+  const helper = new WindowHelper("unused");
+  helper.appForPid = async pid=>({pid, name:"Test chat",bundleId:"test.chat",chain:[pid]});
+  helper.move = async ()=>assert.fail("chat window must stay put");
+  let bounds = {x:0,y:0,width:900,height:720};
+  const window = {
+    getBounds:()=>bounds, setBounds:(r:typeof bounds)=>{ bounds = r; },
+    setMinimumSize:()=>{},isMinimized:()=>false,restore:()=>{},showInactive:()=>{},isDestroyed:()=>false,
+  };
+  const controller=new BesideController({
+    helper, win:()=>window, workAreaFor:()=>work, trusted:()=>false, emit:()=>{},
+    namiPids:[1], saveLayout:async()=>{}, normalMinimum:{w:720,h:600},
+  },DEFAULT_LAYOUT);
+  const chat={sessionId:"same",client:"Test chat",connectorPid:42};
+  const open=await controller.show({...chat,video:"My Library",library:true});
+  assert.equal(open.waiting,true);
+  assert.equal(controller.public().active,false);
+  const shown=await controller.answer("only");
+  assert.equal(shown.library,true);
+  assert.equal(shown.movedAgent,false);
+  assert.equal(bounds.width,864);
+  await controller.show({...chat,video:"A project"});
+  assert.equal(controller.public().library,false);
 });

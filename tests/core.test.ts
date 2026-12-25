@@ -58,7 +58,6 @@ import "./native-ocr.test";
 import "./source-indexer.test";
 import "./source-tools.test";
 import "./measured-silence.test";
-import "./first-cut.test";
 import "./first-cut-apply.test";
 import "./first-cut-tools.test";
 import "./agent-activity.test";

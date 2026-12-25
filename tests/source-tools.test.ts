@@ -5,8 +5,9 @@ import path from "node:path";
 import os from "node:os";
 import { execFileSync } from "node:child_process";
 import sharp from "sharp";
-import { binary } from "../packages/project-core/store";
-import { checkFramesArgs, sourceFrames } from "../apps/desktop/source-frames";
+import { inspectReference, levelRises, referenceWindow } from "../apps/desktop/reference";
+import { binary, type ProjectStore } from "../packages/project-core/store";
+import { checkFramesArgs, sourceFrames, sourceTimeLabel } from "../apps/desktop/source-frames";
 import { TOOLS, TOOL_METHODS, PROJECT_METHODS, WRITE_METHODS } from "../packages/mcp/tools";
 import { AGENT_GUIDE } from "../packages/mcp/guide";
 import { savePictures } from "../packages/mcp/cli-pictures";
@@ -14,13 +15,14 @@ import { savePictures } from "../packages/mcp/cli-pictures";
 const S = 1_000_000;
 
 test("source tools: frames and search are read-only project tools (no edit lock)", () => {
+  assert.equal(TOOL_METHODS.editor_reference, "reference");
   assert.equal(TOOL_METHODS.editor_source_frames, "sourceFrames");
   assert.equal(TOOL_METHODS.editor_source_search, "sourceSearch");
-  for (const m of ["sourceFrames", "sourceSearch"]) {
+  for (const m of ["sourceFrames", "sourceSearch", "reference"]) {
     assert.ok(PROJECT_METHODS.has(m), m);
     assert.ok(!WRITE_METHODS.has(m), m + " must not take the edit lock");
   }
-  for (const name of ["editor_source_frames", "editor_source_search"]) {
+  for (const name of ["editor_source_frames", "editor_source_search", "editor_reference"]) {
     const tool = TOOLS.find((t) => t.name === name)!;
     assert.ok(tool, name);
     const props = (tool.inputSchema as any).properties;
@@ -55,6 +57,12 @@ test("source tools: frames at source times, cropped, and as one contact sheet", 
   // Red for 2 s, then blue.
   execFileSync(binary("ffmpeg"), ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=640x360:r=30:d=2", "-f", "lavfi", "-i", "color=c=blue:s=640x360:r=30:d=3",
     "-filter_complex", "[0:v][1:v]concat=n=2:v=1,format=yuv420p", "-c:v", "libx264", file]);
+  const view = { project: { assets: [{ kind: "video", id: "test", duration: 5*S }] }, assetPath: async () => file } as unknown as ProjectStore;
+  await assert.rejects(inspectReference(view, { assetId: file, mode: "style" }), /assetId/);
+  const scan = await inspectReference(view, { assetId: "test", mode: "scene", start: S, end: 3*S });
+  assert.equal(scan.audio, null);
+  assert.equal(scan.visual.frames, 60);
+  assert.deepEqual(scan.visual.candidates[0].inspect, [1966667, 2000000, 2033333]);
   const [a, b] = await sourceFrames(binary("ffmpeg"), file, checkFramesArgs({ times: [1 * S, 3.5 * S] }, 5 * S));
   const px = async (png: Buffer) => [...(await sharp(png).resize(1, 1).raw().toBuffer())];
   assert.ok((await px(a))[0] > 200 && (await px(a))[2] < 60, "red at 1 s");
@@ -81,4 +89,17 @@ test("source tools: the CLI saves every picture and prints their paths", async (
   assert.match(value.images[1].file, /picture-2\.jpg$/);
   assert.match(value.image.file, /frame\.png$/);
   for (const f of [value.images[0].file, value.images[1].file, value.image.file]) assert.ok((await fs.stat(f)).size > 0);
+});
+
+
+test("reference: analysis is bounded and transient times are relative to the requested source window", () => {
+  assert.deepEqual([3766667, 3800000, 3833333, 59999999].map(sourceTimeLabel), ["0:03.767", "0:03.800", "0:03.833", "1:00.000"]);
+  const settings = { mode: "style", start: S };
+  assert.equal(referenceWindow(settings, 25*S).end, 16*S);
+  for (const extra of [{ mode: "clone" }, { fps: 0 }, { fps: 61 }, { start: -1 }, { end: 17*S }, { crop: {} }])
+    assert.throws(() => referenceWindow({ ...settings, ...extra }, 25*S));
+  const pcm = Buffer.alloc(32000);
+  pcm.fill(64, 3200, 3520);
+  assert.equal(levelRises(pcm, S)[0].at, 1100000);
+  assert.deepEqual(levelRises(Buffer.alloc(3200), 0), []);
 });
