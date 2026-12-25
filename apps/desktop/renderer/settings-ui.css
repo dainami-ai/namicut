@@ -198,7 +198,7 @@
 }
 /* Workspace: name, path, Change… on one row. */
 .nami-settings-workspace h3 { flex: none; margin: 0; }
-.nami-settings-dialog .nami-settings-workspace .nami-settings-path { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, monospace; color: var(--gray-22); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
+.nami-settings-dialog .nami-settings-workspace .nami-settings-path { max-width: 100%; flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, monospace; color: var(--gray-22); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
 /* Version: current version, update check, download progress and restart. */
 .nami-settings-version > * + * { margin-top: 14px; }
 .nami-version-current { color: var(--gray-26); font-variant-numeric: tabular-nums; }
@@ -223,3 +223,10 @@
 .nami-avatar-wrap > .nami-update-dot { top: -1px; right: -1px; }
 .editor-rail .rail-settings { position: relative; }
 .editor-rail .rail-settings > .nami-update-dot { top: 7px; right: 7px; }
+
+.nami-settings-row > .wallpaper-actions {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

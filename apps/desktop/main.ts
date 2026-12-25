@@ -8,6 +8,7 @@ import {copyGrade} from "../../packages/project-core/grade";
 import { visualCheck, pictureFix, subjectBackground } from "./visual-check";
 import { matchShots } from "./colour-match";
 import { inspectPicture, originalPicture } from "../../packages/export/original-picture";
+import { WallpaperStorage } from "./wallpaper-storage";
 import { WallpaperOriginals, installWallpaper, projectOriginal } from "./wallpaper-originals";
 import { operationScope } from "../../packages/project-core/operation-scope";
 import { DemoError } from "../../packages/project-core/browser-demo";
@@ -609,6 +610,7 @@ const ui = store;
 declare const __NAMI_WALLPAPER_ORIGIN__: string;
 const originals = new WallpaperOriginals(path.join(__dirname, "wallpapers"),
   path.join(app.getPath("userData"), "wallpaper-originals"), __NAMI_WALLPAPER_ORIGIN__);
+const wallpaperStorage = new WallpaperStorage(originals, () => emit({ type: "wallpaperStorage" }));
 let selection: { token: string; controller: AbortController; designId: string; projectId: string; revision: number } | undefined;
 let win: BrowserWindow;
 let capture: ChildProcessWithoutNullStreams | null = null;
@@ -2828,6 +2830,9 @@ async function dispatch(
     case "backgroundPresets":
       if (agent) throw new Error("Manage background presets in the editor");
       return backgroundPresets(store.root, a.revision, a.operation);
+    case "wallpaperStorage":
+      if (agent) throw Error("Manage wallpaper storage in the editor");
+      return wallpaperStorage.run(a.action, !!selection);
     case "wallpaperAvailability":
       if (agent) throw Error("Choose wallpapers in the editor");
       return originals.available(store.project);
@@ -2838,6 +2843,7 @@ async function dispatch(
       }
       return;
     case "prepareWallpaper": {
+      if (wallpaperStorage.clearing) throw Error("Wallpaper storage is busy");
       if (agent || !store.project || store.project.id !== a.projectId || store.project.revision !== a.revision ||
           typeof a.token !== "string") throw Error("Select the wallpaper again.");
       selection?.controller.abort();

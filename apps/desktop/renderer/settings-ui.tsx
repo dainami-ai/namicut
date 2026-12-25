@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import "./settings-ui.css";
+import type { WallpaperUsage } from "../wallpaper-storage";
 import { AgentLightSetting } from "./agent-light";
 import { tidyPath, useHomeDir } from "./workspace-step";
 import { PostingSettings } from "./publishing-settings";
@@ -195,6 +196,7 @@ export function SettingsDialog({
               <button disabled={busy} onClick={() => void onWorkspace()}>Change…</button>
             </div>
           </section>
+          <WallpaperStorageSettings />
           <AgentLightSetting />
           <PostingSettings />
           <section className="nami-settings-section">
@@ -220,6 +222,72 @@ export function SettingsDialog({
       </div>
     </div>,
     document.body,
+  );
+}
+
+function WallpaperStorageSettings() {
+  const [view, setView] = useState<WallpaperUsage | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const downloading = view?.progress !== undefined;
+  useEffect(() => {
+    let live = true;
+    let timer: number | undefined;
+    async function read() {
+      try {
+        const next = await window.nami.call("wallpaperStorage", { action: "status" });
+        if (!live) return;
+        setView(next);
+        if (next?.progress !== undefined) timer = window.setTimeout(read, 500);
+      } catch {
+        if (live) setError("Couldn’t read wallpaper storage.");
+      }
+    }
+    if (!busy && (!view || downloading)) void read();
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [busy, downloading]);
+  async function change(action: string) {
+    setBusy(true);
+    setError("");
+    setConfirm(false);
+    try {
+      setView(await window.nami.call("wallpaperStorage", { action }));
+    } catch {
+      setError("Couldn’t update storage. Finish any wallpaper selection and try again.");
+    } finally { setBusy(false); }
+  }
+  if (!view && !error) return null;
+  const mb = (n: number) => (n / 1_000_000).toFixed(1) + " MB";
+  return (
+    <section className="nami-settings-section" aria-label="Wallpaper storage">
+      <div className="nami-settings-row">
+        <div>
+          <h3>Wallpapers</h3>
+          {view && <p role="status">{downloading ? "Downloading originals · " + view.progress + "%"
+            : confirm ? "New projects may need to download wallpapers again. Saved projects stay intact."
+            : view.pinned && !view.missing ? mb(view.bytes) + " kept offline on this device"
+            : !view.missing ? mb(view.bytes) + " cached · All originals available"
+            : !view.bytes ? "Download all originals (" + mb(view.missing) + ") for offline use."
+            : mb(view.bytes) + " cached · " + mb(view.missing) + " left to download"}</p>}
+        </div>
+        {view && <div className="wallpaper-actions">
+          {downloading ? <button disabled={busy} onClick={() => change("cancel")}>Cancel</button>
+            : confirm ? <>
+              <button disabled={busy} onClick={() => setConfirm(false)}>Cancel</button>
+              <button disabled={busy} onClick={() => change("clear")}>Clear {mb(view.bytes)}</button>
+            </> : <>
+              {!view.pinned && view.bytes > 0 &&
+                <button disabled={busy} onClick={() => setConfirm(true)}>Clear cache…</button>}
+              {view.pinned &&
+                <button disabled={busy} title="Allow clearing the cache without deleting anything now" onClick={() => change("unpin")}>Unpin</button>}
+              {(!view.pinned || view.missing > 0) &&
+                <button disabled={busy} onClick={() => change("download")}>{view.error ? "Retry" : view.pinned ? "Repair" : "Keep all offline"}</button>}
+            </>}
+        </div>}
+      </div>
+      {(error || view?.error) && <p className="nami-settings-error" role="alert">{error || view?.error}</p>}
+    </section>
   );
 }
 

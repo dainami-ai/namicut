@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { WallpaperStorage } from "../apps/desktop/wallpaper-storage";
 import { WallpaperOriginals, installWallpaper, projectOriginal } from "../apps/desktop/wallpaper-originals";
 import { premiumWallpapers, DEFAULT_WALLPAPER } from "../packages/project-core/wallpaper-library";
 import { wallpaperFormats } from "../packages/project-core/backgrounds";
@@ -121,4 +122,79 @@ test("stale revision or interrupted selection rolls back newly staged files", as
     assert.equal(store.project!.revision, revision + Number(stale));
     assert(!(await readdir(cache).catch(() => [])).some(f => f.endsWith(".part")));
   }
+});
+
+test("offline downloads require space, survive restart, repair corruption and never clear project copies", async t => {
+  const { library, cache, store, requests } = await fixture(t);
+  const total = files.reduce((n, file) => n + file.bytes, 0);
+  let done: () => void;
+  const make = (free = 1e9) => new WallpaperStorage(library, () => done(), [design], async () => free);
+  const download = async (s: WallpaperStorage) => {
+    const finished = new Promise<void>(r => { done = r; });
+    await s.run("download");
+    await finished;
+    return (await s.run("status"))!;
+  };
+  assert.match((await download(make(0))).error!, /space/);
+  assert.equal(requests.length, 0);
+  const s = make();
+  assert.equal((await download(s)).bytes, total);
+  assert.equal(requests.length, 4);
+  const restarted = make();
+  assert.equal((await restarted.run("status"))?.pinned, true);
+  await assert.rejects(restarted.run("clear"), /protected/);
+  const damaged = files[1];
+  await writeFile(path.join(cache, damaged.sha256 + ".webp"), new Uint8Array(damaged.bytes));
+  assert.equal((await restarted.run("status"))?.missing, damaged.bytes);
+  assert.equal((await download(restarted)).missing, 0);
+  assert.equal(requests.length, 5);
+  const { id, revision } = store.project!;
+  await installWallpaper(store, library, design.id, id, revision, signal(), true);
+  assert.equal((await restarted.run("unpin"))?.bytes, total);
+  await writeFile(path.join(cache, "unrelated.webp"), "untouched");
+  await assert.rejects(restarted.run("clear", true), /in use/);
+  for (let i = 0; i < 10; i++) {
+    await library.resolve(design.id, "portrait", signal());
+    assert.equal((await restarted.run("clear"))?.bytes, 0);
+    assert.deepEqual(await readdir(cache), ["unrelated.webp"]);
+  }
+  for (const f of wallpaperFormats) assert(await projectOriginal(store, design.id, f));
+  assert.equal(store.project!.revision, revision + 1);
+});
+
+test("background download cancellation never pins a partial set or cancels a foreground selection", async t => {
+  const { cache, request } = await fixture(t);
+  let release!: () => void, started!: () => void, done!: () => void;
+  const gate = new Promise<void>(r => { release = r; });
+  const waiting = new Promise<void>(r => { started = r; });
+  const finished = new Promise<void>(r => { done = r; });
+  const files = new WallpaperOriginals(pack, cache, origin, async (...args) => {
+    started();
+    await gate;
+    return request(...args);
+  });
+  const s = new WallpaperStorage(files, done, [design]);
+  await s.run("download");
+  await waiting;
+  await assert.rejects(s.run("clear"), /progress/);
+  const foreground = files.resolve(design.id, wallpaperFormats[0], signal());
+  await s.run("cancel");
+  release();
+  await finished;
+  await foreground;
+  assert.equal((await s.run("status"))?.pinned, false);
+  assert(await files.local(design.id, wallpaperFormats[0]));
+});
+
+test("storage refuses redirected cache directories and stays hidden on fully bundled builds", async t => {
+  const { store, library, cache } = await fixture(t);
+  const media = path.join(store.directory, "media");
+  const file = path.join(media, files[0].sha256 + ".webp");
+  await writeFile(file, "saved project");
+  await symlink(media, cache, "junction");
+  const s = new WallpaperStorage(library, () => {}, [design]);
+  await assert.rejects(s.run("clear"), /Invalid/);
+  await assert.rejects(library.resolve(design.id, wallpaperFormats[0], signal()), /Invalid/);
+  assert.equal(await readFile(file, "utf8"), "saved project");
+  assert.equal(await new WallpaperStorage(new WallpaperOriginals(pack, cache, ""), () => {}).run("status"), null);
 });

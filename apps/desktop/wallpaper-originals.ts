@@ -23,7 +23,11 @@ type Transfer = { controller: AbortController; result: Promise<string>; clients:
 
 export class WallpaperOriginals {
   private transfers = new Map<string, Transfer>();
+  private pending = 0;
   constructor(readonly bundle: string, readonly cache: string, private origin: string, private request = fetch) {}
+
+  get onDemand() { return !!this.origin; }
+  get busy() { return this.pending > 0; }
 
   private file(v: WallpaperVariant) {
     return path.join(this.cache, v.sha256 + ".webp");
@@ -41,6 +45,7 @@ export class WallpaperOriginals {
   async local(id: string, format: WallpaperFormat) {
     const v = wallpaperVariant(id, format);
     if (!this.origin || id === DEFAULT_WALLPAPER) return bundledWallpaperFile(this.bundle, id, format);
+    if (!(await fs.lstat(this.cache)).isDirectory()) throw Error("Invalid wallpaper cache");
     const file = await confined(this.cache, this.file(v));
     if ((await fs.stat(file)).size !== v.bytes || !verified(await fs.readFile(file), v)) throw Error("Wallpaper verification failed");
     return file;
@@ -56,7 +61,10 @@ export class WallpaperOriginals {
     let current = this.transfers.get(key);
     if (!current) {
       const controller = new AbortController();
-      current = { controller, result: this.download(v, controller.signal), clients: 0 };
+      // The last waiter can leave before a cancelled write finishes cleaning up.
+      this.pending++;
+      const result = this.download(v, controller.signal).finally(() => { this.pending--; });
+      current = { controller, result, clients: 0 };
       this.transfers.set(key, current);
     }
     const job = current;
@@ -97,6 +105,7 @@ export class WallpaperOriginals {
     } finally { await stream.cancel().catch(() => {}); }
     if (offset !== v.bytes || !verified(data, v)) throw Error("Wallpaper verification failed");
     await fs.mkdir(this.cache, { recursive: true });
+    if (!(await fs.lstat(this.cache)).isDirectory()) throw Error("Invalid wallpaper cache");
     const file = this.file(v), tmp = file + "." + randomUUID() + ".part";
     try {
       await fs.writeFile(tmp, data, { flag: "wx" });

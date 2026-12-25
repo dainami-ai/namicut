@@ -168,10 +168,12 @@ export function BackgroundPicker({
   }
   useEffect(() => {
     let live = true;
-    void window.nami.call("wallpaperAvailability", {}).then(ids => {
+    const refresh = () => window.nami.call("wallpaperAvailability", {}).then(ids => {
       if (live) setAvailable(ids);
     }).catch(() => { if (live) setAvailable([]); });
-    return () => { live = false; };
+    void refresh();
+    const off = window.nami.subscribe(event => { if (event?.type === "wallpaperStorage") void refresh(); });
+    return () => { live = false; off(); };
   }, [scopeKey, revision, format]);
   useEffect(() => () => cancelWallpaper(), [scopeKey, format]);
   useEffect(() => {
