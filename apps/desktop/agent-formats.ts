@@ -1,3 +1,4 @@
+import type { ProjectRule } from "../../packages/mcp/roles";
 import type { Connector } from "./agent-access";
 
 export function localServer(name: string, c: Connector) {
@@ -29,4 +30,24 @@ export function setupReference(slot: string, rows: readonly {slot:string}[] = []
   if (!slot || slot === "cli" || slot === "desktop") return "";
   const suffix = slot.slice(-8);
   return (rows.some(r => r.slot !== slot && r.slot.endsWith(suffix)) ? slot : suffix).toUpperCase();
+}
+
+// The picker changes the default scope. Existing project rules still take precedence.
+export function projectScopeLabel(all: boolean, selected: readonly string[], rules: readonly ProjectRule[],
+    allowCreate: boolean, projects: readonly { id: string; name: string }[]) {
+  if (all) {
+    const excluded = rules.filter(r => r.role === "none").length;
+    return excluded ? `All projects except ${excluded}` : "All current and future projects";
+  }
+  const ids = new Set(selected);
+  for (const rule of rules) {
+    if (rule.role === "none") ids.delete(rule.id);
+    else ids.add(rule.id);
+  }
+  if (!ids.size) {
+    if (allowCreate) return "Only projects this app creates";
+    return rules.length ? "No project access" : "Choose projects";
+  }
+  if (!rules.length && ids.size === 1) return projects.find(p => ids.has(p.id))?.name ?? "1 project";
+  return `${ids.size} project${ids.size === 1 ? "" : "s"}${allowCreate ? " + projects this app creates" : ""}`;
 }

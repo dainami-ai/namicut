@@ -36,9 +36,9 @@ const slot = desktop ? "desktop" : setup === "desktop" || setup === "cli" ? "" :
 if (validSlot(slot)) {
   const file = pairFile(connectionFile, slot);
   const changed = () => { void server.sendToolListChanged().catch(() => {}); };
-  watchFile(file, { persistent: false, interval: 1500 }, changed);
-  watchFile(connectionFile, { persistent: false, interval: 1500 }, changed);
-  server.onclose = () => { unwatchFile(file, changed); unwatchFile(connectionFile, changed); };
+  const watched = [file, connectionFile, file + ".tools"];
+  for (const name of watched) watchFile(name, { persistent: false, interval: 1500 }, changed);
+  server.onclose = () => { for (const name of watched) unwatchFile(name, changed); };
 }
 server.setRequestHandler(ListToolsRequestSchema, async () => {
   let restricted = false;

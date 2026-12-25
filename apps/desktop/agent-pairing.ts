@@ -239,6 +239,7 @@ export class Pairings {
     try {
       await this.save(prior, rows, () => {
         this.saved = rows;
+        this.links.projectChanged(next, projectId);
         if (projectRole(row, projectId) && projectRole(row, projectId) !== projectRole(next, projectId))
           this.onRevoke?.(id, projectId);
       });
@@ -246,16 +247,9 @@ export class Pairings {
       this.reconcile();
       throw invalid();
     } finally { this.changing = false; }
-    // Stdio watches this slot for tools/list changes. Signal without rotating
-    // the credential, recreating a revoked file or disturbing other sessions.
-    const handle = await fs.open(pairFile(this.connection, row.slot), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null);
-    if (handle) {
-      try {
-        const stat = await handle.stat();
-        if (stat.isFile() && stat.nlink === 1) await handle.utimes(stat.atime, new Date());
-      } catch { /* Notification is best effort. The saved policy is authoritative. */ }
-      finally { await handle.close(); }
-    }
+    // Signal this setup even on platforms where a read-only credential
+    // handle cannot change timestamps. Never rewrite or recreate its key.
+    await atomic(pairFile(this.connection, row.slot) + ".tools", randomUUID()).catch(() => {});
   }
   async change(id: string, choice?: Pick<Approval, "role" | "projects"> & AccessOptions) {
     if (this.closed || this.changing) throw invalid();

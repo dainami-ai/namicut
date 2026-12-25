@@ -5,7 +5,7 @@ import "./agents.css";
 import type { SetupHint } from "../agent-setup";
 import type { AgentHost } from "../agent-directory";
 import type { Connector } from "../agent-access";
-import { manualSetup, setupReference } from "../agent-formats";
+import { manualSetup, projectScopeLabel, setupReference } from "../agent-formats";
 
 /** One agent session as reported by the app. */
 export type AgentRow = {
@@ -806,8 +806,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
           <div className="permission-picker">
             <strong>Projects</strong>
             <button className="permission-scope" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-              {mark("folder")}<span>{all ? "All current and future projects" : selected.length === 1
-                ? projects.find(p => p.id === selected[0])?.name : selected.length ? selected.length + " projects" : role === "full" && allowCreate ? "Only projects this app creates" : "Choose projects"}</span>{mark("next")}
+              {mark("folder")}<span>{projectScopeLabel(all, selected, permission.rules ?? [], role === "full" && allowCreate, projects)}</span>{mark("next")}
             </button>
             {expanded && <>{!all && projects.length > 0 && <div className="permission-new">
               <input type="search" placeholder="Search projects" aria-label="Search projects" value={search} onChange={e=>{setSearch(e.target.value);anchor.current=""}}/>

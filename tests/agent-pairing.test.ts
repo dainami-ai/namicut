@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, stat, readdir, writeFile, rm } from "node:fs/
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
-import { setupReference } from "../apps/desktop/agent-formats";
+import { projectScopeLabel, setupReference } from "../apps/desktop/agent-formats";
 import { approvals, migrate, Pairings } from "../apps/desktop/agent-pairing";
 import { pairFile } from "../packages/mcp/paired";
 
@@ -388,4 +388,12 @@ test("a restarted connector finishes a reserved project once and never restores 
   await assert.rejects(create(), /Project not found/);
   assert.equal((await store.list()).length,0);
   pairs.close();
+});
+
+test("project summary includes retained shares and exclusions when selection changes", () => {
+  const rules = [{id:"shared", role:"viewer"}, {id:"excluded", role:"none"}] as const;
+  assert.equal(projectScopeLabel(false, [], rules, true, []), "1 project + projects this app creates");
+  assert.equal(projectScopeLabel(false, ["shared","next","excluded"], rules, false, []), "2 projects");
+  assert.equal(projectScopeLabel(true, [], rules, true, []), "All projects except 1");
+  assert.equal(projectScopeLabel(false, [], [], true, []), "Only projects this app creates");
 });

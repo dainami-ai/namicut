@@ -5783,7 +5783,7 @@ async function enableMcp() {
 async function clearPairFiles() {
   const dir = path.join(path.dirname(mcpFile), "agent-sessions");
   const names = await fs.readdir(dir).catch(() => []);
-  await Promise.all(names.filter(n => /^(desktop|cli|[a-f0-9-]{36})[.]json$/.test(n))
+  await Promise.all(names.filter(n => /^(desktop|cli|[a-f0-9-]{36})[.]json(?:[.]tools)?$/.test(n))
     .map(n => fs.rm(path.join(dir, n), { force: true })));
 }
 async function disableMcp() {

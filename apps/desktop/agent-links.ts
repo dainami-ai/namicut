@@ -50,6 +50,16 @@ export class AgentLinks {
   private prune() {
     for(const [key,r] of this.asks)if(r.expires<=this.now())this.asks.delete(key);
   }
+  // A direct share changes the version for the whole setup, but only
+  // resolves the request for this video. Keep other codes and expiries.
+  projectChanged(row:Approval, projectId:string) {
+    this.prune();
+    for (const [key, ask] of this.asks) {
+      if (ask.approvalId !== row.id || ask.declined) continue;
+      if (ask.projectId !== projectId) ask.version = row.policyVersion ?? 0;
+      else if (!projectRole(row, projectId)) this.asks.delete(key);
+    }
+  }
   pending(rows:Approval[]) {
     this.prune();
     return [...this.asks.values()].filter(r=>!r.declined && rows.some(a=>a.id===r.approvalId &&

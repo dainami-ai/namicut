@@ -90,3 +90,26 @@ test("handoff title durations match the timeline and paired trim guidance", () =
   }
   assert.deepEqual(pairedExample("editor_edit").command.value,{duration:2000000});
 });
+
+test("approving one request keeps other videos pending on the same setup", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "nami-requests-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "connection.json");
+  await migrate(file, "workspace");
+  const pairs = new Pairings(file, "workspace", []);
+  t.after(() => pairs.close());
+  pairs.request("desktop", "Test");
+  await pairs.change(pairs.pending.get("desktop")!.id, { role: "viewer", projects: ["other"] });
+  const { links } = pairs;
+  const request = async (project:string) => links.request(pairs.reconcile()[0],
+    {action:"request",link:await links.link(project)}, async () => true, () => {});
+  const first = await request("first");
+  const second = await request("second");
+  assert.ok("receipt" in first && first.receipt && "receipt" in second && second.receipt);
+  await links.decide(pairs, first.receipt, "first", "viewer");
+  assert.deepEqual(links.pending(pairs.reconcile()).map(r=>r.receipt), [second.receipt]);
+  assert.deepEqual(await request("second"), second);
+  await links.decide(pairs, second.receipt, "second", "viewer");
+  assert.equal((await request("second")).status, "allowed");
+  assert.deepEqual(links.pending(pairs.reconcile()), []);
+});
