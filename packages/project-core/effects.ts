@@ -294,7 +294,7 @@ export type EffectCommand =
   | { type: "effectAdd"; clipId: string; effect: Omit<ClipEffect, "id"> & { id?: string } }
   /** An Adjust item on a graphics lane (default: the top one) from `start` for `duration` µs, with its effects. */
   | { type: "adjustAdd"; id?: string; trackId?: string; start: number; duration: number; effects?: (Omit<ClipEffect, "id"> & { id?: string })[] }
-  | { type: "effectUpdate"; id: string; value: Partial<Omit<ClipEffect, "id">> }
+  | { type: "effectUpdate"; id: string; value: Partial<Omit<ClipEffect, "id">> & { key?: { at: number; params: Record<string, number> } } }
   | { type: "effectRemove"; id: string }
   /** `target`: a clip id (what shows) or an effect id (where it applies). */
   | { type: "maskAdd"; target: string; mask: Omit<Mask, "id"> & { id?: string } }
@@ -334,7 +334,9 @@ export function applyEffectCommand(p: Project, command: EffectCommand, uid: () =
       const c = p.clips.find((c) => c.id === command.clipId);
       if (!c) fail("Clip not found");
       if (c.adjust) { if (command.effect?.type !== "custom") fail("Adjust items take custom effects"); }
-      else if (c.motionId || !c.assetId || c.sourceStream === "audio" || !p.assets.some((a) => a.id === c.assetId && (a.kind === "video" || a.kind === "image")))
+      else if (c.motionId) {
+        if (command.effect?.type !== "slide") fail("Motion graphics support slide effects only");
+      } else if (!c.assetId || c.sourceStream === "audio" || !p.assets.some((a) => a.id === c.assetId && (a.kind === "video" || a.kind === "image")))
         fail("Effects go on picture clips (camera, screen, image)");
       const e = command.effect;
       if (!e || (!isBuiltIn(e.type) && e.type !== "custom")) fail(`Effect type is one of ${EFFECT_TYPES.join(", ")}, custom`);
@@ -351,7 +353,7 @@ export function applyEffectCommand(p: Project, command: EffectCommand, uid: () =
       const clips = withEffect(command.id);
       if (!clips.length) fail("Effect not found");
       for (const k of Object.keys(command.value ?? {}))
-        if (!["from", "to", "params", "keys", "masks", "code"].includes(k)) fail("Effects change from, to, params, keys, masks or code");
+        if (!["from", "to", "params", "key", "keys", "masks", "code"].includes(k)) fail("Effects change from, to, params, key, keys, masks or code");
       for (const c of clips) {
         const e = c.effects!.find((e) => e.id === command.id)!;
         const v = copy(command.value);
@@ -359,6 +361,15 @@ export function applyEffectCommand(p: Project, command: EffectCommand, uid: () =
         if (v.from !== undefined) e.from = v.from;
         if (v.code !== undefined) e.code = v.code;
         if (v.to !== undefined) e.to = v.to;
+        if (v.key !== undefined) {
+          const key = v.key;
+          if (v.keys !== undefined || !time(key?.at) || !key.params || typeof key.params !== "object" ||
+              Array.isArray(key.params) || !Object.keys(key.params).length)
+            fail("Send one key with at and params, or a replacement keys list");
+          const matches = e.keys?.filter(k => k.at === key.at) ?? [];
+          if (matches.length !== 1) fail("Choose one existing key by its exact source time");
+          matches[0].params = { ...matches[0].params, ...key.params };
+        }
         if (v.keys !== undefined) { if (v.keys === null || !v.keys.length) delete e.keys; else e.keys = v.keys; }
         if (v.masks !== undefined) { if (v.masks === null || !v.masks.length) delete e.masks; else e.masks = v.masks.map((m) => ({ ...m, id: m.id || uid() })); }
         c.effects!.sort((a, b) => a.from - b.from);

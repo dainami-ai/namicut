@@ -302,3 +302,27 @@ test("rapid seeks refine sooner only when all visible videos have preview copies
   assert.equal(scrubRestMs(["missing"], sources), 120);
   assert.equal(scrubRestMs([], sources), 120);
 });
+
+import { VideoSourceReader } from "../apps/desktop/renderer/engine/source-pool";
+
+test("resuming on a scrub keyframe starts continuous decode and leaves idle sources alone", () => {
+  const segment = {runId:"r",sourceId:"s",from:100000,to:600000,at:0,until:500000};
+  let resets = 0;
+  // Exercise the actual reader plan transition without opening a native codec.
+  const reader = Object.assign(Object.create(VideoSourceReader.prototype), {
+    plan: [{...segment, keyOnly:true, fed:true}], frames:[], epoch:0, kick(){},
+    lanes:[{tags:new Map(),fedAt:new Map(),colourWait:[],alphaWait:[],
+      decoder:{state:"configured", reset(){resets++},configure(){}}}],
+  });
+  reader.setPlan([segment]);
+  assert.equal(reader.plan[0].keyOnly, undefined);
+  assert.equal(reader.plan[0].fed, false);
+  reader.reset([]);
+  const idle = resets;
+  reader.reset([]);
+  assert.equal(resets, idle);
+  reader.lanes[0].tags.set(1000, [[]]);
+  reader.reset([]);
+  assert.ok(resets > idle, "an in-flight frame still requires a reset");
+  assert.equal(reader.lanes[0].tags.size, 0);
+});

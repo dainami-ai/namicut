@@ -23,7 +23,7 @@ export async function detail(store:ProjectStore,p:Project,id:string,w:WindowUs){
     const path=await store.assetPath(id);
     const {stdout}=await run(binary("ffmpeg"),["-v","error","-nostdin","-threads","2","-filter_threads","1",
       ...(alpha?await alphaInputOptions(path):[]),"-ss",String(from/1e6),"-i",path,"-t",String((to-from)/1e6),
-      "-an","-vf",`fps=10:round=up,${alpha?"alphaextract,":""}scale=192:108:flags=area`,
+      "-an","-vf",`fps=10:round=up:start_time=0,${alpha?"alphaextract,":""}scale=192:108:flags=area`,
       "-pix_fmt","gray","-threads","1","-f","rawvideo","pipe:1"],{encoding:"buffer",timeout:25000,maxBuffer:3000000});
     if(!stdout.length||stdout.length%(192*108))throw Error("Unable to sample source detail");
     return stdout;
@@ -49,7 +49,10 @@ export async function detail(store:ProjectStore,p:Project,id:string,w:WindowUs){
     const width=paramAt(effect,"width",from),height=paramAt(effect,"height",from);
     const box={width,height,x:paramAt(effect,"cx",from)-width/2,y:paramAt(effect,"cy",from)-height/2};
     try{
-      const path=trackCentres(raw,box,from);
+      // A second pass must report missing evidence instead of bridging it.
+      const source=p.assets.find(a=>a.id===c.assetId);
+      const aspect=(source?.width||192)*108/((source?.height||108)*192);
+      const path=trackCentres(raw,box,from,100000,false,aspect);
       const drift=path.map(v=>({at:at(v.at),distance:Math.round(1000*Math.hypot(
         v.params.cx-paramAt(effect,"cx",v.at),v.params.cy-paramAt(effect,"cy",v.at)))/1000}));
       tracking={samples:path.length,largest:drift.sort((a,b)=>b.distance-a.distance)[0],
