@@ -14,7 +14,7 @@ const recovery = {
 export type FailureCode = keyof typeof recovery;
 
 export class ToolFailure extends Error {
-  constructor(readonly code: FailureCode, message: string, readonly details: { changes?: unknown[]; blockers?: unknown[] } = {}) {
+  constructor(readonly code: FailureCode, message: string, readonly details: { changes?: unknown[]; blockers?: unknown[]; guided?: true } = {}) {
     super(message);
   }
 }
@@ -27,13 +27,14 @@ export function failure(error: unknown) {
     : /^(Project changed|Parts changed|Page changed|Pack changed)/i.test(message) ? "changed"
     : /^(Choose a project|Open a project|An explicit projectId|Transcribe |Add and transcribe )/i.test(message) ? "invalid_input"
     : "failed";
-  return { code, error: message, recovery: recovery[code], ...(error instanceof ToolFailure ? error.details : {}) };
+  return { code, error: message, recovery: error instanceof ToolFailure && error.details.guided ? message : recovery[code], ...(error instanceof ToolFailure ? error.details : {}) };
 }
 
 export function refusal(value: any) {
   const code = typeof value?.code === "string" && Object.hasOwn(recovery, value.code)
     ? value.code : failure(new Error(value?.error)).code;
   return new ToolFailure(code, value?.error || "NamiCut rejected the request", {
+    ...(value?.guided === true ? { guided: true } : {}),
     ...(code === "changed" && Array.isArray(value?.changes) ? { changes: value.changes } : {}),
     ...(code === "blocked" && Array.isArray(value?.blockers) ? { blockers: value.blockers } : {}),
   });

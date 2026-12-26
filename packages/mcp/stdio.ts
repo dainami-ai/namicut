@@ -99,6 +99,7 @@ async function exportAndWait(args: any) {
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
 }
+let lastTarget: string | undefined;
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   try {
     const args = request.params.arguments || {};
@@ -106,6 +107,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       request.params.name === "editor_export"
         ? await exportAndWait(args)
         : await call(request.params.name, args);
+    if (validSlot(slot) && (request.params.name === "editor_open" || request.params.name === "editor_create" ||
+        (typeof args.projectId === "string" && args.projectId !== lastTarget))) {
+      lastTarget = value.project?.id ?? args.projectId;
+      void server.sendToolListChanged().catch(() => {});
+    }
     if (value.image) {
       const {image,...metadata} = value;
       return {content:[{type:"text",text:JSON.stringify(metadata)},image]};
@@ -120,7 +126,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     return {
       isError: true,
       structuredContent: problem,
-      content: [{ type: "text", text: problem.error + " " + problem.recovery }],
+      content: [{ type: "text", text: problem.guided ? problem.error : problem.error + " " + problem.recovery }],
     };
   }
 });

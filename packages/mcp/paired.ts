@@ -55,7 +55,10 @@ export const teamGuide = "For parallel work on one video, the lead calls editor_
 
 function previewInputs(tool: typeof pairedTools[number], full: boolean, library: boolean) {
   const properties: Record<string, unknown> = { ...tool.inputSchema.properties };
-  if (!full) for (const field of ["graphicStyle", "story"]) delete properties[field];
+  if (!full) {
+    for (const field of ["graphicStyle", "story", "mode"]) delete properties[field];
+    properties.show = { type: "array", items: { enum: ["frames", "sound"] }, minItems: 1, maxItems: 2 };
+  }
   if (!library) for (const field of ["graphic", "walkthrough"]) delete properties[field];
   const description = full ? "Preview frames, sound or video in microseconds. Review graphicStyle separately at its current revision." +
     (library ? " Preview a Library graphic or walkthrough before applying." : "") : tool.description;
@@ -64,6 +67,8 @@ function previewInputs(tool: typeof pairedTools[number], full: boolean, library:
 
 export function scopedTools(access: ToolAccess) {
   return pairedTools.filter(t => permitsMethod(access, TOOL_METHODS[t.name])).map(t => {
+    if (access.role === "viewer" && TOOL_METHODS[t.name] === "history")
+      return { ...t, description: "Read history with action status.", inputSchema: schema({ action: { enum: ["status"] } }, ["action"]) };
     if (access.role !== "full") {
       if (TOOL_METHODS[t.name] === "agentPreview") return previewInputs(t, false, false);
       if (TOOL_METHODS[t.name] === "state") return { ...t, inputSchema: schema({ projectId: string, includeHandoff: {type:"boolean"} }),
@@ -105,10 +110,16 @@ export function pairedExample(name: string) {
     typeof v === "string" && v.startsWith("approved/") ? "source/" + v.slice(9) : v));
 }
 
+// Batchable commands are also valid when sent individually.
+export function advertisedCommands(full: boolean) {
+  const { single, batchable } = editCommands(full);
+  return { single: [...new Set([...single, ...batchable])], batchable };
+}
+
 export function accessHelp(access: ToolAccess) {
   const full = access.role === "full";
   return {
-    ...(access.role !== "viewer" ? { commands: editCommands(full) } : {}),
+    ...(access.role !== "viewer" ? { commands: advertisedCommands(full) } : {}),
     ...(full ? { production: [
       "For browser demos use editor_import with browser, editor_state with demo and editor_edit with the returned command. See editor_guide topic browser-demos. Browser access is separate.",
       ...(access.folder ? ["source/ starts at the approved folder. Include subfolders. Check an exact recording via editor_state demo {action:'preflight',revision,file,eventsFile?} for the import alias and decoded size."] : []),
