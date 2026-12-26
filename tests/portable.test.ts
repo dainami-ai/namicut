@@ -6,6 +6,7 @@ import "./mcp-roles.test";
 import "./mcp-handoff.test";
 import "./agent-pairing.test";
 import "./agent-access-help.test";
+import "./agent-drafts.test";
 import "./editor-layout.test";
 import "./wallpaper-originals.test";
 import "./local-models.test";

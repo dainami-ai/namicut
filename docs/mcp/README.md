@@ -31,6 +31,45 @@ list, choose **••• → Refresh tools**. Restart the client and start a new
 chat if it does not reload the tools. A replaced connector needs a restart
 to load the new setup. Do not switch off access for every app to fix one.
 
+After opening a video, check `editor_discover` again. Its `access.roleLabel`,
+`canEdit`, `localDraft`, `canCreate`, `library`, `sourceFolder` and
+`requestPublishing` describe the effective access. A role change stops
+outstanding work and releases the team. Sessions keep the target if it is
+still shared. A stale client may need to reload its tools. Only change
+permissions when the requested operation really needs a different role.
+The host controls its own tool confirmation prompts.
+
+## Prepare a local Post draft
+
+An Editor can prepare a draft with publishing requests turned off. Call
+`editor_publish_read` first. If `waitingReview` is true, wait for the owner
+to resolve it in Post. Use the returned version in `editor_publish_write`.
+For example, for a new draft at version zero, after the user asks to pick images, send
+
+```json
+{
+  "version": 0,
+  "ops": [
+    { "op": "title.set", "id": "a", "text": "Editing a weekly video" },
+    { "op": "cover.add", "pick": true },
+    { "op": "app.set", "app": "youtube", "titleId": "a", "text": "My weekly edit #video",
+      "extra": { "tags": "editing,workflow", "comment": "Which step takes you longest?" } },
+    { "op": "app.set", "app": "instagram", "text": "Behind the edit #video" }
+  ]
+}
+```
+
+Use one picker for up to three images. Only the selected images are copied.
+Alternatively give each cover a `source` under `media/` or a shared `source/`,
+or a frame `time` in seconds from the selected video. Select a video with
+`{"op":"video","exportId":"<id from exports>"}`. A cancelled picker saves
+nothing. Read again after saving and verify the text and cover IDs.
+
+Use the current `rowRef` when several rows share a platform. Ask the owner
+which row to use if unclear. Re-read after a conflicting save. Local edits
+preserve destinations and privacy. New rows start disabled. Scheduling,
+sending, account settings and marking Posted remain separate.
+
 ## Continue in a different agent
 
 1. If already shared, use `editor_projects`, then `editor_open` with the chosen

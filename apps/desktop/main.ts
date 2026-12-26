@@ -84,6 +84,7 @@ import { emptyParts, readParts } from "../../packages/project-core/parts";
 import { scenesOverview } from "../../packages/project-core/scenes";
 import { Pairings, approvals, migrate } from "./agent-pairing";
 import { includesProject, writesStylePrefs } from "../../packages/mcp/permissions";
+import { readLocalDraft, writeLocalDraft } from "./agent-drafts";
 import { AccessProblem, accessSummary, explainAccess, sessionTools } from "./agent-access-help";
 import { pairedExample, accessHelp, teamGuide } from "../../packages/mcp/paired";
 import { handoff } from "../../packages/project-core/handoff";
@@ -5592,14 +5593,34 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
           const done = jobReceipt(await exportJobs.wait(job.id, store.root));
           return { jobId: done.id, projectId, file: done.result?.file, exportId: done.result?.exportId };
         }
-        if (method === "publishRead" && !grant.posting) {
-          const { pack } = await readPack(view.directory, (await readPage(view.directory)).madeFor);
-          return projectResult({ projectId, version: pack.version, titles: pack.titles, videoExportId: pack.videoExportId });
-        }
-        if (method === "publishWrite") {
+        if (method === "publishRead" || method === "publishWrite") {
           await queueReady;
-          if (queue.waiting().some(r => r.projectId === projectId)) return reject();
-          if (!grant.posting && (a.stage === "Posted" || a.ops?.some((op: any) => op.op.startsWith("app.")))) return reject();
+          verify();
+          const waiting = () => queue.waiting().some(r => r.projectId === projectId);
+          if (method === "publishWrite" && waiting()) throw new AccessProblem("review");
+          if (!grant.posting) {
+            const draft = {
+              directory: view.directory, projectId, client: row.name, verify, waiting, frame: coverFrame,
+              roots: (useFolder: boolean) => inputRoots(view.directory, useFolder ? row : { ...row, folder: undefined },
+                store.root, app.getPath("userData")),
+              pick: async () => {
+                const selected = await dialog.showOpenDialog(win, {
+                  title: `Choose covers for ${s.project.name}`, message: `${row.name} will copy only these images into this video.`,
+                  properties: ["openFile", "multiSelections"],
+                  filters: [{ name: "Cover images", extensions: ["png", "jpg", "jpeg", "webp"] }],
+                });
+                return selected.canceled ? [] : selected.filePaths;
+              },
+            };
+            if (method === "publishRead") return projectResult(await readLocalDraft(draft));
+            const saved = await writeLocalDraft(draft, a);
+            if ("version" in saved) {
+              emit({ type: "pack", projectId, version: saved.version });
+              emit({ type: "picture", projectId });
+            }
+            if (saved.stage) emit({ type: "stage", projectId });
+            return saved;
+          }
         }
         if (grant.posting && ["postRecord", "publishReviewStatus", "postManage", "posts"].includes(method))
           await queueReady;

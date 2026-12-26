@@ -305,7 +305,7 @@ export function savePack(dir: string, pack: unknown, version: number): Promise<P
   });
 }
 /** Applies pack edits (agents), checked against pack.version. */
-export function editPack(dir: string, madeFor: PageApp[], ops: PackOp[], version: number, author: Author, exportIds: string[], prepare?: (p: Pack) => Promise<Pack>): Promise<Pack> {
+export function editPack(dir: string, madeFor: PageApp[], ops: PackOp[], version: number, author: Author, exportIds: string[], prepare?: (p: Pack) => Promise<Pack>, stage?: WorkStage | "Auto"): Promise<Pack> {
   return serial(dir + "#publish", async () => {
     const draft = await readDraft(dir);
     const before = draft.pack ? validatePack(draft.pack) : packFromDraft(draft, madeFor);
@@ -313,7 +313,8 @@ export function editPack(dir: string, madeFor: PageApp[], ops: PackOp[], version
     let next = ops.length ? applyPackOps(before, ops, author, exportIds) : before;
     if (prepare) next = await prepare(next);
     next = validatePack({ ...next, version: before.version + 1, updatedAt: new Date().toISOString() });
-    await saveDocument(path.join(dir, "publish.nami.json"), { ...draft, pack: next });
+    if (stage) await writeDraft(dir, { ...stageChanges(draft, stage, author.by), pack: next }, draft.version);
+    else await saveDocument(path.join(dir, "publish.nami.json"), { ...draft, pack: next });
     return next;
   });
 }

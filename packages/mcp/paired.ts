@@ -87,8 +87,10 @@ export function scopedTools(access: ToolAccess) {
       case "import": return { ...t, description: "Copy from source/clip.mp4 or the project's media folder. Set start in microseconds to place a clip. Linked imports are disabled. For a browser demo use one video and browser {id,eventsFile?,insert?} without start or trackId. See editor_guide topic browser-demos." };
       case "export": return { ...t, description: "Render to the approved project's exports folder. Returns job ID and filename. Supply its current revision and projectId." };
       case "exportSubmit": return { ...t, description: "Queue a render in the project's exports folder. Use the returned id with editor_export_status." };
-      case "publishRead": return { ...t, description: access.posting ? "Read the current project’s publishing pack and destination choices." : "Read local draft titles, version and selected video ID. Destination access is off." };
-      case "publishWrite": return { ...t, description: "Update a project draft with its current version. Account changes need publishing access. Resolve waiting reviews first." };
+      case "publishRead": return { ...t, description: access.posting ? "Read the current project’s publishing pack and destination choices." : "Read local titles, covers, exports, platform text and rowRef values before writing. Includes version and waitingReview. No account details." };
+      case "publishWrite": return { ...t, description: access.posting
+        ? "Update the pack with the current version. Resolve waiting reviews first. Never sends."
+        : "Local draft only. Read editor_publish_read first. Pass version and ops. Use video {exportId}, title.set {id?,text}, cover.add with one of {pick:true} (ask the user once to choose up to three images), {source:'media/file.png'} or {time:seconds}, cover.pick {id}, app.set {app,rowRef?,text,titleId?,extra?:{tags,comment,link}}. Text is description or caption including hashtags. Tags are comma-separated. For multiple rows of one app choose one current rowRef. New rows stay off. No account, routing, scheduling or sending." };
       case "publishReviewStatus": return { ...t, description: "Check a publishing request created by this approval. Only an approved review permits delivery." };
       case "postManage": return { ...t, description: "Request review of a move, edit or cancellation for a scheduled post from this approval." };
       case "posts": return { ...t, description: "List post IDs and statuses for this approval on the selected project." };
@@ -104,6 +106,7 @@ export function scopedTools(access: ToolAccess) {
 
 export function pairedExample(name: string) {
   const { example } = describeTool(name);
+  if (name === "editor_publish_write") return { version: 0, ops: [{ op: "app.set", app: "youtube", text: "Description #video", extra: {tags:"video,editing", comment:"First comment"} }] };
   if (name === "editor_edit") return { revision: 1, command: { type: "patch", id: "clip-id", value: { duration: 2000000 } } };
   if (TOOL_METHODS[name] === "partPlace") return { ...example, partsVersion: 1 };
   return JSON.parse(JSON.stringify(example, (_, v) =>
@@ -136,7 +139,7 @@ export function accessHelp(access: ToolAccess) {
         ...(!access.folder ? ["Share a source folder to import outside the project."] : []),
         ...(!canCreate(access) ? ["Allow new projects in Agent connections to enable editor_create."] : []),
         ...(!access.library ? ["Enable connected styles and instructions to use the library."] : []),
-        ...(!access.posting ? ["Publishing requests are off."] : []),
+        ...(!access.posting ? ["Prepare local drafts with editor_publish_read and editor_publish_write. Publishing requests are off."] : []),
       ]),
     ],
   };
