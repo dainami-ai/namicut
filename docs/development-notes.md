@@ -654,6 +654,11 @@ completed app build and the system OpenSSL for ephemeral test certificates.
   counts cannot reach 60; a copy is not used until the next pause after it is ready; copies are per project (not shared
   across projects yet); the first entry of one graphic still held 83 ms in one cold run.
 
+- Up to eight graphics starting within 2.5 s load ahead (otherwise the next two). With a limit of four, the fifth of
+  five graphics that enter together appeared 233 ms late on one play and never on the next.
+- A graphic page without a composition root, with a root of another name or without a length gets those filled in
+  (`bindTimeline`). Such pages answered seeks but never advanced while playing.
+
 ## Home pictures and the workspace
 
 - Each Home card picture is a small JPEG in `<project>/.cache/home-thumbnail.jpg`, made on first view (two at a
