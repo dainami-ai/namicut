@@ -3,6 +3,7 @@
 // the view at any timeline time for the preview and the export alike.
 import type { Project, Rect, Clip } from "./index";
 import { type CursorTrack, cleanPath, rawPosition, sampleBefore, cursorAt, cursorStyleOf } from "./cursor-data";
+import { EditProblem } from "./edit-problem";
 import { SPRINGS, SPRING_MEMORY, springTo, type FollowStyle } from "./spring";
 
 export type ZoomFocus = { kind: "cursor" } | { kind: "point"; x: number; y: number };
@@ -442,5 +443,5 @@ export function applyAutoZooms(p: Project, candidates: AutoCandidate[], uid: () 
   p.zooms.sort((a, b) => a.start - b.start);
 }
 export function checkZoomChange(p: Project, z: Zoom) {
-  if (overlaps(p.zooms || [], z.assetId, z.start, z.end, z.id)) throw new Error("Zooms on the same recording cannot overlap");
+  if (overlaps(p.zooms || [], z.assetId, z.start, z.end, z.id)) throw new EditProblem("Zooms on the same recording cannot overlap");
 }

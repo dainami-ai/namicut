@@ -122,6 +122,32 @@ Use a separately authorized browser. NamiCut imports a recording and never opens
 - For feedback assess one current note or chat message with editor_style_prefs {projectId,feedback:{action:"assess",revision,noteId}} (or text instead of noteId). Check scope yourself. Local edits and repeated changes in this video do not authorize future preferences. Never learn from frequency or acceptance. Read the Quality review skill for future rules, replacement and removal.
 - Only for an explicit future default, read editor_style_prefs {projectId,graphics:{action:"read",clipId}} for the signature and digest. Use graphics:{action:"remember",revision,clipId,keys,expectedDigest,userSaid} for exactly the approved controls on the corrected clip. To remove, use action:"forget" with revision, signature, optional keys, expectedDigest and userSaid. For either write, quote the user’s words authorizing the future change in userSaid. Never infer it from an edit request. Defaults are local to this workspace and exact style version. New selections inherit them. Leave existing projects alone. For a personal note in a writable library, ask before using add:{note,expectedDigest} instead.
 
+## Layers, zooms and transitions
+Ask what is on screen first. Never guess a lane from a clip name.
+- One moment: editor_state {view:{at:12000000}}. layersFrontFirst lists every picture there, front first, with its lane role (screen, camera, overlay), visible true or false, and why it is hidden. A range up to a section: editor_state {view:{start,end}} gives lanes, layout sections, clips (visible all, part or none, with the hidden times and why), transitions, effects and zooms. All times are timeline microseconds unless a field says source.
+- Lanes: camera and screen are placed by layouts. Overlay lanes sit in front, in lane order. Footage (video or image) and graphics (motion) are different kinds of clip. A still image never animates.
+
+Zoom
+- Slow push on whatever the viewer sees: {type:"slowZoom",start,end,level:1.15}. It picks the speaker, the insert or the screen, carries the push over cuts and never repeats on reused footage. Optional clipId and focus {x,y} from 0 to 1. Repeat with the same range to change the level.
+- zoomAdd blocks work only on the Screen lane, in source time. On a camera clip they are refused, because they would never show.
+- If view returns ineffectiveZooms, tell the user and send {type:"zoomRepair"}. One undo step.
+- For full control of one clip (Full access): {type:"effectAdd",clipId,effect:{type:"zoom",from,to,params:{scale:1.15,originX:0.5,originY:0.4},keys:[{at:from,params:{scale:1}},{at:to,params:{scale:1.15}}]}} in source time.
+
+Transitions. Pick by what changes:
+- Camera to screen or back: a layout section. {type:"layoutAdd",layout:{start,duration,kind:"camera",transitionIn:"glide"}}. Kinds are screen, bubble, side and camera. Use transitionIn "cut" for a hard cut. Change one with {type:"layoutUpdate",id,value:{kind:"side"}}.
+- An overlay in front of other footage: {type:"layerBlend",clipId,edge:"in"|"out"|"both",duration:400000}. It dissolves to the picture under it. Graphics fade in only. Their exit belongs in their own animation.
+- An overlay sliding or wiping in: {type:"patch",id,value:{transition:{kind:"slide-left",duration:400000}}}.
+- Two touching shots on one lane (Full access): {type:"cutTransition",leftId,rightId,style:"flash"|"dip"|"push",duration:400000}.
+
+B-roll and graphics
+- Footage in front of the speaker (Full access): insert it with an overlay trackId from view.lanes. {type:"insert",assetId,trackId:"<overlay lane>",start,in:0,duration}. Then check it is visible in view.
+- Order two overlays with {type:"moveTrack",id:"<lane>",by:1}. +1 is one lane forward.
+- Animated graphic (Full access): editor_add_motion {revision,start,duration,name,source}. The page needs a root and a paused timeline that draws any time it is asked for:
+  <div data-composition-id="main" data-width="1920" data-height="1080" data-start="0" data-duration="4"><h1 id="t">Hi</h1></div><script>const t=document.getElementById("t");window.__timelines={main:{seek(s){t.style.opacity=Math.min(1,s/0.5)},duration(){return 4}}};</script>
+  Draw everything from seek(seconds). No timers, no network, no CSS animation.
+
+A saved edit is not a visible edit. After each one compare editor_frame before, inside and after the range, or editor_preview with frames. Say it is done only when you have seen it. If you could not look, say "added, not checked".
+
 ## Graphics
 - Use editor_library_list {kind:"graphic"} to find available graphics. Read one item with editor_library_get. Check editor_project_context for the selected style.
 - For graphics already on the timeline, call editor_frame with time and revision for a composed PNG. For movement, use editor_preview {start:0,end:2000000,show:["frames"],frames:6}. These calls inspect the current edit.

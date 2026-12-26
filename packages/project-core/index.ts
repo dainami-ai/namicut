@@ -16,6 +16,8 @@ import { inferSceneLinks, cleanTakeEdits, useTakeInPlace, insertTakeAt, moveScen
 import { browserInfo, validateDemoInfo, replaceDemoStep, type ReplaceDemoStep } from "./browser-demo";
 import { validateTakeCapture, type TakeCapture } from "./capture-take";
 import type { LayoutKind, LayoutOptions, LayoutStyle } from "./layout-kinds";
+import { EditProblem } from "./edit-problem";
+export { EditProblem };
 import { type Zoom, type ZoomStyle, type AutoCandidate, validateZooms, migratePunches, applyAutoZooms, checkZoomChange, ZOOM_LEVEL_RANGE } from "./zooms";
 import type { CursorStyle } from "./cursor-data";
 import type { ScreenLookValue, ScreenLookSource } from "./screen-look";
@@ -520,7 +522,7 @@ export type Command =
     };
 export type BatchableCommand = Extract<
   Command,
-  { type: "cutRange" | "cutWords" | "wordText" | "layoutAdd" | "layoutUpdate" | "restoreMedia" | "patch" | "caption" | EffectCommand["type"] }
+  { type: "cutRange" | "cutWords" | "wordText" | "layoutAdd" | "layoutUpdate" | "restoreMedia" | "patch" | "caption" | "zoomRemove" | EffectCommand["type"] }
 >;
 const BATCHABLE_COMMANDS = new Set<string>([
   "cutRange",
@@ -531,6 +533,7 @@ const BATCHABLE_COMMANDS = new Set<string>([
   "restoreMedia",
   "patch",
   "caption",
+  "zoomRemove",
   ...EFFECT_COMMANDS,
 ]);
 export const uid = () => globalThis.crypto.randomUUID();
@@ -764,7 +767,7 @@ export function timelineTranscript(p: Project, assetIds?: string[]) {
     .sort((a, b) => a.start - b.start || a.end - b.end);
 }
 function assert(v: unknown, message: string): asserts v {
-  if (!v) throw new Error(message);
+  if (!v) throw new EditProblem(message);
 }
 function time(n: number) {
   return Number.isSafeInteger(n) && n >= 0;
@@ -1512,7 +1515,7 @@ export function apply(
     for (const sub of command.commands) {
       assert(
         sub && typeof sub === "object" && BATCHABLE_COMMANDS.has((sub as Command).type),
-        "Batch only supports cutRange, cutWords, wordText, layoutAdd, layoutUpdate, restoreMedia, patch, caption and effect/mask commands. Send other commands individually with the returned revision.",
+        "Batch only supports cutRange, cutWords, wordText, layoutAdd, layoutUpdate, restoreMedia, patch, caption, zoomRemove and effect/mask commands. Send other commands individually with the returned revision.",
       );
       cur = apply(cur, sub, cur.revision);
     }
@@ -1582,6 +1585,9 @@ export function apply(
     case "zoomAdd": {
       const z = command.zoom, a = p.assets.find((a) => a.id === z.assetId);
       assert(a?.kind === "video", "Add zooms to a screen recording");
+      // Zoom blocks are drawn on the Screen lane only. Anywhere else they would save and never show.
+      assert(!p.clips.some((c) => c.assetId === z.assetId) || p.clips.some((c) => c.assetId === z.assetId && c.trackId === "video"),
+        "This footage is not on the Screen lane, so a zoom block would never show. Use slowZoom {start,end,level} in timeline time, or effectAdd with type zoom on the clip");
       const zoom: Zoom = { id: z.id || uid(), assetId: z.assetId, start: z.start, end: z.end, level: z.level,
         focus: copy(z.focus), animation: z.animation || "smooth", origin: "manual" };
       checkZoomChange(p, zoom);

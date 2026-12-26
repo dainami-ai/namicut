@@ -1,4 +1,4 @@
-import { schema, string, number, TOOLS, TOOL_METHODS } from "./tools";
+import { schema, string, number, TOOLS, TOOL_METHODS, viewSchema } from "./tools";
 import { canCreate, permitsMethod, type ToolAccess } from "./roles";
 import { describeTool } from "./contract";
 import { editCommands } from "./permissions";
@@ -44,7 +44,10 @@ const partInputs: Record<string, ReturnType<typeof schema>> = {
   }, ["revision", "partsVersion", "partId"]),
 };
 
+const VIEW = " Send view {at} to list every layer on screen at that time, front first, with what hides it, or view {start,end} for layouts, clips, effects and zooms.";
 const trimExample = 'To trim a title to two seconds use command: {"type":"patch","id":"<clip ID>","value":{"duration":2000000}}. Use the clip ID from editor_state and put revision beside command.';
+
+const PICTURE = 'Zoom what the viewer sees with {type:"slowZoom",start,end,level:1.15} in timeline time. Dissolve an overlay with {type:"layerBlend",clipId,edge:"in"}. Read editor_guide {topic:"layers-zooms-and-transitions"} first.';
 
 export const pairedTools = TOOLS.map(t => ({
   ...t, description: restrictedDescription(t.name) || t.description,
@@ -66,19 +69,19 @@ export function scopedTools(access: ToolAccess) {
   return pairedTools.filter(t => permitsMethod(access, TOOL_METHODS[t.name])).map(t => {
     if (access.role !== "full") {
       if (TOOL_METHODS[t.name] === "agentPreview") return previewInputs(t, false, false);
-      if (TOOL_METHODS[t.name] === "state") return { ...t, inputSchema: schema({ projectId: string, includeHandoff: {type:"boolean"} }),
-        description: access.role === "editor" ? "Read clips and zoom IDs. Use zoomUpdate with id and value to revise an existing zoom." : t.description };
+      if (TOOL_METHODS[t.name] === "state") return { ...t, inputSchema: schema({ projectId: string, includeHandoff: {type:"boolean"}, view: viewSchema }),
+        description: (access.role === "editor" ? "Read clips and zoom IDs. Use zoomUpdate with id and value to revise an existing zoom." : t.description) + VIEW };
       return t;
     }
     switch (TOOL_METHODS[t.name]) {
       case "create": return { ...t, description: "Create and pin a video. Choose a unique requestId for each new video. Retry with the same name and requestId across sessions on this approval. Set width, height and fps afterwards with the canvas command. Does not change the user's screen." };
-      case "state": return { ...t, description: "Read the current timeline. Use includeHandoff:true for the shared note and its version. For editable IDs and safe settings, send detail with the current revision and clipIds or zero-based captionOffset and gradeOffset. Each page has up to 50 entries. Send demo {action,revision,...} alone for browser preflight, actions, focus, pace and replace plans.",
+      case "state": return { ...t, description: "Read the current timeline." + VIEW + " Use includeHandoff:true for the shared note and its version. For editable IDs and safe settings, send detail with the current revision and clipIds or zero-based captionOffset and gradeOffset. Each page has up to 50 entries. Send demo {action,revision,...} alone for browser preflight, actions, focus, pace and replace plans.",
         inputSchema: schema({ ...t.inputSchema.properties, includeHandoff:{type:"boolean"}, detail: schema({
           revision: number, clipIds: { type: "array", items: string, minItems: 1, maxItems: 8 },
           captionOffset: { ...number, minimum: 0 }, gradeOffset: { ...number, minimum: 0 },
         }, ["revision"]) }) };
       case "agentPreview": return previewInputs(t, true, !!access.library);
-      case "edit": return { ...t, description: "Edit the approved project with its current revision. " + trimExample + " See editor_discover for commands. Try {type:pictureFix,clipIds:[id],referenceAssetId:id} or {type:gradeApply,gradeId:id,clipIds:[id],strength:0.7}. Save grades within this project only." };
+      case "edit": return { ...t, description: "Edit the approved project with its current revision. " + trimExample + " " + PICTURE + " See editor_discover for commands. Try {type:pictureFix,clipIds:[id],referenceAssetId:id} or {type:gradeApply,gradeId:id,clipIds:[id],strength:0.7}. Save grades within this project only." };
       case "import": return { ...t, description: "Copy from source/clip.mp4 or the project's media folder. Set start in microseconds to place a clip. Linked imports are disabled. For a browser demo use one video and browser {id,eventsFile?,insert?} without start or trackId. See editor_guide topic browser-demos." };
       case "export": return { ...t, description: "Render to the approved project's exports folder. Returns job ID and filename. Supply its current revision and projectId." };
       case "exportSubmit": return { ...t, description: "Queue a render in the project's exports folder. Use the returned id with editor_export_status." };
@@ -145,6 +148,6 @@ export function restrictedDescription(name: string) {
     case "editor_parts_read": return "Read the current parts version, part ranges, status, project asset IDs and picks.";
     case "editor_parts_write": return "Propose or update a named part using an explicit id, project asset picks and current version. Refresh parts on conflict.";
     case "editor_part_place": return "Team lead only. Place saved project picks or a layout using revision and partsVersion. Returns one undo receipt.";
-    case "editor_edit": return "Apply a timeline edit with the current revision. Use rename, split, cutRange, cutWords, wordText, patch, speed, caption, canvas or a supported batch. No file operations. " + trimExample;
+    case "editor_edit": return "Apply a timeline edit with the current revision. Use rename, split, cutRange, cutWords, wordText, patch, speed, caption, canvas or a supported batch. No file operations. " + trimExample + " " + PICTURE;
   }
 }

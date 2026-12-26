@@ -160,6 +160,20 @@ const checkWalkthroughText = `
     }
   };
 `;
+/** The player only advances a timeline registered under its composition root's name, up to the root's length.
+ * Otherwise it seeks once and holds a still while playing. Fill in what a graphic with one clear timeline left out:
+ * the root (an empty one, so the page's own layout stays as written), the matching name, and the length. */
+const bindTimeline = (m: Motion) => `<script>(()=>{
+    const lines=window.__timelines||{},keys=Object.keys(lines);
+    let root=document.querySelector('[data-composition-id]');
+    const name=root?.getAttribute('data-composition-id')||'main';
+    const key=lines[name]?name:lines.main?'main':keys.length===1?keys[0]:undefined,line=lines[key];
+    if(typeof line?.seek!=='function')return;
+    if(!root){root=document.createElement('div');root.setAttribute('data-composition-id',name);root.setAttribute('data-start','0');
+      root.style.cssText='position:fixed;inset:0;pointer-events:none';document.body.append(root);}
+    if(key!==name)window.__timelines={[name]:line};
+    if(!root.hasAttribute('data-duration')&&line.duration===undefined)root.setAttribute('data-duration',${JSON.stringify(String(m.duration / 1e6))});
+  })();</script>`;
 export function frameDocument(m: Motion & { checkWalkthroughText?: boolean }, runtime?: string): string {
   // This runs in an opaque iframe, without a preload or native bridge.
   // Keep host declarations in an IIFE: composition scripts own their global names.
@@ -210,11 +224,7 @@ export function frameDocument(m: Motion & { checkWalkthroughText?: boolean }, ru
       if(JSON.stringify(actual)!==JSON.stringify(expectedMedia))throw new Error('Component changed its media after preparation. Use declared media variables and update the clip before playback.');
     };
     const timeline=()=>window.__timelines?.main||Object.values(window.__timelines||{})[0];
-    // A plain agent composition can register a single timeline without a root.
-    // The runtime player then accepts seeks but has no bound timeline to update.
-    const standalone=${!!runtime && !m.package} && !document.querySelector?.('[data-composition-id]') &&
-      Object.keys(window.__timelines||{}).length===1 && typeof timeline()?.seek==='function';
-    const runtimeMode=${!!runtime || !!m.package} && !standalone;
+    const runtimeMode=${!!runtime || !!m.package};
     const paint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     const decoded=new WeakMap();
     const seek=async(time)=>{
@@ -301,5 +311,5 @@ export function frameDocument(m: Motion & { checkWalkthroughText?: boolean }, ru
   return `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${motionCsp(m)}">` +
     '<meta http-equiv="x-dns-prefetch-control" content="off"><meta name="color-scheme" content="dark"><style>:root{color-scheme:dark}html,body{background:transparent!important;overflow:hidden}</style>' +
     bootstrap + source +
-    (runtime && !m.package ? `<script>${runtime.replace(/<\/script/gi, "<\\/script")}</script>` : "") + (mediaRuntime ? `<script>${mediaRuntime.replace(/<\/script/gi,"<\\/script")}</script>` : "") + bridge;
+    (runtime && !m.package ? bindTimeline(m) + `<script>${runtime.replace(/<\/script/gi, "<\\/script")}</script>` : "") + (mediaRuntime ? `<script>${mediaRuntime.replace(/<\/script/gi,"<\\/script")}</script>` : "") + bridge;
 }

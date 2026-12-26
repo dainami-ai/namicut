@@ -215,7 +215,7 @@ Record the current composed result for a saved review note, drawn in the backgro
 
 **Viewer** · projects
 
-Read the current timeline. Use includeHandoff:true for the shared note and its version. For editable IDs and safe settings, send detail with the current revision and clipIds or zero-based captionOffset and gradeOffset. Each page has up to 50 entries. Send demo {action,revision,...} alone for browser preflight, actions, focus, pace and replace plans.
+Read the current timeline. Send view {at} to list every layer on screen at that time, front first, with what hides it, or view {start,end} for layouts, clips, effects and zooms. Use includeHandoff:true for the shared note and its version. For editable IDs and safe settings, send detail with the current revision and clipIds or zero-based captionOffset and gradeOffset. Each page has up to 50 entries. Send demo {action,revision,...} alone for browser preflight, actions, focus, pace and replace plans.
 
 ```json
 {}
@@ -289,7 +289,7 @@ Add files to the project's Materials (the list the user sees on the Page and in 
 
 **Timeline only** · timeline
 
-Edit the approved project with its current revision. To trim a title to two seconds use command: {"type":"patch","id":"<clip ID>","value":{"duration":2000000}}. Use the clip ID from editor_state and put revision beside command. See editor_discover for commands. Try {type:pictureFix,clipIds:[id],referenceAssetId:id} or {type:gradeApply,gradeId:id,clipIds:[id],strength:0.7}. Save grades within this project only.
+Edit the approved project with its current revision. To trim a title to two seconds use command: {"type":"patch","id":"<clip ID>","value":{"duration":2000000}}. Use the clip ID from editor_state and put revision beside command. Zoom what the viewer sees with {type:"slowZoom",start,end,level:1.15} in timeline time. Dissolve an overlay with {type:"layerBlend",clipId,edge:"in"}. Read editor_guide {topic:"layers-zooms-and-transitions"} first. See editor_discover for commands. Try {type:pictureFix,clipIds:[id],referenceAssetId:id} or {type:gradeApply,gradeId:id,clipIds:[id],strength:0.7}. Save grades within this project only.
 
 ```json
 {

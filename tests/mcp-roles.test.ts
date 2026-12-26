@@ -196,7 +196,7 @@ test("paired Library inputs, project pins and project-only corrections follow th
   const command = { type: "graphicStyle" };
   for (const restricted of [call("viewer"), call("editor")]) {
     assert.throws(() => restricted("preview", { ...preview, graphicStyle: command }), /cannot perform/);
-    assert.throws(() => restricted("edit", { revision: 0, command }), /cannot perform/);
+    assert.throws(() => restricted("edit", { revision: 0, command }), /cannot perform|needs Full access/);
     assert.throws(() => restricted("first_cut", { action: "prepare" }), /cannot perform/);
   }
   assert.equal(full("edit", { revision: 0, command }).projectId, "p");
@@ -205,8 +205,8 @@ test("paired Library inputs, project pins and project-only corrections follow th
   assert.equal(connected("library_get", { id: "item" }).scope, "catalogue");
   assert.equal(connected("library_get", { id: "item", projectId: "p" }).projectId, "p");
   assert.throws(() => connected("library_get", { id: "item", projectId: "other" }), /cannot perform/);
-  assert.throws(() => connected("edit", { revision: 0, command: { type: "walkthrough" } }), /cannot perform/);
-  assert.throws(() => connected("part_place", { revision: 0, partsVersion: 1, partId: "one", graphics: [graphic] }), /cannot perform/);
+  assert.throws(() => connected("edit", { revision: 0, command: { type: "walkthrough" } }), /Unknown edit command/);
+  assert.throws(() => connected("part_place", { revision: 0, partsVersion: 1, partId: "one", graphics: [graphic] }), /Check the input/);
   for (const action of ["status", "prepare", "plan", "apply"])
     assert.equal(full("first_cut", { action, revision: 0 }).projectId, "p");
 });

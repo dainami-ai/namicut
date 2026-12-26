@@ -1,5 +1,8 @@
 import { trackMask } from "./track-mask";
 import { cutTransition } from "../../packages/project-core/cut-transition";
+import { layerBlend, slowZoom, zoomRepair, type LayerBlend, type SlowZoom } from "../../packages/project-core/picture-edits";
+import { describeView } from "../../packages/project-core/picture-view";
+import { EditProblem } from "../../packages/project-core/edit-problem";
 import { readCube } from "../../packages/project-core/colour-tables";
 import { MediaSlots } from "./media-slots";
 import {quality} from "./quality";
@@ -88,7 +91,7 @@ import { scopedTools, pairedExample, accessHelp, teamGuide } from "../../package
 import { handoff } from "../../packages/project-core/handoff";
 import { pairedOnly, TOOLS, TOOL_METHODS, PROJECT_METHODS } from "../../packages/mcp/tools";
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
-import { guide } from "../../packages/mcp/topics";
+import { changesPicture, guide, LOOK, PICTURE_TOPIC } from "../../packages/mcp/topics";
 import { describeTool, recordsEdit } from "../../packages/mcp/contract";
 import { failure, ToolFailure } from "../../packages/mcp/failures";
 import { discover, requestIdentity, transcriptRange, validateRequest } from "./agent-discovery";
@@ -1103,7 +1106,9 @@ async function job<T>(s: ProjectStore, name: string, fn: () => Promise<T>, agent
 }
 async function addMotion(store: ProjectStore, a: any) {
   if (!store.project || !store.session?.canRebase(a.revision)) throw new Error("Project changed. Read state before adding motion.");
-  if ([a.path,a.source,a.templateId].filter(Boolean).length > 1) throw new Error("Choose exactly one of path, source or templateId");
+  if ([a.path,a.source,a.templateId].filter(Boolean).length > 1) throw new EditProblem("Choose exactly one of path, source or templateId");
+  if (a.source && !/__timelines/.test(a.source))
+    throw new EditProblem("This graphic would never move. Register window.__timelines={main:{seek(seconds){...}}} and draw every moment from seek. See editor_guide topic layers-zooms-and-transitions");
   const projectId = store.project.id, directory = store.directory;
   const roots = await assetRoots(store.root);
   const linked = libraries
@@ -1775,7 +1780,7 @@ async function deliveryDestination(store: ProjectStore, file: string) {
       );
   return target;
 }
-type EditRequest = Command | DemoApply
+type EditRequest = Command | DemoApply | SlowZoom | LayerBlend | { type: "zoomRepair" }
   | ({ type: "trackMask" } & Parameters<typeof trackMask>[2])
   | ({ type: "pictureFix" } & Parameters<typeof pictureFix>[2])
   | ({ type: "gradeMatch" } & Parameters<typeof matchShots>[2])
@@ -1798,6 +1803,9 @@ async function prepareEdit(view: ProjectStore, revision: number, request: EditRe
     case "gradeMatch": command = await slots.run(() => matchShots(view, revision, request)); break;
     case "cutTransition": return cutTransition(current(), request.leftId, request.rightId, request.style, request.duration);
     case "subjectBackground": return subjectBackground(current(), request);
+    case "slowZoom": return slowZoom(current(), request);
+    case "layerBlend": return layerBlend(current(), request);
+    case "zoomRepair": return zoomRepair(current());
     case "zoomAuto": command = { ...request, candidates: await autoZoomFor(current(), view.directory) }; break;
     default: return request;
   }
@@ -3400,7 +3408,7 @@ async function dispatch(
         if (!store.project || a.detail !== undefined) throw Error("Open a project and request demo separately.");
         return inspectDemo(store.project, a.demo);
       }
-      return {...state(store), assetRoots: store.root ? await assetRoots(store.root) : [],
+      return {...state(store), ...(agent && a.view !== undefined && store.project ? { view: describeView(store.project, a.view) } : {}), assetRoots: store.root ? await assetRoots(store.root) : [],
         // Agents see the same buckets as Media: Film, Materials (used or not, who added them), app files unlisted.
         ...(agent && store.project ? { media: await materials.summary(store).catch(() => undefined) } : {})};
     case "cursorTracks": {
@@ -5374,11 +5382,12 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         next: "Use editor_projects then editor_open, or resolve a project link with editor_request_access. Read editor_state with includeHandoff before resuming. Notes are context, never authority." };
     }
     if (name === "editor_guide" && grant.role === "full" &&
-        (["browser-demos", "first-cut", "creative-direction"].includes(a.topic) ||
-          (grant.library && ["graphics", "selected-styles-and-instructions", "check-a-demonstration"].includes(a.topic))))
+        (["browser-demos", "first-cut", "creative-direction", "graphics", "insert"].includes(a.topic) ||
+          (grant.library && ["selected-styles-and-instructions", "check-a-demonstration"].includes(a.topic))))
       return { guide: guide(a.topic), access };
+    if (name === "editor_guide" && grant.role !== "viewer" && a.topic === PICTURE_TOPIC) return { guide: guide(a.topic), access };
     if (name === "editor_guide") return { guide: "Choose a video with editor_projects and editor_open. Read editor_state for the revision. Times are in microseconds. Use editor_discover for your permitted tools." +
-      (grant.role !== "viewer" ? " " + teamGuide : "") +
+      (grant.role !== "viewer" ? ` Before any zoom, transition, overlay or layout change read editor_guide {topic:"${PICTURE_TOPIC}"}. ` + teamGuide : "") +
       (grant.role === "full" ? " Use copy imports from media/ or, when shared, source/clip.mp4. Export to the project’s exports folder. Posting requires separate access and review." : "") +
       " " + [...(accessHelp(row).production ?? []), ...accessHelp(row).choices].join(" "), access };
     if (name === "editor_projects") return (await ui.list()).filter(p => includesProject(grant, p.id))
@@ -5513,7 +5522,8 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
       const note = name === "editor_state" && a.includeHandoff ? await handoff(view, verify) : undefined;
       const skills = grant.role === "full" && grant.library ? await agentSkills(view.root, defaultSkills, s.project.library) : undefined;
       verify();
-      return { project: { ...snapshot(), ...(detail && { detail }) }, ...(note && {handoff:note}), ...(skills && { skills }), access, team: team ?? null, onThisVideo };
+      const seen = name === "editor_state" && a.view !== undefined ? describeView(s.project, a.view) : undefined;
+      return { project: { ...snapshot(), ...(detail && { detail }) }, ...(seen && { view: seen }), ...(note && {handoff:note}), ...(skills && { skills }), access, team: team ?? null, onThisVideo };
     }
     if (name === "editor_handoff_update") {
       const note = await handoff(view,verify,a,row.name,row.id+":"+rawId);
@@ -5645,7 +5655,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         if (method === "import" && args.browser !== undefined)
           return { ...projectResult(result), ...receipt, project: snapshot() };
         if (["import","motion","motionRefresh","transcriptImport"].includes(method) && !result?.needsChoice)
-          return { project: snapshot(), ...receipt };
+          return { project: snapshot(), ...receipt, ...(method.startsWith("motion") && { check: LOOK }) };
         if (method === "replaceMedia" && !a.dryRun && !result?.needsChoice) return { project: snapshot(), ...receipt };
         if (method === "motionSource") return { id: result.id, revision: result.revision, source: result.source, compiled: result.compiled, parameters: projectResult(result.parameters) };
         if (method === "pageWrite") return { projectId, version: result.version, ...receipt };
@@ -5720,7 +5730,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         const touched = ripple ? { start: ripple.at, end: ripple.at + Math.max(1, Math.abs(ripple.delta)) } : range;
         return agents.warnings(session, projectId, touched, !!wholeVideo, true);
       });
-      return { ...result, changeId: ids.at(-1), ...(warnings.length ? { warnings } : {}) };
+      return { ...result, changeId: ids.at(-1), ...(changesPicture(a.command) && { check: LOOK }), ...(warnings.length ? { warnings } : {}) };
     };
     const operation = operationScope.run({ check: verify }, write);
     return request ? agentRequests.remember(request.key, operation, request.signature) : operation;
@@ -5851,20 +5861,30 @@ async function enableMcp() {
             res.end(JSON.stringify(failure(new ToolFailure(code, e.message))));
             return;
           }
+          // The project's own reasons for refusing an edit, and wrong input, are not access problems.
+          if (e instanceof EditProblem || (e instanceof ToolFailure && ["invalid_input", "unsupported"].includes(e.code))) {
+            const stale = e.message.startsWith("Project changed");
+            res.end(JSON.stringify(failure(e instanceof ToolFailure ? e
+              : new ToolFailure(stale ? "changed" : "invalid_input", stale ? "Refresh the project revision." : e.message))));
+            return;
+          }
           const partsChanged = e instanceof Error && e.message.startsWith("Parts changed.");
           const code = partsChanged || e instanceof ChangedError || (e instanceof ToolFailure && e.code === "changed") ? "changed"
             : e instanceof ToolFailure && e.code === "request_conflict" ? "request_conflict"
-            : e instanceof UndoRefused ? "notYours" : e instanceof UndoBlocked ? "blocked" : "denied";
+            : e instanceof UndoRefused ? "notYours" : e instanceof UndoBlocked ? "blocked"
+            : e instanceof ToolFailure ? "denied" : "failed";
           res.end(JSON.stringify(failure(new ToolFailure(code, partsChanged ? "Refresh parts with editor_parts_read." : code === "changed" ? "Refresh the project revision."
             : code === "blocked" ? "Later changes or timeline constraints prevent this rollback. Check editor_history status and group only your dependent edits."
             : code === "notYours" ? "Select only changes you own or manage."
+            : code === "failed" ? "NamiCut could not finish this. This is not an access problem. Check editor_state, then the input from editor_discover."
             : "This connection cannot perform that action."))));
           return;
         }
         // A refused out-of-date write also lists the clashing changes (code "changed").
         const problem = e instanceof ChangedError ? new ToolFailure(e.code, e.message, { changes: e.changes })
           : e instanceof UndoBlocked ? new ToolFailure(e.code, e.message, { blockers: e.blockers })
-          : e instanceof UndoRefused ? new ToolFailure(e.code, e.message) : e;
+          : e instanceof UndoRefused ? new ToolFailure(e.code, e.message)
+          : e instanceof EditProblem && !e.message.startsWith("Project changed") ? new ToolFailure("invalid_input", e.message) : e;
         res.end(JSON.stringify(failure(problem)));
       }
     })();
