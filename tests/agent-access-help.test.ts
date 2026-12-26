@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { AgentSessions } from "../apps/desktop/agent-sessions";
 import { accessSummary, explainAccess, sessionTools } from "../apps/desktop/agent-access-help";
-import { failure, refusal } from "../packages/mcp/failures";
+import { failure, refusal, ToolFailure } from "../packages/mcp/failures";
 import { authorizeTool, type AgentGrant } from "../packages/mcp/permissions";
 import { advertisedCommands, pairedExample } from "../packages/mcp/paired";
 import { resolvedAccess, type ToolAccess } from "../packages/mcp/roles";
@@ -46,8 +47,27 @@ test("advertised edit command names match role and batch authorization", () => {
         const command = group === "single" ? {type} : {type:"batch",commands:[{type}]};
         const check = () => authorizeTool(grant,{workspace:"w",pinnedId:"p"},"editor_edit",{command});
         if (allowed.includes(type)) assert.doesNotThrow(check,type);
-        else assert.throws(check, /cannot perform/,type);
+        else assert.throws(check, (error: unknown) => error instanceof ToolFailure &&
+          (error.code === "denied" || (group === "batchable" && error.code === "invalid_input")), type);
       }
     }
   }
+});
+
+test("role changes retire work and keep only a still-authorized pin, never overriding Stop", () => {
+  const agents = new AgentSessions();
+  const session = agents.touch("chat", "Client");
+  agents.pin(session,"one");
+  agents.makeTeam(session,"Helpers","grant");
+  agents.close("chat",true);
+  const current = agents.touch("chat","Client");
+  assert.notEqual(current,session);
+  assert.ok(session.closed);
+  assert.equal(current.projectId,"one");
+  assert.equal(agents.teamOf(current),undefined);
+  agents.close("chat");
+  assert.equal(agents.touch("chat","Client").projectId,"");
+  agents.stop("chat");
+  agents.close("chat",true);
+  assert.throws(()=>agents.touch("chat","Client"),/Stopped/);
 });

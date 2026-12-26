@@ -83,7 +83,7 @@ export class Pairings {
   private closed = false;
   private changing = false;
   constructor(readonly connection: string, readonly workspace: string, private saved: Approval[],
-              private readonly onRevoke?: (id: string, projectId?: string) => void, notify = () => {}) {
+              private readonly onRevoke?: (id: string, projectId?: string, keepPin?: boolean) => void, notify = () => {}) {
     this.links = new AgentLinks(connection,workspace,notify);
     this.grants = new AgentGrants(workspace, id => this.lookup(id));
   }
@@ -244,7 +244,7 @@ export class Pairings {
         this.saved = rows;
         this.links.projectChanged(next, projectId);
         if (projectRole(row, projectId) && projectRole(row, projectId) !== projectRole(next, projectId))
-          this.onRevoke?.(id, projectId);
+          this.onRevoke?.(id, projectId, !!projectRole(next, projectId));
       });
     } catch {
       this.reconcile();

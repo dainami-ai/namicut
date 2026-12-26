@@ -384,14 +384,19 @@ export class AgentSessions {
   }
 
   /** The connector process ended. Keep the row only if it is waiting for the user. */
-  close(id: string) {
+  close(id: string, keepPin = false) {
     const s = this.sessions.get(id);
     if (!s) return;
     if (this.team(s.teamCode)?.grantId) this.leaveTeam(s);
     s.closed = true;
     s.task = undefined;
     this.releaseWrite(s);
-    if (s.state !== "ready" && s.state !== "stopped") this.sessions.delete(id);
+    if (keepPin && !s.stopped) {
+      // A role change ends pending work and team membership. Only keep the
+      // approved target so a fresh call can use the new role immediately.
+      this.sessions.set(id, { id, client:s.client, projectId:s.projectId, state:"idle",
+        activity:"", lastContact:0, lastWrite:0, stopped:false, closed:true });
+    } else if (s.state !== "ready" && s.state !== "stopped") this.sessions.delete(id);
     this.onChange();
   }
 

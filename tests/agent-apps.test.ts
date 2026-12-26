@@ -397,23 +397,6 @@ test("inline and dotted TOML servers never reach the add or remove command", asy
   }
 });
 
-test("a relocated Windows installation needs its paired resource and the same profile", async t => {
-  const { home, deps } = await fakeMac(["codex"]);
-  t.after(() => rm(home, { recursive: true, force: true }));
-  await mkdir(path.join(home, ".codex"));
-  const file = path.join(home, ".codex/config.toml");
-  const windows = (dir: string) => connector(dir + "\\NamiCut.exe", dir + "\\resources\\mcp.cjs", "C:\\User\\mcp-connection.json");
-  const from = windows("C:\\Old"), to = windows("D:\\Apps");
-  const other = "[projects.'C:\\Users\\User']\ntrust_level = 'trusted'\n";
-  await writeFile(file, other + manualSetup("Codex", from).text);
-  const row = (await listApps(deps, to))[1];
-  assert.ok(row.outdated && !row.problem);
-  await connectApp("codex", deps, to, row.revision);
-  assert.equal(await readFile(file, "utf8"), other + manualSetup("Codex", to).text);
-  await writeFile(file, manualSetup("Codex", { ...from, args: to.args }).text);
-  assert.ok((await listApps(deps, to))[1].problem);
-});
-
 test("Codex can reconnect a pre-pairing entry beside an unrelated multiline command", async t => {
   const { home, deps, calls } = await fakeMac(["codex"]);
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -458,4 +441,21 @@ test("OpenCode edits its lone strict JSON .jsonc file in place and rejects ambig
   assert.ok((await row()).problem);
   await assert.rejects(connectApp("opencode", deps, c), /unchanged/);
   assert.equal(await readFile(file, "utf8"), "// custom\n" + original);
+});
+
+test("a relocated Windows installation needs its paired resource and the same profile", async t => {
+  const { home, deps } = await fakeMac(["codex"]);
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(path.join(home, ".codex"));
+  const file = path.join(home, ".codex/config.toml");
+  const windows = (dir: string) => connector(dir + "\\NamiCut.exe", dir + "\\resources\\mcp.cjs", "C:\\User\\mcp-connection.json");
+  const from = windows("C:\\Old"), to = windows("D:\\Apps");
+  const other = "[projects.'C:\\Users\\User']\ntrust_level = 'trusted'\n";
+  await writeFile(file, other + manualSetup("Codex", from).text);
+  const row = (await listApps(deps, to))[1];
+  assert.ok(row.outdated && !row.problem);
+  await connectApp("codex", deps, to, row.revision);
+  assert.equal(await readFile(file, "utf8"), other + manualSetup("Codex", to).text);
+  await writeFile(file, manualSetup("Codex", { ...from, args: to.args }).text);
+  assert.ok((await listApps(deps, to))[1].problem);
 });

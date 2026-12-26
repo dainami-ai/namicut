@@ -242,16 +242,20 @@ function parse(id: AgentAppId, file: string, text: string | null) {
   } catch { throw new Error(custom); }
 }
 
-async function readSettings(id: AgentAppId, file: string) {
+async function checkSettingsFile(file: string) {
   // A lone .jsonc often contains strict JSON. Never guess precedence,
   // strip comments or create a second file beside an existing profile.
-  if (id === "opencode") {
+  if (/^opencode\.jsonc?$/i.test(path.basename(file))) {
     const sibling = file.endsWith(".jsonc") ? file.slice(0, -1) : file + "c";
     const other = await fs.lstat(sibling).catch(e => { if (e.code !== "ENOENT") throw new Error(custom); });
     if (other) throw new Error("OpenCode uses a custom configuration. Your settings are unchanged.");
   }
-  if ((id === "opencode" || id === "muse") && (await exists(file)) && !(await fs.lstat(file)).isFile())
-    throw new Error(custom);
+  const prior = await fs.lstat(file).catch(e => { if (e.code !== "ENOENT") throw new Error(custom); });
+  if (prior && !prior.isFile()) throw new Error(custom);
+}
+
+async function readSettings(id: AgentAppId, file: string) {
+  if (id === "opencode" || id === "muse") await checkSettingsFile(file);
   return read(file);
 }
 
@@ -313,12 +317,13 @@ export async function listApps(deps: AppDeps, c: Connector): Promise<AgentApp[]>
 
 // Repair in one replacement. A failed write leaves the working entry intact.
 // Check the original again after staging, including unrelated concurrent edits.
-async function replace(id: AgentAppId, file: string, original: string | null, text: string) {
+async function replace(file: string, original: string | null, text: string) {
   await fs.mkdir(path.dirname(file), { recursive: true });
   const tmp = file + "." + randomUUID() + ".tmp";
   try {
     await fs.writeFile(tmp, text, { flag: "wx", mode: 0o600 });
-    if ((await readSettings(id, file)) !== original || (original !== null && !(await fs.lstat(file)).isFile()))
+    await checkSettingsFile(file);
+    if ((await read(file)) !== original || (original !== null && !(await fs.lstat(file)).isFile()))
       throw new Error(changed);
     await fs.rename(tmp, file);
   } finally { await fs.rm(tmp, { force: true }); }
@@ -335,7 +340,7 @@ export async function connectApp(id: AgentAppId, deps: AppDeps, c: Connector, ex
   if (!spec.add || config.entry !== undefined) {
     const candidate = config.replace(c);
     if (!matches(parse(id, file, candidate).entry, c)) throw new Error(custom);
-    await replace(id, file, text, candidate);
+    await replace(file, text, candidate);
     return;
   }
   if (!binary) throw new Error(`${spec.name} is not installed. Use “Connect via MCP” instead.`);
@@ -356,7 +361,7 @@ export async function disconnectApp(id: AgentAppId, deps: AppDeps, c: Connector,
   if (!spec.remove) {
     const candidate = config.replace(null);
     if (parse(id, file, candidate).entry !== undefined) throw new Error(custom);
-    return replace(id, file, text, candidate);
+    return replace(file, text, candidate);
   }
   if (!binary) throw new Error(`Remove namicut in ${spec.name}’s settings.`);
   if ((await read(file)) !== text) throw new Error(changed);
