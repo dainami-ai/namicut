@@ -397,3 +397,36 @@ test("project summary includes retained shares and exclusions when selection cha
   assert.equal(projectScopeLabel(true, [], rules, true, []), "All projects except 1");
   assert.equal(projectScopeLabel(false, [], [], true, []), "Only projects this app creates");
 });
+
+test("owner reconnect refreshes only the approved slot, preserves working credentials and cannot revive lost access", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "namicut-refresh-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "mcp-connection.json"), slot = randomUUID(), other = randomUUID();
+  await migrate(file, "one");
+  const pairs = new Pairings(file, "one", []);
+  for (const s of [slot, other]) {
+    pairs.request(s, "Same name");
+    await pairs.change(pairs.pending.get(s)!.id, { role: "full", projects: ["A"], createProjects: false,
+      library: false, posting: false, rules: [{ id: "B", role: "none" }] });
+  }
+  const before = await approvals(file, "one");
+  const id = before![0].id;
+  const key = (s: string) => readFile(pairFile(file, s), "utf8");
+  const original = await key(slot), untouched = await key(other);
+  await assert.rejects(pairs.reconnect(id, other));
+  await pairs.reconnect(id, slot);
+  assert.ok(await readFile(pairFile(file,slot) + ".tools", "utf8"));
+  assert.equal(await key(slot), original);
+  await rm(pairFile(file,slot));
+  await pairs.reconnect(id,slot);
+  assert.notEqual(await key(slot), original);
+  assert.throws(() => pairs.grants.authenticate("Bearer " + JSON.parse(original).token));
+  const grant = pairs.grants.authenticate("Bearer " + JSON.parse(await key(slot)).token);
+  assert.equal(pairs.lookup(grant.id).id, id);
+  assert.deepEqual(await approvals(file, "one"), before);
+  assert.equal(await key(other), untouched);
+  await rm(join(dir,"agent-permissions"),{recursive:true});
+  await assert.rejects(pairs.reconnect(id,slot));
+  await assert.rejects(key(slot));
+  assert.equal(pairs.reconcile().length,0);
+});

@@ -251,6 +251,32 @@ export class Pairings {
     // handle cannot change timestamps. Never rewrite or recreate its key.
     await atomic(pairFile(this.connection, row.slot) + ".tools", randomUUID()).catch(() => {});
   }
+  // Owner action only. Keep a working credential, the approval identity,
+  // project exceptions and receipts. Never grant by display name.
+  async reconnect(id: string, slot: string) {
+    const row = this.reconcile().find(r => r.id === id && r.slot === slot);
+    if (!row || this.closed || this.changing) throw invalid();
+    this.changing = true;
+    try {
+      const target = pairFile(this.connection, slot);
+      let valid = false;
+      try {
+        const stat = await fs.lstat(target);
+        if (stat.isFile() && stat.size < 4096) {
+          const saved = JSON.parse(await fs.readFile(target, "utf8"));
+          valid = saved.epoch === this.enrollment &&
+            this.active.get(this.grants.authenticate("Bearer " + saved.token).id) === slot;
+        }
+      } catch { /* A missing or invalid local session needs a fresh credential. */ }
+      if (this.closed || !this.reconcile().includes(row)) throw invalid();
+      if (!valid) {
+        this.revoke(slot);
+        await this.provision(row);
+      }
+      await atomic(target + ".tools", randomUUID());
+      if (this.closed || !this.reconcile().includes(row)) throw invalid();
+    } finally { this.changing = false; }
+  }
   async change(id: string, choice?: Pick<Approval, "role" | "projects"> & AccessOptions) {
     if (this.closed || this.changing) throw invalid();
     const prior = this.reconcile();

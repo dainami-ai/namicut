@@ -2011,7 +2011,7 @@ function App() {
             {settingsPanel === "models" ? (
               <TranscriptionTools busy={busy} send={send} state={transcription} />
             ) : (
-              <ConnectAgents initialProject={inviteProject}
+              <ConnectAgents initialProject={inviteProject ?? (!home ? p?.id : undefined)}
                 key={state.workspace}
                 chooseWorkspace={chooseWorkspace}
                 enabled={state.mcpEnabled}

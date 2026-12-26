@@ -1,8 +1,10 @@
 # Using NamiCut from an agent
 
 In NamiCut, open **Settings → Agent connections** in the intended workspace.
-Turn on Agent access and add your client. Choose **Set access** on a verified
-managed setup before starting the agent. A manual connection must first ask
+Check the workspace below Agent access. Turn it on and select **Connect**
+for a new app or **Reconnect** for an outdated setup. Review the change,
+choose which projects to share and confirm. Use **Give access** for a
+verified managed setup before starting the agent. A manual connection must first ask
 for projects. Match the setup reference and choose **Review access** in NamiCut.
 The same approved setup works across chats while access is enabled.
 For a client that only needs to request access, select Viewer with no
@@ -19,6 +21,15 @@ If Claude Desktop shows only `editor_discover` after approval, switch the NamiCu
 extension off and back on in Claude Desktop and start a fresh chat. This
 refreshes the tools while keeping the approval. Check `editor_discover`
 before assuming a missing tool needs more permissions.
+
+**Ready** means approved and idle. **Connected** means an active session
+made a successful call. Neither implies permission for every project.
+**Manage access** changes the scope of this setup in this workspace.
+A row marked **Different setup** has its own approval. Never assume the
+same app name means the same setup. If a client still has an old tool
+list, choose **••• → Refresh tools**. Restart the client and start a new
+chat if it does not reload the tools. A replaced connector needs a restart
+to load the new setup. Do not switch off access for every app to fix one.
 
 ## Continue in a different agent
 

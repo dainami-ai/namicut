@@ -357,8 +357,12 @@
 .connect-sheet h3:has(.agent-logo) { display: flex; gap: 10px; align-items: center; overflow-wrap: anywhere; }
 .connect-sheet header > div { min-width: 0; }
 .connect-sheet .agent-logo { flex: none; }
-.connect-sheet:has(.permission-picker) { max-height: 90vh; overflow: auto; }
-.permission-picker { display: grid; gap: 10px; }
+.connect-sheet[open]:has(.permission-picker) { max-height: 90vh; display: flex; flex-direction: column; overflow: auto; }
+.connect-sheet:has(.permission-picker) > :not(.permission-picker) { flex-shrink: 0; }
+.connect-sheet .permission-picker { min-height: 100px; grid-auto-rows: max-content; overflow: auto; overscroll-behavior: contain; }
+.permission-picker > strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.permission-picker .permission-scope { min-width: 0; }
+.permission-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .connect-sheet:has(.permission-picker) { width: min(410px, 94vw); }
 .permission-roles { display: grid; gap: 7px; }
 .permission-roles button { display: flex; align-items: center; text-align: left; padding: 0 12px; gap: 12px; height: 61px; border-radius: 10px; border: 1px solid var(--color-border); background: var(--color-field); }
@@ -388,3 +392,10 @@
 .permission-projects small { display: block; padding: 10px; }
 .connect-actions .permission-revoke { margin-right: auto; color: var(--accent); }
 .permission-id { display: block; color: var(--color-text-2); font-size: 12px; font-weight: 400; letter-spacing: .4px; margin-top: 3px; white-space: normal; overflow-wrap: anywhere; }
+
+.connect-tile .connection-label { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; gap: 3px; min-width: 0; }
+.connect-tile .connection-label small { font-size: 12px; line-height: 16px; color: var(--gray-24); }
+.connect-tile .connection-label [data-status]:is([data-status="Connected"],[data-status="Ready"],[data-status="Awaiting approval"]) { padding-left: 3px; gap: 7px; }
+.connect-tile .connection-label [data-status="Setup outdated"],
+.connect-tile .connection-label [data-status="Setup conflict"] { color: var(--orange); }
+.connect-agents .connect-tile .agents-row button.permission-role { min-width: 122px; min-height: 32px; }

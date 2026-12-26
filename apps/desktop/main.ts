@@ -4840,7 +4840,10 @@ async function dispatch(
         } else {
           const pairs = pairings;
           if (!pairs || pairs.workspace !== a.workspace) throw new Error("Turn on agent access first.");
-          if (["link","resetLink","decide","share"].includes(a.action)) {
+          if (a.action === "reconnect") {
+            if (a.confirm !== true) throw new Error("Confirm this connection first.");
+            await pairs.reconnect(a.id, a.slot);
+          } else if (["link","resetLink","decide","share"].includes(a.action)) {
             if (!(await store.list()).some(p => p.id === a.projectId && !p.unavailable) || pairs !== pairings || store.root !== a.workspace)
               throw new Error("Project unavailable.");
             if (a.action === "link" || a.action === "resetLink") return await pairs.links.link(a.projectId,a.action==="resetLink");
@@ -4855,6 +4858,8 @@ async function dispatch(
               if (!appRow?.setupId || appRow.setupId !== a.slot || apps.filter(r => r.setupId === a.slot).length !== 1 ||
                   pairs !== pairings || pairs.reconcile().some(r => r.slot === a.slot))
                 throw new Error("Setup changed. Refresh Agent connections.");
+              if (a.id && pairs.pending.get(appRow.setupId)?.id !== a.id)
+                throw new Error("Request changed. Refresh Agent connections.");
               pairs.request(appRow.setupId, appRow.name);
               a.id = pairs.pending.get(appRow.setupId)?.id;
             }
@@ -5786,7 +5791,9 @@ async function enableMcp() {
           }
           const result = await pairedCall(pairs, provided, sessionId, name, args ?? {});
           if (pairs !== pairings || workspace !== store.root) throw new ToolFailure("denied", "Agent access changed.");
-          pairs.lookup(pairs.grants.authenticate(provided).id);
+          const setupOwner = pairs.lookup(pairs.grants.authenticate(provided).id);
+          if (name === "agent_tools" && setupProgress.loaded(workspace, setupOwner.name, setupOwner.slot))
+            emit({ type: "agentConnection" });
           res.end(JSON.stringify(result));
           return;
         }
