@@ -21,6 +21,8 @@ const variants:Record<string,string>={
   'root with a seek-only timeline':`<!doctype html><html><body style="margin:0"><div data-composition-id="main" data-width="320" data-height="180" data-start="0" data-duration="5" style="position:absolute;inset:0"><div id="v" style="position:absolute;inset:0;background:#000"></div></div><script>${paint};window.__timelines={main:{seek}};seek(0);</script></body></html>`,
   'root without a length':`<!doctype html><html><body style="margin:0"><div data-composition-id="main" style="position:absolute;inset:0"><div id="v" style="position:absolute;inset:0;background:#000"></div></div><script>${paint};window.__timelines={main:{seek}};seek(0);</script></body></html>`,
   'root with another name':`<!doctype html><html><body style="margin:0"><div data-composition-id="intro" data-duration="5" style="position:absolute;inset:0"><div id="v" style="position:absolute;inset:0;background:#000"></div></div><script>${paint};window.__timelines={main:{seek}};seek(0);</script></body></html>`,
+  'css motion without a root':`<!doctype html><html><style>@keyframes g{from{background:#000}to{background:rgb(250,250,250)}}</style><body style="margin:0"><div style="position:absolute;inset:0;animation:g 5s linear both"></div></body></html>`,
+  'still card':`<!doctype html><html><body style="margin:0"><div style="position:absolute;inset:0;background:rgb(90,90,90)"></div></body></html>`,
 };
 app.whenReady().then(async()=>{
   const runtime=await fs.readFile('dist/hyperframes.runtime.js','utf8');configureMotionRuntime(runtime);
@@ -47,7 +49,7 @@ app.whenReady().then(async()=>{
       for(let i=0;i<5;i++){await wait(200);playing.push(await level())}
       await win.webContents.executeJavaScript('window.renderPreview(false)');await wait(300);
       const paused=[await level()];await wait(300);paused.push(await level());
-      const moves=playing.every((v,i)=>v>(i?playing[i-1]:still));
+      const moves=playing.every((v,i)=>name==='still card'?v===90:v>(i?playing[i-1]:still));
       console.log(JSON.stringify({graphic:name,still,playing,paused,status:moves&&paused[0]===paused[1]?'PASS':'FROZEN'}));
       if(!moves||paused[0]!==paused[1])failed.push(name);
     }catch(error){console.log(JSON.stringify({graphic:name,status:'ERROR',error:String(error)}));failed.push(name)}
@@ -62,7 +64,7 @@ app.whenReady().then(async()=>{
       const file=await renderMotion(p,p.clips[0],path.join(root,'frames'),()=>{},undefined,runtime);
       const px=execFileSync('ffmpeg',['-v','error','-i',file,'-vf','crop=1:1:160:40','-pix_fmt','rgba','-f','rawvideo','-']);
       const levels=[2,8,14,18].map(i=>px[i*4]);
-      const moves=levels.every((v,i)=>!i||v>levels[i-1]);
+      const moves=levels.every((v,i)=>name==='still card'?v===90:!i||v>levels[i-1]);
       console.log(JSON.stringify({graphic:name,exported:levels,status:moves?'PASS':'FROZEN'}));
       if(!moves)failed.push('export '+name);
     }catch(error){console.log(JSON.stringify({graphic:name,status:'ERROR',error:String(error)}));failed.push('export '+name)}

@@ -13,6 +13,8 @@ for (const section of AGENT_GUIDE.split(/^## /m).slice(1)) {
 export const PICTURE_TOPIC = "layers-zooms-and-transitions";
 /** Returned with picture edits: a saved change is not a seen one. */
 export const LOOK = "Saved, not yet checked. Look at it with editor_frame or editor_preview before saying it is done.";
+/** Added when a new graphic registers no timeline. Fine for a still card, a mistake for anything scripted. */
+export const STILL = " This graphic registers no window.__timelines, so only CSS animation will move. A still card is fine.";
 const pictureEdits = new Set(["slowZoom", "layerBlend", "zoomRepair", "zoomAdd", "zoomUpdate", "zoomAuto", "cutTransition", "effectAdd", "effectUpdate",
   "layoutAdd", "layoutUpdate", "layout", "insert", "moveTrack", "background", "trackMask"]);
 export const changesPicture = (command: any): boolean => pictureEdits.has(command?.type) ||

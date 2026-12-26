@@ -168,11 +168,12 @@ const bindTimeline = (m: Motion) => `<script>(()=>{
     let root=document.querySelector('[data-composition-id]');
     const name=root?.getAttribute('data-composition-id')||'main';
     const key=lines[name]?name:lines.main?'main':keys.length===1?keys[0]:undefined,line=lines[key];
-    if(typeof line?.seek!=='function')return;
+    // No timeline at all: a still card or CSS motion. The page only needs a root for its time to be followed.
+    if(typeof line?.seek!=='function'&&(root||keys.length))return;
     if(!root){root=document.createElement('div');root.setAttribute('data-composition-id',name);root.setAttribute('data-start','0');
       root.style.cssText='position:fixed;inset:0;pointer-events:none';document.body.append(root);}
-    if(key!==name)window.__timelines={[name]:line};
-    if(!root.hasAttribute('data-duration')&&line.duration===undefined)root.setAttribute('data-duration',${JSON.stringify(String(m.duration / 1e6))});
+    if(line&&key!==name)window.__timelines={[name]:line};
+    if(!root.hasAttribute('data-duration')&&line?.duration===undefined)root.setAttribute('data-duration',${JSON.stringify(String(m.duration / 1e6))});
   })();</script>`;
 export function frameDocument(m: Motion & { checkWalkthroughText?: boolean }, runtime?: string): string {
   // This runs in an opaque iframe, without a preload or native bridge.

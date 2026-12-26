@@ -91,7 +91,7 @@ import { scopedTools, pairedExample, accessHelp, teamGuide } from "../../package
 import { handoff } from "../../packages/project-core/handoff";
 import { pairedOnly, TOOLS, TOOL_METHODS, PROJECT_METHODS } from "../../packages/mcp/tools";
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
-import { changesPicture, guide, LOOK, PICTURE_TOPIC } from "../../packages/mcp/topics";
+import { changesPicture, guide, LOOK, PICTURE_TOPIC, STILL } from "../../packages/mcp/topics";
 import { describeTool, recordsEdit } from "../../packages/mcp/contract";
 import { failure, ToolFailure } from "../../packages/mcp/failures";
 import { discover, requestIdentity, transcriptRange, validateRequest } from "./agent-discovery";
@@ -1107,8 +1107,6 @@ async function job<T>(s: ProjectStore, name: string, fn: () => Promise<T>, agent
 async function addMotion(store: ProjectStore, a: any) {
   if (!store.project || !store.session?.canRebase(a.revision)) throw new Error("Project changed. Read state before adding motion.");
   if ([a.path,a.source,a.templateId].filter(Boolean).length > 1) throw new EditProblem("Choose exactly one of path, source or templateId");
-  if (a.source && !/__timelines/.test(a.source))
-    throw new EditProblem("This graphic would never move. Register window.__timelines={main:{seek(seconds){...}}} and draw every moment from seek. See editor_guide topic layers-zooms-and-transitions");
   const projectId = store.project.id, directory = store.directory;
   const roots = await assetRoots(store.root);
   const linked = libraries
@@ -5655,7 +5653,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         if (method === "import" && args.browser !== undefined)
           return { ...projectResult(result), ...receipt, project: snapshot() };
         if (["import","motion","motionRefresh","transcriptImport"].includes(method) && !result?.needsChoice)
-          return { project: snapshot(), ...receipt, ...(method.startsWith("motion") && { check: LOOK }) };
+          return { project: snapshot(), ...receipt, ...(method.startsWith("motion") && { check: LOOK + (args.source && !/__timelines/.test(args.source) ? STILL : "") }) };
         if (method === "replaceMedia" && !a.dryRun && !result?.needsChoice) return { project: snapshot(), ...receipt };
         if (method === "motionSource") return { id: result.id, revision: result.revision, source: result.source, compiled: result.compiled, parameters: projectResult(result.parameters) };
         if (method === "pageWrite") return { projectId, version: result.version, ...receipt };
