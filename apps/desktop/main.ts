@@ -4759,7 +4759,7 @@ async function dispatch(
       if (agent || !store.root || a.enabled !== !!mcp || store.root !== a.workspace || !a.installer)
         throw new Error("Check your workspace and agent access.");
       const host = (await desktopAgents()).find(row => row.installer === a.installer);
-      if (!host?.installer || host.installedExtension || a.enabled !== !!mcp || store.root !== a.workspace)
+      if (!host?.installer || (host.installedExtension && !(host.needsExtensionUpdate && a.update === true)) || a.enabled !== !!mcp || store.root !== a.workspace)
         throw new Error("Setup changed. Reopen Add agent and try again.");
       const id = randomUUID();
       if (host.installer === "claude") {

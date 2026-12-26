@@ -11,7 +11,7 @@ export async function buildClaudeExtension(version, inputs) {
   };
   add("manifest.json", JSON.stringify({
     manifest_version: "0.3", name: "namicut", display_name: "NamiCut", version,
-    description: "Connect to the local NamiCut editor. While agent access is on, tools can read and edit all videos in the shared workspace.",
+    description: "Connect to the local NamiCut editor. Choose which projects Claude can access and what it can do in NamiCut.",
     author: { name: "NamiCut" }, icon: "icon.png",
     server: {
       type: "node", entry_point: "server/index.js",

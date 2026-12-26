@@ -539,6 +539,9 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
   const availableHosts = hosts.filter(h => !h.installedExtension && !pending.some(p => p.name === h.name) &&
     ![...visible, ...installed].some(a => a.name === h.name));
   const installedDesktop = hosts.find(h => h.installedExtension && !visible.some(a => a.name === h.name));
+  const upgrade = restricted && installedDesktop?.needsExtensionUpdate ? installedDesktop : undefined;
+  const updateButton = upgrade && <button className="permission-role" disabled={working || !enabled || loadError}
+    onClick={() => open({action:"Open installer", host:upgrade})}>Update extension</button>;
   const host = sheet && "host" in sheet ? sheet.host : undefined;
   const target = sheet && "app" in sheet ? sheet.app : undefined;
   const configured = managed.filter(a => a.connected && a.id !== target?.id).map(a => a.name);
@@ -642,7 +645,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
           if (managed?.pairSlot) return prepare(managedChoice(managed));
         }
       } else if (install) {
-        await send("agentInstall", { workspace, enabled, installer: host?.installer });
+        await send("agentInstall", { workspace, enabled, installer: host?.installer, update: host?.needsExtensionUpdate });
       } else {
         if (!enabled) await send("mcp", { enabled: true, workspace });
         if (action === "Connect via MCP" || action === "Manual setup") {
@@ -678,6 +681,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
   </div>;
   const config = sheet?.action === "MCP setup" ? sheet.config : undefined;
   const title = permission ? (action === "Revoke access" ? "Revoke access for " + permission.name + "?" : permission.name) : target ? (remove ? "Remove setup for " : action === "Track activity" ? "Track activity for " : action + " ") + target.name + "?"
+    : install && host?.needsExtensionUpdate ? "Update the NamiCut extension?"
     : install ? "Connect " + host?.name + "?"
     : practice ? "Claude Desktop"
     : action === "Manual setup" ? "Set up " + host?.name
@@ -708,13 +712,15 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
         <div className="connect-tile" key={p.id}><div className="agents-row">
           <AgentLogo name={p.name} native={nativeIcon(p.name)}/>
           <ConnectionLabel name={p.name} reference={identify(p) ? reference(p.slot) : undefined}
-            status={!enabled ? "Paused" : otherSetup(p) && !p.live ? "Different setup" : approvalStatus(p, initialProject)}/>
-          <button className="permission-role" disabled={unavailable || !enabled} onClick={() => choose(p)}>
-            {p.role ? "Manage access" : "Review access"}</button>
+            status={!enabled ? "Paused" : p.slot === "desktop" && upgrade ? "Update required" : otherSetup(p) && !p.live ? "Different setup" : approvalStatus(p, initialProject)}/>
+          {p.slot === "desktop" && upgrade ? updateButton :
+            <button className="permission-role" disabled={unavailable || !enabled} onClick={() => choose(p)}>
+              {p.role ? "Manage access" : "Review access"}</button>}
           <button className="connect-more" aria-label={`Options for ${p.name}`} aria-expanded={details === p.id}
             onClick={() => setDetails(details === p.id ? "" : p.id)}>•••</button>
         </div>
         {details === p.id && <div className="connect-details">
+          {p.slot === "desktop" && upgrade && <button disabled={working || !enabled} onClick={() => choose(p)}>Manage access</button>}
           {permissionActions(p)}
           {p.sessions?.length === 1 && <button disabled={working} onClick={() => void run(async () => {
             await send("agentStop", { id: p.sessions![0] });
@@ -746,10 +752,10 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
       })}
       {installedDesktop && !permissions?.some(p => p.slot === "desktop") && <div className="connect-tile"><div className="agents-row">
         <AgentLogo name={installedDesktop.name} native={installedDesktop.icon}/>
-        <ConnectionLabel name={installedDesktop.name} status={enabled ? "Extension installed" : "Paused"}/>
-        <button className="permission-role" disabled={!enabled} aria-expanded={details === "desktop"}
-          onClick={() => setDetails(details === "desktop" ? "" : "desktop")}>Finish setup</button>
-      </div>{details === "desktop" && <div className="connect-details">
+        <ConnectionLabel name={installedDesktop.name} status={!enabled ? "Paused" : upgrade ? "Update required" : "Extension installed"}/>
+        {updateButton || <button className="permission-role" disabled={!enabled} aria-expanded={details === "desktop"}
+          onClick={() => setDetails(details === "desktop" ? "" : "desktop")}>Finish setup</button>}
+      </div>{!upgrade && details === "desktop" && <div className="connect-details">
         <span>Enable NamiCut in Claude Desktop, then ask it to list your projects. Review access here when it appears.</span>
         <button onClick={refresh}>Check again</button>
       </div>}</div>}
@@ -951,7 +957,8 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
           <div className="connect-actions"><button disabled={working} onClick={() => void run(() => copy(sheet.text,"Setup"))}>{mark("copy")}Copy again</button>
             <button className="primary" onClick={close}>Done</button></div>
         </> : <>
-          {install && <p>Review and approve {host?.installer === "claude" ? "the NamiCut extension" : "NamiCut"} in {host?.name}.</p>}
+          {install && host?.needsExtensionUpdate && <p>This extension can’t request access. Approve the update in Claude Desktop, then start a new chat and ask for your NamiCut projects.</p>}
+          {install && !host?.needsExtensionUpdate && <p>Review and approve {host?.installer === "claude" ? "the NamiCut extension" : "NamiCut"} in {host?.name}.</p>}
 
           {action === "Manual setup" && <p>Copy the local MCP configuration for {host?.name}.</p>}
           {action === "Track activity" && <p>Add a non-secret label to the NamiCut entry in {target?.name}. Your existing setup works without it.</p>}

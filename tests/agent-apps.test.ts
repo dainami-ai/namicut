@@ -189,6 +189,11 @@ test("known hosts are detected without launching clients or offering the regular
     await mkdir(folder, { recursive: true });
     await writeFile(path.join(folder, "manifest.json"), "{}");
     assert.ok((await normal())[0].installedExtension);
+    await writeFile(path.join(folder, "manifest.json"), JSON.stringify({name:"namicut",version:"0.9.1"}));
+    assert.equal((await normal())[0].needsExtensionUpdate,true);
+    assert.equal((await agentDirectory(deps, icon, options))[0].needsExtensionUpdate,false);
+    await writeFile(path.join(folder, "manifest.json"), JSON.stringify({name:"namicut",version:"0.10.0"}));
+    assert.equal((await normal())[0].needsExtensionUpdate,false);
     await rm(folder, { recursive: true });
     assert.equal((await normal())[0].installedExtension, false);
     await mkdir(path.join(home, "Programs", "Cursor"), { recursive: true });

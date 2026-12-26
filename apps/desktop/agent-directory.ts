@@ -8,6 +8,7 @@ export type AgentHost = {
   icon?: string;
   installer?: "claude" | "cursor" | "vscode";
   installedExtension?: boolean;
+  needsExtensionUpdate?: boolean;
 };
 
 const hosts = [
@@ -49,9 +50,20 @@ export async function agentDirectory(
       return { name, icon, installer: name === "Cursor" ? "cursor" : "vscode" };
     if (name !== "Claude Desktop") return { name, icon };
     // A manually installed bundle is managed in Claude, outside our preset files.
-    const installedExtension = !!appData && await exists(path.join(appData, "Claude", "Claude Extensions",
-      "local.mcpb.namicut.namicut", "manifest.json"));
-    return { name, icon, installer: standardProfile ? "claude" : undefined, installedExtension: standardProfile && installedExtension };
+    const manifest = path.join(appData, "Claude", "Claude Extensions", "local.mcpb.namicut.namicut", "manifest.json");
+    const installedExtension = standardProfile && !!appData && await exists(manifest);
+    let needsExtensionUpdate = false;
+    if (installedExtension) {
+      // Pre-0.10 connectors can list tools but cannot initiate per-app pairing.
+      try {
+        const info = await fs.lstat(manifest);
+        if (info.isFile() && info.size < 128 * 1024) {
+          const {name, version} = JSON.parse(await fs.readFile(manifest, "utf8"));
+          needsExtensionUpdate = name === "namicut" && typeof version === "string" && /^0\.[0-9]\.\d+$/.test(version);
+        }
+      } catch { /* Never infer a version or grant from an unreadable manifest. */ }
+    }
+    return { name, icon, installer: standardProfile ? "claude" : undefined, installedExtension, needsExtensionUpdate };
   }));
   return results.filter((row): row is AgentHost => !!row);
 }

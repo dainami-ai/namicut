@@ -17,6 +17,10 @@ projects** includes videos created by others. Use the project menu's **Share
 with agents** to grant or remove access to just one video, even for offline
 clients. A project exception overrides the workspace choice.
 
+For a Claude Desktop extension older than 0.10, choose **Update extension**.
+Approve the update in Claude Desktop and ask for projects in a fresh chat.
+Confirm any new access request in NamiCut.
+
 If Claude Desktop shows only `editor_discover` after approval, switch the NamiCut
 extension off and back on in Claude Desktop and start a fresh chat. This
 refreshes the tools while keeping the approval. Check `editor_discover`
