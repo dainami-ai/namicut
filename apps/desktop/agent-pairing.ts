@@ -74,6 +74,9 @@ export async function migrate(connection: string, workspace: string) {
 export class Pairings {
   readonly grants: AgentGrants;
   readonly links: AgentLinks;
+  // Stable only for this running bridge. A repaired credential for the same
+  // approval must keep its session pins, stop state and helper membership.
+  readonly sessionScope = randomUUID();
   readonly enrollment = randomBytes(32).toString("hex");
   readonly pending = new Map<string, Request>();
   private active = new Map<string, string>();

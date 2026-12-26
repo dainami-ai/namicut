@@ -412,6 +412,7 @@ test("owner reconnect refreshes only the approved slot, preserves working creden
   const before = await approvals(file, "one");
   const id = before![0].id;
   const key = (s: string) => readFile(pairFile(file, s), "utf8");
+  const scope = pairs.sessionScope;
   const original = await key(slot), untouched = await key(other);
   await assert.rejects(pairs.reconnect(id, other));
   await pairs.reconnect(id, slot);
@@ -420,6 +421,8 @@ test("owner reconnect refreshes only the approved slot, preserves working creden
   await rm(pairFile(file,slot));
   await pairs.reconnect(id,slot);
   assert.notEqual(await key(slot), original);
+  assert.equal(pairs.sessionScope, scope);
+  assert.notEqual(new Pairings(file, "one", before!).sessionScope, scope);
   assert.throws(() => pairs.grants.authenticate("Bearer " + JSON.parse(original).token));
   const grant = pairs.grants.authenticate("Bearer " + JSON.parse(await key(slot)).token);
   assert.equal(pairs.lookup(grant.id).id, id);

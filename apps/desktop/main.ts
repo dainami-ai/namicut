@@ -5335,7 +5335,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
   const reject = () => { throw new ToolFailure("denied", "This connection cannot perform that action."); };
   const credential = pairs.grants.authenticate(authorization);
   const row = pairs.lookup(credential.id);
-  const sessionId = pairedSession(row.id, credential.id + ":" + rawId);
+  const sessionId = pairedSession(row.id, pairs.sessionScope + ":" + rawId);
   const available = scopedTools(resolvedAccess(row));
   const tools = available.map(t => t.name);
   const current = () => {
