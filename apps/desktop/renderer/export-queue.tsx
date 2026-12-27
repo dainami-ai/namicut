@@ -136,7 +136,7 @@ export function ExportQueue({
             </p>
             {j.total !== undefined && (
               <p>
-                {Math.round(j.completed || 0)} / {Math.round(j.total)} {j.unit}
+                {Math.floor(j.completed || 0)} / {Math.round(j.total)} {j.unit}
               </p>
             )}
             <p>

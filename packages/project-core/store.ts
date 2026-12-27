@@ -1,3 +1,4 @@
+import { inside, moveFile, moveFileChecked } from "./files";
 import { words } from "./platform-words";
 import { importBrowserTake, type BrowserTakeRequest } from "./browser-import";
 import { finishPlacement, type PartsFile } from "./parts";
@@ -22,7 +23,7 @@ import { hasMedia, postFacts, readTimelineEdited } from "./project-stage";
 import { PendingHistory, prepareChange, finishChange, recoverChange, markTakeover, readChangeValues, readChanges, recordTakeover, savedReceipts, savedTakeovers } from "./change-log";
 import { RECEIPT_LIMIT, changeSummary, newChangeId, rebase, touchedValues, touches, type ChangeOwner, type Receipt } from "./change-touch";
 import { UndoBlocked, ownerAfter, takeBack, undoRight, type ChangeValues, type Takeover, type UndoActor } from "./selective-undo";
-import { constants, promises as fs, linkSync, renameSync, unlinkSync } from "node:fs";
+import { constants, promises as fs, linkSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -56,10 +57,7 @@ export async function atomic(file: string, data: unknown, beforeReplace?: () => 
     await h.close();
   }
   try {
-    if (beforeReplace) {
-      beforeReplace();
-      renameSync(tmp, file);
-    } else await fs.rename(tmp, file);
+    await (beforeReplace ? moveFileChecked(tmp, file, beforeReplace) : moveFile(tmp, file));
   } catch (error) {
     await fs.rm(tmp, { force: true }).catch(() => {});
     throw error;
@@ -69,7 +67,7 @@ export async function atomic(file: string, data: unknown, beforeReplace?: () => 
 export async function publishNewDirectory(stage: string, target: string) {
   // Windows refuses to rename a directory onto even an empty directory.
   // POSIX can replace an empty one, so first reserve the name exclusively.
-  if (process.platform === "win32") return fs.rename(stage, target);
+  if (process.platform === "win32") return moveFile(stage, target);
   await fs.mkdir(target);
   try {
     await fs.rename(stage, target);
@@ -102,7 +100,7 @@ export function refuseOtherServers(file: string, roots: string[], p: Pick<typeof
 export async function confined(root: string, file: string) {
   refuseOtherServers(file, [root]);
   const [r, f] = await Promise.all([fs.realpath(root), fs.realpath(file)]);
-  if (f !== r && !f.startsWith(r + path.sep))
+  if (!inside(r, f))
     throw new Error("Path is outside the selected workspace");
   return f;
 }
@@ -222,7 +220,7 @@ export async function copyInto(from: string, to: string, total: number, onCopy?:
   }
   try {
     await fs.copyFile(from, part, fs.constants.COPYFILE_EXCL);
-    await fs.rename(part, to);
+    await moveFile(part, to);
     onCopy?.(total, total);
   } catch (e) {
     await fs.rm(part, { force: true });
@@ -1120,8 +1118,7 @@ export class ProjectStore {
         const stage = path.join(d, ".pending-" + p.id);
         await saveDocument(stage, p);
         await reserve(p.id, fingerprint(Buffer.from(JSON.stringify(p, null, 2))));
-        checkOperation();
-        renameSync(stage, target);
+        await moveFileChecked(stage, target, checkOperation);
       } else {
         checkOperation();
         await saveDocument(target, p);
@@ -1166,7 +1163,7 @@ export class ProjectStore {
       const check = async (file: string) => {
         refuseOtherServers(file, [d, root]);
         const actual = await fs.realpath(file);
-        if (actual !== root && !actual.startsWith(root + path.sep))
+        if (!inside(root, actual))
           throw new Error("Path is outside the selected workspace");
       };
       const checkAsset = async (a: Asset) => {

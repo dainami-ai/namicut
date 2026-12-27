@@ -8,10 +8,10 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { randomUUID } from "node:crypto";
-import { homedir } from "node:os";
 import path from "node:path";
 import { callEditor } from "./client";
 import { failure } from "./failures";
+import { profileFolder } from "./profile";
 import { pairedOnly, TOOLS } from "./tools";
 declare const __NAMI_VERSION__: string | undefined; // set from package.json by scripts/build.mjs
 const index = process.argv.indexOf("--connection");
@@ -21,11 +21,7 @@ if (!desktop && (index < 0 || !process.argv[index + 1]))
     "Pass --connection with the path shown in NamiCut > Agents.",
   );
 // Resolve the installed Electron profile on the recipient’s machine, never the builder’s.
-const connectionFile = desktop ? path.join(
-  process.platform === "win32" ? process.env.APPDATA || path.join(homedir(), "AppData", "Roaming")
-    : path.join(homedir(), "Library", "Application Support"),
-  "Nami Editor", "mcp-connection.json",
-) : process.argv[index + 1];
+const connectionFile = desktop ? path.join(profileFolder(), "mcp-connection.json") : process.argv[index + 1];
 const version = typeof __NAMI_VERSION__ === "string" ? __NAMI_VERSION__ : "dev";
 const server = new Server(
   { name: "namicut", version },

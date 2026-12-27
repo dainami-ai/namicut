@@ -1,3 +1,4 @@
+import { inside as within } from "./files";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { atomic, confined } from "./store";
@@ -85,8 +86,7 @@ export async function trashableFolder(
 ) {
   const realRoot = await fs.realpath(root);
   const real = await confined(realRoot, dir);
-  const inside = (child: string, parent: string) =>
-    child === parent || child.startsWith(parent + path.sep);
+  const inside = (child: string, parent: string) => within(parent, child);
   const reserved = [".nami-editor", "NamiCut Projects", "Nami Editor Projects"].map((f) =>
     path.join(realRoot, f),
   );

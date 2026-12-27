@@ -2,6 +2,7 @@
  * Settings → Posting that aren't a sender: "Ask before posting" and the channel switches.
  * Kept in posting.json next to publishing.json, so saved senders and their keys stay exactly as they were.
  */
+import { moveFile } from "../../packages/project-core/files";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -26,7 +27,7 @@ export class PostingStore {
     await fs.mkdir(this.dir, { recursive: true });
     const tmp = this.file() + "." + randomUUID() + ".tmp";
     await fs.writeFile(tmp, JSON.stringify({ schemaVersion: 1, ...next }, null, 2), { mode: 0o600 });
-    await fs.rename(tmp, this.file());
+    await moveFile(tmp, this.file());
     return next;
   }
 }

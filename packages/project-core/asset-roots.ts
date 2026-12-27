@@ -1,3 +1,4 @@
+import { inside } from "./files";
 import { operationScope } from "./operation-scope";
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -40,7 +41,7 @@ export async function approvedFile(roots: AssetRoot[], file: string): Promise<st
   try { real = await fs.realpath(file); }
   catch { throw new Error(`File unavailable: ${file}. Locate it or download it from cloud storage, then retry.`); }
   // Grants name resolved locations. Never follow a replaced grant path to a different root.
-  if (!roots.some(r => real === r.path || (!r.kind && real.startsWith(r.path + path.sep))))
+  if (!roots.some(r => real === r.path || (!r.kind && inside(r.path, real))))
     throw new Error(`Folder access required for ${real}. Connect its asset folder in NamiCut; agents cannot grant access.`);
   if (scope?.inputs && !scope.inputs.some(r => {
     const relative = path.relative(r.path, real);

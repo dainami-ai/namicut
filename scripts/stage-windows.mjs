@@ -1,5 +1,6 @@
 // Stage only verified x64 inputs in a generated directory. No signing or publishing.
 import { execFileSync } from "node:child_process";
+import { copyRuntime } from "./windows-runtime.cjs";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -56,6 +57,10 @@ try {
   await verify(path.join(models, vad), "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987");
   await copyFile(path.join(models, vad), path.join(speech, vad));
   await copyFile(path.join(models, "LICENSE"), path.join(speech, "SILERO-LICENSE.txt"));
+
+  // A new PC may not have Microsoft's C++ files. Speech and cut-outs each need them in their own folder.
+  await copyRuntime(speech);
+  await copyRuntime(path.join(output, "cpp-runtime"));
 
   // Match the managed chrome-headless-shell revision in @hyperframes/engine.
   const browser = path.join(output, "export-browser");

@@ -1,3 +1,4 @@
+import { moveFile } from "../../packages/project-core/files";
 import { words } from "../../packages/project-core/platform-words";
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -69,7 +70,7 @@ export async function wallpaperFile(
         throw new Error(
           `This ${words.computer} wallpaper could not be decoded. Choose another image.`,
         );
-      await fs.rename(temp, dest);
+      await moveFile(temp, dest);
       return dest;
     } finally {
       await fs.rm(temp, { force: true });

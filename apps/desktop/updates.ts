@@ -1,6 +1,7 @@
 // In-app updates: check, download with progress, restart to install. Never installs or restarts on its own.
 // The feed comes from package.json build.publish (the one config point). A private GitHub feed gets its token
 // from the user's GitHub CLI login at check time; the token stays in memory and never reaches disk, logs or the UI.
+import { moveFile } from "../../packages/project-core/files";
 import { words } from "../../packages/project-core/platform-words";
 import { execFile } from "node:child_process";
 import { existsSync, promises as fs } from "node:fs";
@@ -271,7 +272,7 @@ export class Updates {
     const tmp = `${this.options.settingsFile}.${process.pid}.tmp`;
     await fs.mkdir(path.dirname(this.options.settingsFile), { recursive: true });
     await fs.writeFile(tmp, JSON.stringify(s));
-    await fs.rename(tmp, this.options.settingsFile);
+    await moveFile(tmp, this.options.settingsFile);
   }
 }
 

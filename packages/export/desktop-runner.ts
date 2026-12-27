@@ -5,6 +5,7 @@ import path from "node:path";
 import { atomic, binary, confined, run } from "../project-core/store";
 import { withCompositionAudio } from "../project-core/composition-media";
 import { recordExport } from "../project-core/delivery";
+import { moveFile } from "../project-core/files";
 import { fileHash } from "../project-core/linked-media";
 import type { ExportRunner } from "./jobs";
 import type { ExportProgress } from "./types";
@@ -16,7 +17,7 @@ export async function publishExclusive(from: string, to: string) {
   catch (error: any) { if (error.code === "EEXIST") throw error; }
   const reserved = await fs.open(to, "wx");
   await reserved.close();
-  try { await fs.rename(from, to); }
+  try { await moveFile(from, to); }
   catch (error) { await fs.rm(to, { force: true }); throw error; }
 }
 /** Main-process adapter. Workers never access the active ProjectStore or write delivery history. */
@@ -64,7 +65,11 @@ export function desktopExportRunner(
         try {
           if (process.platform !== "win32" && child.pid)
             process.kill(-child.pid, sig);
-          else child.kill(sig);
+          // Windows has no process groups: stop the worker together with its FFmpeg and browser.
+          else if (child.pid && child.exitCode === null && child.signalCode === null)
+            spawn(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"),
+              ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" })
+              .on("error", () => child.kill(sig));
         } catch {}
       };
       const abort = () => {
@@ -153,6 +158,9 @@ export function desktopExportRunner(
       child.once("error", finish);
       child.once("close", (code) => {
         kill("SIGKILL");
+        // Windows ends the worker at once, before it can clear its own working files.
+        if (process.platform === "win32") void fs.rm(path.join(request.directory, "assembly"),
+          { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
         finish(
           signal.aborted
             ? new Error("Export cancelled")

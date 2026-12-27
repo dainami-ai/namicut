@@ -1,3 +1,4 @@
+import { moveFile } from "../../packages/project-core/files";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { uid, type Project } from "../../packages/project-core/index";
@@ -148,7 +149,7 @@ export async function makePreview(options: {
   let record: PreviewRecord | undefined;
   if (result.video) {
     const video = path.join(folder, `${id}.mp4`);
-    await fs.rename(partial, video);
+    await moveFile(partial, video);
     const label = typeof options.args.label === "string" ? options.args.label.trim().slice(0, 80) : "";
     record = {
       id, projectId: p.id, revision: p.revision, start: plan.start, end: plan.end, createdAt: new Date().toISOString(),

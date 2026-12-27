@@ -1,3 +1,4 @@
+import { moveFile } from "../../packages/project-core/files";
 import { createHash, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -120,7 +121,7 @@ export class WallpaperOriginals {
     try {
       await fs.writeFile(tmp, data, { flag: "wx" });
       signal.throwIfAborted();
-      await fs.rename(tmp, file);
+      await moveFile(tmp, file);
       return file;
     } finally { await fs.rm(tmp, { force: true }); }
   }

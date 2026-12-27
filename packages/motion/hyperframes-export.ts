@@ -1,3 +1,4 @@
+import { moveFile } from "../project-core/files";
 import { allowMotionCaptureRequest, motionConnections } from "./isolation";
 import { createServer } from "node:http";
 import { Readable } from "node:stream";
@@ -329,7 +330,7 @@ export async function renderHyperframesMotion(
     encoder.stdin.end();
     await encoded;
     options.signal?.throwIfAborted();
-    await fs.rename(temp, cached);
+    await moveFile(temp, cached);
     return cached;
   } finally {
     options.signal?.removeEventListener("abort", abort);

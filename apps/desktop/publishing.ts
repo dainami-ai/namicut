@@ -4,6 +4,7 @@
  * keys live encrypted with the Mac keychain, a send only happens after a review was approved in the app,
  * and a send that may have arrived is never sent again by itself.
  */
+import { moveFile } from "../../packages/project-core/files";
 import { words } from "../../packages/project-core/platform-words";
 import { promises as fs, openAsBlob } from "node:fs";
 import path from "node:path";
@@ -238,7 +239,7 @@ export class SenderStore {
     await fs.mkdir(this.dir, { recursive: true });
     const tmp = file + "." + randomUUID() + ".tmp";
     await fs.writeFile(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
-    await fs.rename(tmp, file);
+    await moveFile(tmp, file);
   }
   async list(): Promise<SenderView[]> {
     const secrets = await this.readSecrets();

@@ -1,3 +1,4 @@
+import { moveFile } from "../../packages/project-core/files";
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -36,7 +37,7 @@ export async function loadOrBuildAudioEnvelope(
     await fs.mkdir(cacheDir, { recursive: true });
     const tmp = `${cachePath}.${process.pid}.${Date.now()}.tmp`;
     await fs.writeFile(tmp, JSON.stringify(env));
-    await fs.rename(tmp, cachePath);
+    await moveFile(tmp, cachePath);
   } catch {}
   return env;
 }

@@ -1,3 +1,4 @@
+import { inside } from "../../packages/project-core/files";
 import path from "node:path";
 import { promises as fs } from "node:fs";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
@@ -53,7 +54,7 @@ export async function demoPreflight(view: ProjectStore, q: {action:string;revisi
     const real = await approvedFile(roots, file).catch(() => null);
     checkOperation();
     if (!real) throw new DemoError("File unavailable in shared inputs. Include the subfolder under source/ or use the exact approved file path.");
-    const root = roots.find(r => real.startsWith(r.path + path.sep));
+    const root = roots.find(r => real !== r.path && inside(r.path, real));
     if (!root) throw new DemoError("Use a recording inside a shared folder.");
     return root.id + "/" + path.relative(root.path, real).split(path.sep).join("/");
   };

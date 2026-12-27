@@ -1,3 +1,4 @@
+import { moveFile } from "../../packages/project-core/files";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -33,7 +34,7 @@ export async function writeCutoutFile(file: string, write: (part: string) => Pro
     await handle.close();
     await write(part);
     if (!(await fs.stat(part)).size) throw new Error("Empty cut-out file");
-    await fs.rename(part, file);
+    await moveFile(part, file);
     published = true;
   }, async () => {
     if (!published) await fs.rm(part, { force: true });

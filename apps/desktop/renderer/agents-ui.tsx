@@ -1,3 +1,4 @@
+import { shortcuts } from "./shortcuts";
 import { words } from "../../../packages/project-core/platform-words";
 import { canCreate, projectRole, roles, type AgentRole, type AccessOptions } from "../../../packages/mcp/roles";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -188,7 +189,7 @@ export function AgentsPanel({
   besideSession?: string;
 }) {
   const pull = (r: AgentRow) =>
-    besideSession === r.id ? (
+    !shortcuts.mac ? null : besideSession === r.id ? (
       <button className="agents-beside on" disabled title={`NamiCut is beside ${r.host || r.client}`}>⧉ Beside</button>
     ) : (
       <button className="agents-beside" disabled={r.state === "stopped"} title={`Put NamiCut beside ${r.client}${r.host ? " in " + r.host : ""} and show this video`} onClick={() => void send("besidePull", { sessionId: r.id })}>⧉ Pull beside</button>

@@ -1,3 +1,4 @@
+import { moveFile } from "../../packages/project-core/files";
 import { trackMask } from "./track-mask";
 import { cutTransition } from "../../packages/project-core/cut-transition";
 import { layerBlend, slowZoom, zoomRepair, type LayerBlend, type SlowZoom } from "../../packages/project-core/picture-edits";
@@ -270,6 +271,17 @@ app.setPath("userData", process.env.NAMI_USER_DATA
   ? path.resolve(process.env.NAMI_USER_DATA)
   : path.join(app.getPath("appData"), "Nami Editor"));
 app.setName("NamiCut");
+if (process.platform === "win32") {
+  app.setAppUserModelId("ai.nami.editor"); // Notifications need the installed shortcut's name.
+  // Windows starts a second copy on every double-click. Two copies must never write to one profile.
+  if (!app.requestSingleInstanceLock()) app.exit(0);
+  app.on("second-instance", () => {
+    if (!win || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  });
+}
 configureMediaTools();
 const instructionSavePlans = new Map<string, InstructionSavePlan>();
 const communityImports = new Map<string, {workspace:string; bytes:Buffer; entry:CommunityEntry}>();
@@ -363,7 +375,8 @@ let seekTimer: NodeJS.Timeout | undefined;
 /** Recording index for Materials: frames, on-screen text (native helper) and speech, one file at a time. */
 const indexer = new SourceIndexer({
   ffmpeg: binary("ffmpeg"),
-  text: () => new ScreenText(helper()),
+  // Windows has no text reader yet: frames and speech are still indexed.
+  text: process.platform === "darwin" ? () => new ScreenText(helper()) : undefined,
   speech: async ({file,directory,projectId,asset}, notify, signal) => {
     // One transcription at a time in NamiCut: wait for the film's (or the editor's) to finish.
     while (capturing || previewPlaying || transcriptionBusy()) {
@@ -727,7 +740,10 @@ const accessFile = path.join(app.getPath("userData"), "agent-access.json");
 const agentConnector = () => connector(process.execPath, mcpScript(), mcpFile);
 /** The `namicut` command for agents without MCP: the bundled launcher, or the dev build's script. */
 const agentCommand = () =>
-  app.isPackaged
+  process.platform === "win32"
+    ? app.isPackaged ? `"${path.join(process.resourcesPath, "bin", "namicut.cmd")}"`
+      : `set ELECTRON_RUN_AS_NODE=1&& "${process.execPath}" "${path.join(app.getAppPath(), "dist", "cli.cjs")}"`
+  : app.isPackaged
     ? `'${path.join(process.resourcesPath, "bin", "namicut").replace(/'/g, "'\\''")}'`
     : `ELECTRON_RUN_AS_NODE=1 '${process.execPath}' '${path.join(app.getAppPath(), "dist", "cli.cjs")}'`;
 function emit(event: unknown) {
@@ -872,8 +888,11 @@ function appDeps(): AppDeps {
     which: async (command) => {
       for (const dir of await searchPath()) {
         if (!path.isAbsolute(dir)) continue;
-        const file = path.join(dir, process.platform === "win32" ? command + ".exe" : command);
-        if (await fs.access(file, fs.constants.X_OK).then(() => true, () => false)) return file;
+        // npm installs its commands on Windows as .cmd files.
+        for (const end of process.platform === "win32" ? [".exe", ".cmd"] : [""]) {
+          const file = path.join(dir, command + end);
+          if (await fs.access(file, fs.constants.X_OK).then(() => true, () => false)) return file;
+        }
       }
       return "";
     },
@@ -885,7 +904,11 @@ function appDeps(): AppDeps {
         delete env.CLAUDE_CONFIG_DIR;
       }
       await new Promise<void>((resolve, reject) => {
-        const child = spawn(command, args, { windowsHide: true, cwd: home, env, stdio: ["ignore", "pipe", "pipe"] });
+        const script = /\.cmd$/i.test(command);
+        if (script && [command, ...args].some(a => /["%\r\n]/.test(a))) throw new Error("This folder name can't be used in agent settings.");
+        const child = script
+          ? spawn(`"${command}"`, args.map(a => `"${a}"`), { windowsHide: true, cwd: home, env, shell: true, stdio: ["ignore", "pipe", "pipe"] })
+          : spawn(command, args, { windowsHide: true, cwd: home, env, stdio: ["ignore", "pipe", "pipe"] });
         child.stdout.resume();
         child.stderr.resume();
         const timer = setTimeout(() => child.kill(), 60_000);
@@ -2122,7 +2145,7 @@ async function dispatch(
         await fs.writeFile(tmp, String(a.text || "").slice(0, 400000), {
           flag: "wx",
         });
-        await fs.rename(tmp, target);
+        await moveFile(tmp, target);
       } finally {
         await fs.rm(tmp, { force: true });
       }
@@ -4464,7 +4487,7 @@ async function dispatch(
         const temporary = actual + "." + uid() + ".partial";
         try {
           await fs.copyFile(file, temporary, fs.constants.COPYFILE_EXCL);
-          await fs.rename(temporary, actual);
+          await moveFile(temporary, actual);
         } finally {
           await fs.rm(temporary, { force: true });
         }
@@ -4612,7 +4635,7 @@ async function dispatch(
       const tmp = actual + "." + uid() + ".partial";
       try {
         await fs.copyFile(source, tmp, fs.constants.COPYFILE_EXCL);
-        await fs.rename(tmp, actual);
+        await moveFile(tmp, actual);
       } finally {
         await fs.rm(tmp, { force: true });
       }

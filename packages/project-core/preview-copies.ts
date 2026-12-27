@@ -1,8 +1,9 @@
+import { moveFile } from "./files";
 import { backgroundProcess, pauseBackground } from "./background-process";
 import { type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
-import { setPriority } from "node:os";
+import { availableParallelism, setPriority } from "node:os";
 import path from "node:path";
 import { binary, projectCacheDirectory, run } from "./store";
 import { activeClips, uid, type Asset, type Project } from "./index";
@@ -104,6 +105,9 @@ export async function sourceAlpha(file: string): Promise<string[] | undefined> {
 /** A .mov stays .mov so any sound it carries can be copied as is. */
 export const previewExtension = (file: string) => (path.extname(file).toLowerCase() === ".mov" ? ".mov" : ".mp4");
 
+/** Without a hardware encoder a 4K copy needs more than two threads to finish in useful time. Half the computer stays free. */
+const softwareThreads = process.platform === "darwin" ? 2 : Math.max(2, Math.floor(availableParallelism() / 2));
+
 /** `alpha`: the source is see-through (its input options): the copy is a see-through VP9 WebM. */
 export function previewArgs(input: string, output: string, o: { width: number; height: number; timescale?: number; hardware: boolean; accelerateInput?: boolean; alpha?: string[] }) {
   if (o.alpha) return [
@@ -126,7 +130,7 @@ export function previewArgs(input: string, output: string, o: { width: number; h
     "-vf", `scale=${o.width}:${o.height}`,
     ...(o.hardware
       ? ["-c:v", "h264_videotoolbox", "-q:v", "55", "-realtime", "0"]
-      : ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-threads", "2"]),
+      : ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-threads", String(softwareThreads)]),
     "-pix_fmt", "yuv420p",
     "-force_key_frames", `expr:gte(t,n_forced*${PREVIEW_KEYFRAME_SECONDS})`,
     // Every frame keeps its own time: variable-rate screen recordings stay variable-rate.
@@ -456,7 +460,7 @@ export class PreviewCopies {
         if (this.current === current) this.current = undefined;
       }
       if (current.stopped || this.directory !== directory) return void (await fs.rm(part, { force: true }));
-      await fs.rename(part, output);
+      await moveFile(part, output);
       this.ready.set(asset.id, output);
       set({ state: "ready", progress: 1 });
     } catch (e) {

@@ -1,3 +1,4 @@
+import { moveFile } from "./files";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { binary, run, atomic, projectCacheDirectory } from "./store";
@@ -103,7 +104,7 @@ async function makeThumbnail(directory: string, source: ThumbnailSource) {
       const best = firstBrightTime(samples) ?? [...samples].sort((a, b) => b.luma - a.luma)[0]?.time ?? 0;
       await still(source.file, tmp, best);
     }
-    await fs.rename(tmp, jpg);
+    await moveFile(tmp, jpg);
   } finally {
     await fs.rm(tmp, { force: true });
     await fs.rmdir(work);

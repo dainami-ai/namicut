@@ -1,3 +1,4 @@
+import { moveFile } from "./files";
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
@@ -122,7 +123,7 @@ async function indexFor(file: string, directory: string, duration: number) {
             index = await decode(file,h);
             await write(h,0,Buffer.from(JSON.stringify(index).padEnd(header)));
           } finally { await h.close(); }
-          await fs.rename(tmp,cache);
+          await moveFile(tmp,cache);
           return index;
         } finally { await fs.rm(tmp,{force:true}); }
       });

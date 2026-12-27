@@ -1,3 +1,4 @@
+import { moveFile } from "../project-core/files";
 import { checkOperation } from "../project-core/operation-scope";
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -217,7 +218,7 @@ export async function authorPack(store: ProjectStore, request: Parameters<typeof
       throw new Error("This version already exists. Supply previousStyleId to create the next version.");
     current();
     checkOperation();
-    await fs.rename(folder,target);
+    await moveFile(folder,target);
     return {...info,saved:true};
   } finally { await fs.rm(temp,{recursive:true,force:true}); }
 }

@@ -1,4 +1,5 @@
 import "./portable.test";
+import "./windows-media.test";
 import "./community.test";
 import "./track-order.test";
 import "./export-frame-line.test";

@@ -15,7 +15,11 @@ try {
   foreach ($name in @('NamiCut.exe','resources/app.asar','resources/media-tools/ffmpeg.exe',
       'resources/media-tools/ffprobe.exe','resources/export-browser/browser.json',
       'resources/transcription/whisper-cli.exe','resources/transcription/whisper-vad-speech-segments.exe',
-      'resources/transcription/ggml-silero-v6.2.0.bin')) {
+      'resources/transcription/ggml-silero-v6.2.0.bin','resources/bin/namicut.cmd') +
+      @('msvcp140.dll','msvcp140_1.dll','vcruntime140.dll','vcruntime140_1.dll','vcomp140.dll' | ForEach-Object {
+        "resources/transcription/$_"
+        "resources/app.asar.unpacked/node_modules/onnxruntime-node/bin/napi-v6/win32/x64/$_"
+      }) + 'resources/app.asar.unpacked/node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime.dll') {
     if (!(Test-Path (Join-Path $target $name) -PathType Leaf)) { throw "Missing installed resource $name" }
   }
   & (Join-Path $target 'resources/transcription/whisper-cli.exe') --help *> $null

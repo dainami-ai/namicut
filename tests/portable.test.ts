@@ -1,3 +1,4 @@
+import "./windows-files.test";
 import "./platform-words.test";
 import "./network-paths.test";
 import "./picture-edits.test";
@@ -92,6 +93,8 @@ test("Windows private builds use staged resources and exclude the Mac update fee
   assert.deepEqual(config.extraResources, [
     { from: "dist/NamiCut.mcpb", to: "NamiCut.mcpb" },
     ...["media-tools", "transcription", "export-browser"].map(to => ({ from: "native/windows-x64/" + to, to })),
+    { from: "native/windows-x64/cpp-runtime", to: "app.asar.unpacked/node_modules/onnxruntime-node/bin/napi-v6/win32/x64" },
+    { from: "assets/bin/namicut.cmd", to: "bin/namicut.cmd" },
     { from: "dist/mcp.cjs", to: "mcp.cjs" },
     { from: "dist/cli.cjs", to: "cli.cjs" },
   ]);
