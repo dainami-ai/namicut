@@ -14,7 +14,8 @@ export type GlideClip = Clip & { layoutVisible?: boolean; layoutOpacity?: number
  * stream is scaled and placed per frame by time expressions, and its shape mask and chrome
  * (shadow, stroke, opacity) come from one picture sequence each. Geometry per frame is the
  * same as a fixed piece at that frame: box at round(rect × canvas), shape/radius from
- * frameGeometry, cover-cropped source, punch, wipe/fade/slide and layout opacity.
+ * frameGeometry, cover-cropped source, punch, wipe/fade/slide, layout opacity and the zoom, slide,
+ * crop and fade effects. Colour and blur go on this layer in export.ts.
  */
 export async function glideLayer(o: {
   frames: { at: number; clip: GlideClip }[];
@@ -40,10 +41,11 @@ export async function glideLayer(o: {
     if (t?.kind === "slide-right") x -= rw * (1 - progress);
     if (t?.kind === "slide-up") y += rh * (1 - progress);
     if (t?.kind === "slide-down") y -= rh * (1 - progress);
-    x = Math.round(x);
-    y = Math.round(y);
-    const opacity = (c.layoutOpacity ?? 1) * (t?.kind === "fade" ? progress : 1);
-    return { at, c, rw, rh, geometry, x, y, opacity, progress, visible: c.layoutVisible !== false && opacity > 0 };
+    const fx = evaluateEffects(c, at);
+    x = Math.round(x + fx.slide.x * w);
+    y = Math.round(y + fx.slide.y * h);
+    const opacity = (c.layoutOpacity ?? 1) * (t?.kind === "fade" ? progress : 1) * clamp(fx.opacity, 0, 1);
+    return { at, c, trim: fx.crop, rw, rh, geometry, x, y, opacity, progress, visible: c.layoutVisible !== false && opacity > 0 };
   });
   const shown = frames.filter((f) => f.visible);
   if (!shown.length) return null;
@@ -111,6 +113,7 @@ export async function glideLayer(o: {
         kind = f.c.transition?.kind,
         wipeLeft = kind === "wipe-left",
         wipe = !!kind?.startsWith("wipe"),
+        trimmed = Object.values(f.trim).some(Boolean),
         mw = f.rw + 2 * m;
       let raw: Buffer | null = null,
         cw = 0;
@@ -130,6 +133,9 @@ export async function glideLayer(o: {
             o2 = wiped ? 0 : f.opacity,
             q = Y * bw + X;
           let ac = 0;
+          const bx = mx - m,
+            by = my - m;
+          if (trimmed && (bx < f.rw * f.trim.left || bx >= f.rw * (1 - f.trim.right) || by < f.rh * f.trim.top || by >= f.rh * (1 - f.trim.bottom))) continue;
           if (raw) {
             const k = (my * cw + mx) * 4;
             ac = raw[k + 3] / 255;
@@ -138,8 +144,6 @@ export async function glideLayer(o: {
             chrome[q * 4 + 2] = raw[k + 2];
             chrome[q * 4 + 3] = Math.round(raw[k + 3] * o2);
           }
-          const bx = mx - m,
-            by = my - m;
           if (bx < g.x || by < g.y || bx >= g.x + g.width || by >= g.y + g.height) continue;
           if (shape && !shape[by * f.rw + bx]) continue;
           // Chrome drawn over the picture, then both faded by o: the picture's alpha under

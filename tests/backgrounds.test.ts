@@ -355,3 +355,12 @@ test("legacy section backgrounds override a new structured canvas background", (
   p.layouts = [{ id: "inherit", start: 0, duration: ticks(1) }];
   assert.deepEqual(evaluatedCanvas(p, 0).gradient, gradient);
 });
+
+test("choosing a background picture shows it over an earlier wallpaper or gradient", () => {
+  let p = createProject("Backdrop");
+  p.assets.push({ id: "pic", name: "pic.jpg", path: "media/pic.jpg", kind: "image", duration: 0, width: 1920, height: 1080 } as any);
+  p.canvas.wallpaperSet = { id: "silk", assets: { landscape: "old" } } as any;
+  p = apply(p, { type: "canvas", value: { backgroundAssetId: "pic" } }, p.revision);
+  assert.equal(backgroundAsset(p.canvas), "pic");
+  assert.equal(p.canvas.gradient ?? null, null);
+});

@@ -2158,7 +2158,8 @@ export function apply(
       break;
     case "canvas":
       assert(command.value && typeof command.value === "object" && !Array.isArray(command.value), "Use canvas with value containing width, height or fps");
-      p.canvas = { ...p.canvas, ...command.value };
+      // A chosen picture shows: a wallpaper or gradient set before it would cover it.
+      p.canvas = { ...p.canvas, ...(command.value.backgroundAssetId ? { wallpaperSet: null, wallpaperId: null, gradient: null } : {}), ...command.value };
       break;
     case "layout":
       if (command.background) p.canvas.background = command.background;

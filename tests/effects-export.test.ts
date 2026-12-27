@@ -214,3 +214,24 @@ test("encoded peaks check both stereo channels even when the mono sum clips or c
     assert.equal(sound.clipping.samples>0,name==="opposed");
   }
 }));
+
+test("darkening, blur and fades stay on while the picture glides to its next box", () => within("glide-effects", async (root) => {
+  const from = { rect: fullRect(), fit: "cover" as const }, to = { rect: { x: 0.25, y: 0.1, width: 0.7, height: 0.8 }, fit: "cover" as const };
+  const luma = async (effects: ClipEffect[]) => {
+    const p = scene(root, white(root), { effects });
+    p.layouts = [{ id: "a", start: 0, duration: ticks(0.2), screen: from }, { id: "b", start: ticks(0.2), duration: ticks(1.8), transitionIn: "glide", screen: to }];
+    return (await frames(p, root, ticks(1))).map((f) => f[Math.round(H / 2) * W + Math.round(W * 0.6)]);
+  };
+  const dark = await luma([{ id: "d", type: "colour", from: 0, to: ticks(2), params: { brightness: -0.4 } }]);
+  for (const [i, v] of dark.entries()) assert.ok(Math.abs(v - lumaOf(0.6)) < 3, `frame ${i} is as dark as the rest: ${v}`);
+  const faded = await luma([{ id: "f", type: "fade", from: 0, to: ticks(2), params: { opacity: 0.5 } }]);
+  for (const [i, v] of faded.entries()) assert.ok(Math.abs(v - lumaOf(0.5)) < 3, `frame ${i} is as faint as the rest: ${v}`);
+  const half = path.join(root, "half.mp4");
+  ff("-f", "lavfi", "-i", `color=c=black:s=${W}x${H}:r=${FPS}:d=2`, "-vf", `drawbox=x=${W / 2}:y=0:w=${W / 2}:h=${H}:color=white:t=fill`, "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv420p", half);
+  const p = scene(root, "half.mp4", { effects: [{ id: "b", type: "blur", from: 0, to: ticks(2), params: { amount: 80 } }] });
+  p.layouts = [{ id: "a", start: 0, duration: ticks(0.2), screen: from }, { id: "b", start: ticks(0.2), duration: ticks(1.8), transitionIn: "glide", screen: to }];
+  for (const [i, f] of (await frames(p, root, ticks(1))).entries()) {
+    const row = f.subarray(Math.round(H / 2) * W, Math.round(H / 2) * W + W - 6), soft = row.filter((v) => v > 40 && v < 210).length;
+    assert.ok(soft >= 5, `frame ${i} is still blurred: ${soft} soft pixels`);
+  }
+}));

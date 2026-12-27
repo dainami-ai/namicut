@@ -594,9 +594,15 @@ export async function exportProject(
               `[${inputLabel}]${timing},settb=1/1000000,${layer.crop},setpts=PTS+${start - offset},settb=1/2000000,setpts=PTS-1,fps=${fps}:round=up,format=rgba,${layer.scale}[glide${tag}]`);
             filters.push(
               `color=c=black@0:s=${layer.width}x${layer.height}:r=${fps}:d=${(layer.count + 1) / fps},format=rgba,setpts=PTS+${layer.first}[gbase${tag}]`,
-              `[gbase${tag}][glide${tag}]overlay=x='${layer.x}':y='${layer.y}':eval=frame:format=rgb,format=gbrap[gplaced${tag}]`,
+              `[gbase${tag}][glide${tag}]overlay=x='${layer.x}':y='${layer.y}':eval=frame:format=rgb,format=rgba[gplaced${tag}]`,
+            );
+            // Colour and blur as on a fixed piece, so they do not switch off while the picture moves.
+            const placed = await pictureEffects({ args, filters, nextInput: () => input++, cache, maskFile: async () => { throw new Error("Unexpected mask"); } },
+              { ...original, masks: undefined, effects: original.effects?.filter((e) => !e.masks?.length) }, `gplaced${tag}`, layer.width, layer.height, h, seconds(offset - original.start), `gfx${tag}`);
+            filters.push(
+              `[${placed}]format=gbrap[gready${tag}]`,
               `[${mask}:v]format=gbrap,setpts=PTS+${layer.first}[gmask${tag}]`,
-              `[gplaced${tag}][gmask${tag}]blend=c3_mode=multiply,format=rgba[gshaped${tag}]`,
+              `[gready${tag}][gmask${tag}]blend=c3_mode=multiply,format=rgba[gshaped${tag}]`,
             );
             let shaped = `gshaped${tag}`;
             if (layer.chrome) {
