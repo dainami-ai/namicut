@@ -4,6 +4,12 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.15.3 — 2026-12-27 — Frame capture on Windows
+
+1. Fixes frame capture on Windows when folder names are very long.
+
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.15.3)
+
 ## 0.15.2 — 2026-12-27 — Faster Review Notes on large cloud projects
 
 1. Review Notes capture frames quickly on large cloud projects without copying full video files.
