@@ -85,8 +85,11 @@ export class AgentGrants {
     const target = authorizeTool(grant, context, name, args);
     // Restricted callers must use the current shape, even with cached MCP tools.
     const check = checks.get(name) ?? schemas.get(name)?.();
-    if (!check || !check(args).valid) denied();
+    if (!check) denied();
     checks.set(name, check);
+    // Access was decided above. A wrong field is a mistake to correct, not a missing permission.
+    const checked = check(args);
+    if (!checked.valid) throw new ToolFailure("invalid_input", "Check the input for " + name + ". " + checked.errorMessage);
     validateRequest(name, args);
     const assertCurrent = () => {
       if (this.authenticate(authorization) !== base || context.workspace !== grant.workspace) denied();

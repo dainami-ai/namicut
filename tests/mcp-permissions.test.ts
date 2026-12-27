@@ -19,6 +19,12 @@ function denied(fn: () => unknown) {
     error.message === "This connection cannot perform that action.");
 }
 
+/** Refused before anything runs, with a reason the caller can act on. Existence of projects and jobs stays hidden. */
+function refused(fn: () => unknown) {
+  assert.throws(fn, (error: unknown) => error instanceof ToolFailure && ["denied", "invalid_input", "unsupported"].includes(error.code) &&
+    !/project-id|other/.test(error.message));
+}
+
 test("each advertised tool has an explicit permission rule and known default roles", () => {
   assert.deepEqual(classifiedMethods().sort(), Object.values(TOOL_METHODS).sort());
   const read = new Set(["requestAccess", "discover", "guide", "projects", "open", "state", "pointer", "projectContext",
@@ -40,7 +46,7 @@ test("each advertised tool has an explicit permission rule and known default rol
 
 test("project choice is explicit, cannot follow the screen, and never widens on workspace changes", () => {
   const unpinned = { workspace: "one" };
-  denied(() => authorizeTool(viewer, unpinned, "editor_state", {}));
+  assert.throws(() => authorizeTool(viewer, unpinned, "editor_state", {}), { code: "invalid_input", message: /editor_open/ });
   const open = (id: unknown) => authorizeTool(viewer, unpinned, "editor_open", { id });
   assert.deepEqual(open("project-id"), { scope: "project", projectId: "project-id" });
   for (const id of ["other", "missing", "", null, { id: "project-id" }]) denied(() => open(id));
@@ -87,8 +93,8 @@ test("unknown routes, actions and nested operations fail closed even with all op
   const valid = { type: "wordText", id: "w", text: "One" };
   batch(valid, { type: "cutRange", start: 1, end: 2, ripple: true });
   for (const command of [null, { type: "forgetAssets" }, { type: "import" }, { type: "batch", commands: [valid] },
-      { type: "future" }, { ...valid, media: [] }, { ...valid, commands: [] }]) denied(() => batch(valid, command));
-  denied(() => call(all, "editor_edit", { command: { type: "motionSourceUpdate" } }));
+      { type: "future" }, { ...valid, media: [] }, { ...valid, commands: [] }]) refused(() => batch(valid, command));
+  refused(() => call(all, "editor_edit", { command: { type: "motionSourceUpdate" } }));
   for (const name of ["editor_parts_write", "editor_publish_write", "editor_page_write"])
     denied(() => call(all, name, { ops: [{ op: "update" }, { op: "future" }] }));
   denied(() => call(all, "editor_post_manage", { action: "future" }));
@@ -145,7 +151,7 @@ test("issued credentials bind the grant, never the host label or supplied argume
   assert.ok(!JSON.stringify(access).includes(a.token));
   denied(() => ask(a.token, "editor_edit", { ...action, grantId: b.id }));
   denied(() => ask(a.token, "editor_open", { id: "other" }));
-  denied(() => ask(a.token, "editor_state", { prepare: true }));
+  refused(() => ask(a.token, "editor_state", { prepare: true }));
   denied(() => ask(b.id));
   denied(() => ask("0".repeat(64)));
   denied(() => access.issue([]));
@@ -207,13 +213,13 @@ test("paired team and placement schemas reject shared-only fields and cached cal
   check("editor_part_place", place);
   for (const unsafe of [{ graphics: [{ source: "external" }] }, { sounds: [] }, { screenLook: true },
     { layout: { kind: "screen", source: "unknown" } }, { picks: [] }])
-    denied(() => check("editor_part_place", { ...place, ...unsafe }));
+    refused(() => check("editor_part_place", { ...place, ...unsafe }));
   const update = { op: "update", id: "section" };
   const write = (extra: object) => check("editor_parts_write", { version: 1, ops: [{ ...update, ...extra }] });
   write({ picks: [{ assetId: "b-roll", in: 0, out: 10 }] });
   for (const unsafe of [{ placed: { clipIds: ["original"] } }, { helper: "Lead" },
     { picks: [{ assetId: "b-roll", in: 0, out: 10, path: "outside" }] }, { status: "placed" }])
-    denied(() => write(unsafe));
+    refused(() => write(unsafe));
   denied(() => check("editor_takeover", { from: "other", userSaid: "take over" }));
 });
 
@@ -283,4 +289,21 @@ test("the 0.11 catalogue remains available alongside Library and project sharing
   ];
   const additions = ["editor_graphic_add", "editor_graphic_matches", "editor_pack", "editor_show_styles", "editor_handoff_update", "editor_request_access"];
   assert.deepEqual(TOOLS.map(t => t.name).sort(), [...released, ...additions].sort());
+});
+
+test("a mistake in an edit is named, not reported as missing access", () => {
+  const code = (value: string, pattern: RegExp) => (error: unknown) => error instanceof ToolFailure && error.code === value && pattern.test(error.message);
+  const target = (role: "editor" | "full") => {
+    const grants = new AgentGrants("/workspace");
+    const { token } = grants.issue(["one"], role);
+    return (args: unknown) => grants.authorize("Bearer " + token, { workspace: "/workspace", pinnedId: "one" }, "editor_edit", args);
+  };
+  const editor = target("editor"), full = target("full");
+  assert.throws(() => full({ revision: 1, command: { type: "zoomIn" } }), code("unsupported", /Unknown edit command/));
+  assert.throws(() => full({ revision: 1, command: { type: "batch", commands: [{ type: "insert" }] } }), code("invalid_input", /cannot go inside a batch/));
+  assert.throws(() => full({ command: { type: "rename" } }), code("invalid_input", /revision/));
+  assert.throws(() => editor({ revision: 1, command: { type: "effectAdd" } }), code("denied", /needs Full access/));
+  for (const type of ["slowZoom", "layerBlend", "zoomRepair"]) for (const call of [editor, full])
+    assert.doesNotThrow(() => call({ revision: 1, command: { type } }));
+  assert.throws(() => editor({ revision: 1, command: { type: "slowZoom", commands: [] } }), code("denied", /./));
 });

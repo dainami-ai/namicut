@@ -55,9 +55,11 @@ const productionSingle = new Set<string>([
   "zoomApplyAll", "screenLook", "separateAudio", "link", "overlayTrack", "comment", "resolve",
   "scene", "moveScene", "sceneRemove", "useTake", "takeRename", "takeArchive", "moveTake", "takeEditReset",
 ] satisfies Command["type"][]);
+// Resolved in the editor into the timeline commands above or picture effects. No files, sources or sound.
+const pictureEdit = new Set<string>(["slowZoom", "layerBlend", "zoomRepair"]);
 const preparedEdit = new Set<string>(["demoApply", "pictureFix", "gradeMatch", "trackMask", "cutTransition", "subjectBackground", "zoomAuto"]);
 export function editCommands(full: boolean) {
-  return { single: [...single, ...(full ? [...productionSingle, ...preparedEdit] : [])], batchable: [...batch, ...(full ? productionBatch : [])] };
+  return { single: [...single, ...pictureEdit, ...(full ? [...productionSingle, ...preparedEdit] : [])], batchable: [...batch, ...(full ? productionBatch : [])] };
 }
 function checkCommand(value: unknown, full: boolean, nested = false): void {
   if (!object(value) || "media" in value || "package" in value || "source" in value) denied();
@@ -68,10 +70,16 @@ function checkCommand(value: unknown, full: boolean, nested = false): void {
     return;
   }
   if (type === "gradeSave" && "cubePath" in value) denied();
-  if (full && !nested && preparedEdit.has(type) && !("commands" in value)) return;
+  if (!nested && (pictureEdit.has(type) || (full && preparedEdit.has(type))) && !("commands" in value)) return;
   const allowed = batch.has(type) || (!nested && single.has(type)) ||
     (full && (productionBatch.has(type) || (!nested && productionSingle.has(type))));
-  if ("commands" in value || !allowed) denied();
+  if ("commands" in value) denied();
+  if (allowed) return;
+  // The command list is public in editor_discover. Say what is wrong instead of sending the agent to ask for access.
+  const { single: alone, batchable } = editCommands(true);
+  if (nested && alone.includes(type)) throw new ToolFailure("invalid_input", type + " cannot go inside a batch. Send it on its own with the new revision.");
+  if (!full && [...alone, ...batchable].includes(type)) throw new ToolFailure("denied", type + " needs Full access on this video. The user can change it in NamiCut under Agents.");
+  throw new ToolFailure("unsupported", "Unknown edit command. Use one of the commands listed by editor_discover {tool:\"editor_edit\"}.");
 }
 
 const page = ["add", "update", "move", "remove", "madeFor"];
@@ -214,6 +222,8 @@ export function authorizeTool(grant: AgentGrant, context: {
   if (scope !== "project") return { scope };
   if (method === "open" && args.projectId !== undefined) denied();
   const target = method === "open" ? args.id : args.projectId === undefined ? context.pinnedId : args.projectId;
+  // Changing access closes the agent's session, which forgets the open video. That is not a refusal.
+  if (method !== "open" && args.projectId === undefined && !context.pinnedId) throw new ToolFailure("invalid_input", "No video is open in this session. Use editor_projects, then editor_open.");
   const projectId = id(target);
   if (method !== "open" && context.pinnedId && projectId !== context.pinnedId) denied();
   if (projectRole(grant, projectId) !== grant.role) denied();

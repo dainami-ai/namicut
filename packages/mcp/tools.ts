@@ -16,6 +16,10 @@ export const string = { type: "string" },
   number = { type: "integer" };
 const timeUs = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
 const demoSpans = { type: "array", maxItems: 200, items: schema({ start: timeUs, end: timeUs }, ["start", "end"]) };
+/** What the viewer sees at one moment or over a range. */
+export const viewSchema = { type: "object", additionalProperties: false,
+  description: "What the viewer sees. {at} for one moment or {start,end} for a range. Timeline microseconds.",
+  properties: { at: { type: "integer", minimum: 0 }, start: { type: "integer", minimum: 0 }, end: { type: "integer", minimum: 1 } } };
 export const demoSchema = schema({
   action: { enum: ["actions", "focus", "pace", "replace", "preflight"] }, revision: timeUs, assetId: string, clipId: string,
   index: timeUs, offset: timeUs, limit: { ...number, minimum: 1, maximum: 100 }, resultIndex: timeUs,
@@ -95,7 +99,7 @@ const BASE_TOOLS = [
       name: "editor_state",
       description:
         "Read the selected workspace, current project, revision and capabilities before editing.",
-      inputSchema: schema({ demo: demoSchema }),
+      inputSchema: schema({ demo: demoSchema, view: viewSchema }),
     },
     {
       name: "editor_projects",

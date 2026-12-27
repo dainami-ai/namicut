@@ -85,13 +85,15 @@ export function editDetails(p: Project, query: {
     return {
       id, assetId: c.assetId, in: c.in, start: c.start, duration: c.duration, speed: c.speed ?? 1,
       muted: !!c.muted, linkId: c.linkId, linkedAudio: linked.map(({ id, assetId }) => ({ id, assetId })),
-      effects: c.effects?.map(({ id, type, from, to, gradeId, params, masks }) => ({
+      effects: c.effects?.map(({ id, type, from, to, gradeId, params, masks, keys }) => ({
         id, type, from, to, gradeId,
         masks: masks?.map(({ id, mode, softness, grow }) => ({ id, mode, softness, grow })),
         params: Object.fromEntries(Object.entries(params ?? {}).filter(([, value]) => Number.isFinite(value))),
+        keys: keys?.slice(0, 50).map(({ at, ease, params }) => ({ at, ease, params })),
       })),
       masks: c.masks?.map(({ id, mode, softness, grow }) => ({ id, mode, softness, grow })),
-      zooms: p.zooms?.filter(z => z.assetId === c.assetId && z.start < c.in + c.duration * (c.speed ?? 1) && z.end > c.in)
+      // Only the Screen lane draws zoom blocks. Listing them on a camera clip made unseen zooms look saved.
+      zooms: c.trackId !== "video" ? undefined : p.zooms?.filter(z => z.assetId === c.assetId && z.start < c.in + c.duration * (c.speed ?? 1) && z.end > c.in)
         .map(({ id, start, end, level, origin }) => ({ id, start, end, level, origin })),
     };
   });

@@ -174,3 +174,10 @@ test("host-clipped media fades retain the original envelope origin",()=>{
   p.motions.push(m);p.clips.push({id:"c",name:"c",motionId:m.id,trackId:"motion",start:0,in:ticks(1.5),duration:ticks(1.5),speed:2,volume:1,muted:false,fit:"contain",rect:{x:0,y:0,width:1,height:1}});
   const c=compositionAudio(p).clips[0];assert.equal(c.in,ticks(3));assert.equal(resolvedGain(0,c.gainEnvelopes),1);assert.equal(resolvedGain(1.25,c.gainEnvelopes),.5);
 });
+
+test("built-in motion keeps supplied title text and remaining template defaults", () => {
+  const card = template("clear-title", ticks(3), { title: "ACCESS CHECK", subtitle: "" });
+  assert.equal(card.parameters.title, "ACCESS CHECK");
+  assert.equal(card.parameters.subtitle, "");
+  assert.equal(card.parameters.accent, template("clear-title").parameters.accent);
+});

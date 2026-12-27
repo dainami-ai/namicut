@@ -3,19 +3,22 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import { frameDocument, template } from "../packages/motion/index";
 
-function fixture(hidden = false, runtime?: string) {
+function fixture(hidden = false, runtime?: string, script = "") {
   const messages: any[] = [], listeners: ((event: any) => unknown)[] = [];
   const parent = { postMessage: (message: unknown) => messages.push(message) };
+  const page: Record<string, string> = {};
   const context = vm.createContext({
     parent, Number, Object, Error, Promise, performance, setTimeout,
-    document: { fonts: { ready: Promise.resolve() } },
+    page,
+    document: { fonts: { ready: Promise.resolve() }, querySelector: () => null, body: { append() {} },
+      createElement: () => ({ style: {}, setAttribute: (k: string, v: string) => { page[k] = v; }, hasAttribute: (k: string) => k in page }) },
     requestAnimationFrame: (fn: () => void) => hidden ? 0 : setTimeout(fn, 0),
     addEventListener: (_: string, listener: (event: any) => unknown) => listeners.push(listener),
   });
   context.window = context;
   const m = template("clear-title");
   m.parameters = { title: "</script><script>throw Error('injected')</script>" };
-  m.source = `<script>const tl={seek(time,suppressEvents=true){if(time===3)throw Error('broken seek');window.time=time;if(!suppressEvents)window.pixels=time},time(){return window.time}};const getTimeline='composition variable';window.__timelines={main:tl};window.__setParameters=p=>window.title=p.title;</script>`;
+  m.source = `<script>const tl={seek(time,suppressEvents=true){if(time===3)throw Error('broken seek');window.time=time;if(!suppressEvents)window.pixels=time},time(){return window.time}};const getTimeline='composition variable';window.__timelines={main:tl};window.__setParameters=p=>window.title=p.title;${script}</script>`;
   for (const script of frameDocument(m, runtime).matchAll(/<script>([\s\S]*?)<\/script>/g))
     vm.runInContext(script[1], context);
   return { context, messages, parent, send: (data: unknown, source: unknown = parent) => Promise.all(listeners.map(fn => fn({ data, source }))) };
@@ -52,11 +55,10 @@ test("hidden motion documents become ready without waiting for a compositor pain
   }
 });
 
-test("a standalone timeline without a composition root still seeks with the desktop runtime loaded", async () => {
-  const f = fixture(false, "window.__timelines={solo:window.__timelines.main};window.__playerReady=true;window.__player={seek(){}};");
-  await f.send({ kind: "nami:seek", time: .1, requestId: 10 });
-  assert.equal(f.context.pixels, .1);
-  assert.ok(f.messages.some(m => m.kind === "nami:frame" && m.requestId === 10));
+test("a graphic with one timeline and no root gets one before the player starts", () => {
+  const { context } = fixture(false, "window.__playerReady=true;window.__player={seek(){}};", "window.__timelines=[{seek(){}}]");
+  assert.deepEqual(context.page, { "data-composition-id": "main", "data-start": "0", "data-duration": "5" });
+  assert.deepEqual(Object.keys(context.window.__timelines), ["main"]);
 });
 
 test("a composition with a root still delegates to the runtime player", async () => {

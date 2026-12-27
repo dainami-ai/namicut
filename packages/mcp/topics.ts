@@ -9,6 +9,17 @@ for (const section of AGENT_GUIDE.split(/^## /m).slice(1)) {
   const id = heading.toLowerCase().replace(/^\d+[a-z]?\. /, "").replace(/[^a-z0-9]+/g, "-").replace(/-$/, "");
   topics.set(id, "## " + section.trim());
 }
+/** How to put a picture edit on the lane the viewer sees. Open to every connection that can edit. */
+export const PICTURE_TOPIC = "layers-zooms-and-transitions";
+/** Returned with picture edits: a saved change is not a seen one. */
+export const LOOK = "Saved, not yet checked. Look at it with editor_frame or editor_preview before saying it is done.";
+/** Added when a new graphic registers no timeline. Fine for a still card, a mistake for anything scripted. */
+export const STILL = " This graphic registers no window.__timelines, so only CSS animation will move. A still card is fine.";
+const pictureEdits = new Set(["slowZoom", "layerBlend", "zoomRepair", "zoomAdd", "zoomUpdate", "zoomAuto", "cutTransition", "effectAdd", "effectUpdate",
+  "layoutAdd", "layoutUpdate", "layout", "insert", "moveTrack", "background", "trackMask"]);
+export const changesPicture = (command: any): boolean => pictureEdits.has(command?.type) ||
+  (command?.type === "batch" && Array.isArray(command.commands) && command.commands.some(changesPicture)) ||
+  (command?.type === "patch" && ["transition", "crop", "rect", "trackId", "appearance"].some(k => command.value?.[k] !== undefined));
 export const GUIDE_TOPICS = [...topics.keys()];
 export function guide(topic?: string) {
   if (topic === undefined) return AGENT_GUIDE;
