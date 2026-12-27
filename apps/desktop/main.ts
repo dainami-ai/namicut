@@ -58,6 +58,7 @@ import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/s
 import { matchesReviewBrief, reviewDone, type ReviewNote } from "../../packages/project-core/review";
 import { ReviewFrames } from "./review-capture";
 import { allowPagePermission, appMenuTemplate } from "./permissions";
+import { WindowsRecorder, windowsSources } from "./windows-recorder";
 import { CaptureSetup, retireFinalized, startExclusive } from "./capture-start";
 import { AgentSetup } from "./agent-setup";
 import { agentDirectory, installLink } from "./agent-directory";
@@ -281,8 +282,13 @@ async function communitySource(id:string) {
   return {entry,bytes:await fetchCommunityArchive(entry,path.join(__dirname,"community"),undefined,true)};
 }
 const templatePreviews = new Map<string, { motion: Motion; directory: string; libraryItem?: string; workspace?: string; digest?: string; defaultsKey?: string }>();
-let preview: ChildProcessWithoutNullStreams | null = null;
+type Recorder = ChildProcessWithoutNullStreams | WindowsRecorder;
+function spawnRecorder(): Recorder {
+  return process.platform === "win32" ? new WindowsRecorder() : spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
+}
+let preview: Recorder | null = null;
 const captureSetup = new CaptureSetup();
+let recorderShutdown: "open" | "closing" | "closed" = "open";
 let previewGeneration = 0;
 let previewRequest = 0;
 let previewSession = "";
@@ -294,6 +300,7 @@ let sourceReply: ((sources: unknown) => void) | undefined;
 async function discoverSources() {
   if (capturing) throw new Error("Finish recording before choosing sources");
   await previewStopping;
+  if (process.platform === "win32") return windowsSources();
   const child = preview;
   if (!child) return JSON.parse(await run(helper(), ["sources"]));
   return new Promise((resolve, reject) => {
@@ -621,7 +628,7 @@ const originals = new WallpaperOriginals(path.join(__dirname, "wallpapers"),
 const wallpaperStorage = new WallpaperStorage(originals, () => emit({ type: "wallpaperStorage" }));
 let selection: { token: string; controller: AbortController; designId: string; projectId: string; revision: number } | undefined;
 let win: BrowserWindow;
-let capture: ChildProcessWithoutNullStreams | null = null;
+let capture: Recorder | null = null;
 let capturing = false,
   /** The running capture records a Material, not a take. */
   captureQuick = false,
@@ -1849,7 +1856,9 @@ async function dispatch(
 ): Promise<any> {
   // Every operation targets one project: the screen's, or the one an agent is bound to.
   const store = ctx.store ?? ui;
-  if (process.platform !== "darwin" && ["sources", "pickDesktop", "preview", "capture", "openScreenSettings"].includes(method))
+  if (recorderShutdown !== "open" && ["sources", "pickDesktop", "preview", "capture"].includes(method))
+    throw new Error("NamiCut is closing");
+  if (process.platform !== "darwin" && process.platform !== "win32" && ["sources", "pickDesktop", "preview", "capture", "openScreenSettings"].includes(method))
     throw new Error("Recording currently requires macOS. You can import a video to edit it here.");
   switch (method) {
     case "reviewMic": {
@@ -3214,6 +3223,7 @@ async function dispatch(
       await stopPreview();
       const sources = await captureSetup.run(async () => {
         ensureIdle(store);
+        if (process.platform === "win32") return windowsSources();
         return JSON.parse(await run(helper(), ["sources", "--request-screen"]));
       });
       if (!sources.screenDenied && sources.desktopError) throw new Error(sources.desktopError);
@@ -3306,7 +3316,7 @@ async function dispatch(
       return captureSetup.run(async () => {
         if (request !== previewRequest || capturing) return false;
         const generation = previewGeneration;
-        const child = spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
+        const child = spawnRecorder();
         preview = child;
         let started!: () => void;
         const boot = new Promise<void>(resolve => { started = resolve; });
@@ -4167,6 +4177,7 @@ async function dispatch(
     }
     case "openScreenSettings":
       if (agent) throw new Error("Open Settings from Record");
+      if (process.platform === "win32") return shell.openExternal("ms-settings:privacy");
       return shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture");
     case "sources":
       if (agent) throw new Error("Select recording sources in the app");
@@ -4205,7 +4216,7 @@ async function dispatch(
       const takeId = uid();
       const chunkAction = quick ? undefined : a.chunkAction as "append" | "replace" | undefined;
       const sceneId = quick ? undefined : chunkAction === "append" ? uid() : a.sceneId;
-      capture = spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
+      capture = spawnRecorder();
       capturing = true; captureQuick = quick; updates.refresh();
       store.onChange();
       const child = capture;
@@ -4311,7 +4322,7 @@ async function dispatch(
                 return;
               }
               const cursorFile = path.join(captureDirectory, "cursor.json");
-              const cursorPath = path.relative(recording.directory, cursorFile);
+              const cursorPath = projectRelative(recording.directory, cursorFile);
               const cursor = e.cursor === "cursor.json" && !cursorPath.startsWith("..") &&
                 await fs.stat(cursorFile).then((s) => s.isFile(), () => false)
                 ? { path: cursorPath, version: 2 as const, baked: e.cursorBaked !== false, ...(e.cursorError ? { lost: true } : {}) } : undefined;
@@ -6279,6 +6290,12 @@ app.whenReady().then(async () => {
   win.on("blur", () => { if (hostCheck) clearInterval(hostCheck); hostCheck = null; });
   win.on("close", (e) => {
     if(exportJobs.hasActive()&&!exportQuitApproved){e.preventDefault();app.quit();return;}
+    // A hidden Windows preview can outlive the editor and prevent window-all-closed.
+    if (process.platform === "win32" && !capturing && recorderShutdown !== "closed") {
+      e.preventDefault();
+      if (recorderShutdown === "open") app.quit();
+      return;
+    }
     if (capturing) {
       e.preventDefault();
       emit({
@@ -6314,6 +6331,20 @@ app.on("before-quit", (event) => {
   }
   if(exportJobs.hasActive()&&!exportQuitApproved){event.preventDefault();if(exportQuitPrompt)return;exportQuitPrompt=true;void dialog.showMessageBox(win,{type:"question",message:"Exports are still running",detail:"Quitting stops local exports. You can retry interrupted jobs next time.",buttons:["Keep app open","Quit and stop exports"],defaultId:0,cancelId:0}).then(async answer=>{if(answer.response===1){await exportJobs.shutdown();exportQuitApproved=true;app.quit();}}).finally(()=>{exportQuitPrompt=false;});return;}
 
+  // Finish preview teardown before Electron closes all windows. Otherwise quitting
+  // during a live preview races the recorder's asynchronous device shutdown.
+  if (process.platform === "win32" && !capturing && recorderShutdown !== "closed") {
+    event.preventDefault();
+    if (recorderShutdown === "open") {
+      recorderShutdown = "closing";
+      previewRequest++;
+      void Promise.all([stopPreview(), captureSetup.idle()]).then(() => {
+        recorderShutdown = "closed";
+        app.quit();
+      });
+    }
+    return;
+  }
   if (!capturing) {
     // Remove the connection file before the process exits; the access preference stays.
     mcp?.close();

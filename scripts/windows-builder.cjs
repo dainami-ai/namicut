@@ -5,6 +5,7 @@ module.exports = {
   files: files.map(pattern => pattern.replace("onnxruntime-node/bin/napi-v6/win32/", "onnxruntime-node/bin/napi-v6/darwin/")),
   directories: { output: "release/windows" },
   publish: null,
+  asarUnpack: ["dist/nami-geometry.exe"],
   extraResources: [
     { from: "dist/NamiCut.mcpb", to: "NamiCut.mcpb" },
     ...["media-tools", "transcription", "export-browser"].map(to => ({ from: "native/windows-x64/" + to, to })),

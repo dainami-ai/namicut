@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 
+const testRecording = process.platform === "win32" && process.env.GITHUB_ACTIONS === "true" && process.env.NAMI_TEST_RECORDING === "1";
 const staged = process.platform === "win32" && path.resolve("native/windows-x64/media-tools");
 const ffmpeg = process.env.NAMI_FFMPEG || (staged && fs.existsSync(staged) ? path.join(staged, "ffmpeg.exe") : "ffmpeg");
 const ffprobe = process.env.NAMI_FFPROBE || (staged && fs.existsSync(staged) ? path.join(staged, "ffprobe.exe") : "ffprobe");
@@ -26,16 +27,28 @@ function run() {
     "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-c:v", "libx264", "-c:a", "aac", source,
   ]);
   const original = fs.readFileSync(source);
-  for (const phase of ["edit", "reopen"]) {
+  function exercisePhase(phase, timeout) {
+    console.log("Starting editor", phase);
     const child = spawnSync(require("electron"), [__filename, "--workspace", workspace, "--user-data-dir=" + profile], {
       env: { ...process.env, NAMI_USER_DATA: profile, NAMI_AGENT_HOME: path.join(root, "agents"),
         TEST_CLIP: source, TEST_PHASE: phase, TEST_RUNTIME: full ? "1" : "" },
-      stdio: "inherit", timeout: full ? 360000 : 150000,
+      stdio: "inherit", timeout,
     });
     if (child.error) throw child.error;
     assert.equal(child.status, 0, phase + " failed");
     assert.ok(fs.existsSync(path.join(profile, phase + ".ok")), phase + " did not finish");
     assert.deepEqual(fs.readFileSync(source), original);
+  }
+  exercisePhase("edit", 150000);
+  exercisePhase("reopen", full ? 360000 : 150000);
+  if (testRecording) {
+    // Keep fake devices out of the real window test. Report both phases even if one fails.
+    const failures = [];
+    for (const phase of ["window", "camera"]) {
+      try { exercisePhase(phase, 90000); }
+      catch (error) { console.error("Failed phase", phase, error); failures.push(phase); }
+    }
+    assert.deepEqual(failures, []);
   }
   fs.rmSync(root, { recursive: true, maxRetries: 5 });
   console.log("Desktop smoke passed on", process.platform, process.arch);
@@ -916,6 +929,11 @@ async function exercise(win) {
   };
   await waitFor('document.querySelector("#root button")');
   const phase = process.env.TEST_PHASE;
+  if (testRecording && ["window", "camera"].includes(phase)) {
+    await require("./test-windows-recording.cjs")(call, evaluate, ffprobe, ffmpeg, phase === "window");
+    fs.writeFileSync(path.join(process.env.NAMI_USER_DATA, phase + ".ok"), "passed");
+    return;
+  }
   if (phase === "edit") {
     // Seed an existing opt-in using the editor's canonical workspace path.
     // The parent process can use a different spelling of the same folder.
@@ -928,7 +946,7 @@ async function exercise(win) {
   if (phase === "edit") await checkSetupCopy(call);
   let { project } = await call("state");
   if (phase === "edit") {
-    if (process.platform !== "darwin") {
+    if (process.platform !== "darwin" && process.platform !== "win32") {
       const message = await evaluate('window.nami.call("sources", {}).then(() => "", e => e.message)');
       assert.match(message, /Recording currently requires macOS/);
     }
@@ -1043,9 +1061,15 @@ async function exercise(win) {
 if (!process.versions.electron) run();
 else {
   const { app } = require("electron");
+  if (testRecording && process.env.TEST_PHASE === "camera") app.commandLine.appendSwitch("use-fake-device-for-media-stream");
   app.setAppPath(path.resolve(__dirname, ".."));
   const fail = error => { console.error(error); app.exit(1); };
   process.on("unhandledRejection", fail);
+  if (testRecording) {
+    process.on("uncaughtException", fail);
+    for (const event of ["before-quit", "will-quit", "quit"])
+      app.on(event, () => console.log(process.env.TEST_PHASE, event));
+  }
   app.once("browser-window-created", (_, win) => {
     win.webContents.once("did-finish-load", () => exercise(win).then(() => app.quit(), fail));
     win.webContents.once("render-process-gone", (_, info) => fail(info.reason));
