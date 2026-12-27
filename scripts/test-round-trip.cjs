@@ -35,8 +35,10 @@ async function connect(child, profile) {
   const file = path.join(profile, "DevToolsActivePort");
   for (let attempt = 0; attempt < 300; attempt++) {
     if (!child.pid || child.exitCode !== null) throw Error("Editor exited before opening");
-    if (fs.existsSync(file)) {
-      const port = Number(fs.readFileSync(file, "utf8").split("\n")[0]);
+    // Windows can hold the file for a moment while it is written.
+    let port = 0;
+    try { port = Number(fs.readFileSync(file, "utf8").split("\n")[0]); } catch {}
+    if (port) {
       const url = "127.0.0.1:" + port;
       const pages = await fetch("http://" + url + "/json/list").then(r => r.json());
       const page = pages.find(p => p.type === "page" && p.url.startsWith("file:"));

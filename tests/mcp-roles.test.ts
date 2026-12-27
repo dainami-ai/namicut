@@ -122,6 +122,19 @@ test("source aliases stay inside the approved project or folder and stop on revo
       await assert.rejects(approvedFile(inputs, f));
     active = false;
     await assert.rejects(approvedFile(inputs, video), /revoked/);
+    active = true;
+  });
+  // Sounds and pictures of the project's own saved style: only for imports, and only with library access.
+  const sound = path.join(directory, "library-pins", "abc", "sounds", "pop.wav");
+  await mkdir(path.dirname(sound), { recursive: true });
+  await writeFile(sound, "");
+  const ids = async (library: boolean, styles: boolean) =>
+    (await inputRoots(directory, { ...row, library }, workspace, profile, styles)).map(r => r.id);
+  assert.deepEqual([await ids(true, true), await ids(false, true), await ids(true, false)].map(v => v.includes("library-pins")), [true, false, false]);
+  const styled = await inputRoots(directory, { ...row, library: true }, workspace, profile, true);
+  await operationScope.run({ inputs: styled, check: () => {} }, async () => {
+    assert.equal(await approvedFile(styled, "library-pins/abc/sounds/pop.wav"), sound);
+    await assert.rejects(approvedFile(styled, "library-pins/../../private.mp4"));
   });
 });
 

@@ -22,10 +22,11 @@ export async function sourceFolder(folder: string, workspace: string, profile: s
   return real;
 }
 
-export async function inputRoots(directory: string, row: Approval, workspace: string, profile: string) {
+/** `styles` adds the project's own saved copies of its styles, so their sounds and pictures can be imported. */
+export async function inputRoots(directory: string, row: Approval, workspace: string, profile: string, styles = false) {
   const roots: AssetRoot[] = [];
   const real = await fs.realpath(directory);
-  for (const sub of ["media", "page-files", "exports"]) {
+  for (const sub of ["media", "page-files", "exports", ...(styles && row.library ? ["library-pins"] : [])]) {
     const expected = path.join(real, sub);
     if (await fs.realpath(expected).catch(() => "") === expected)
       roots.push({ id: sub, name: sub, path: expected });

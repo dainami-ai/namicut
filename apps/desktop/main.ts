@@ -3,6 +3,7 @@ import { trackMask } from "./track-mask";
 import { cutTransition } from "../../packages/project-core/cut-transition";
 import { layerBlend, slowZoom, zoomRepair, type LayerBlend, type SlowZoom } from "../../packages/project-core/picture-edits";
 import { describeView } from "../../packages/project-core/picture-view";
+import { unusedBoxes } from "../../packages/project-core/layouts";
 import { EditProblem } from "../../packages/project-core/edit-problem";
 import { readCube } from "../../packages/project-core/colour-tables";
 import { MediaSlots } from "./media-slots";
@@ -212,7 +213,7 @@ import {
   nativeTheme,
 } from "electron";
 import { exportDockStatus, exportNotices } from "../../packages/export/dock-status";
-import { promises as fs, rmSync } from "node:fs";
+import { existsSync, promises as fs, rmSync } from "node:fs";
 import path from "node:path";
 import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
 import { createServer, Server } from "node:http";
@@ -578,12 +579,15 @@ async function prepareMotion(motion: Motion, parameters: Motion["parameters"] | 
 async function graphicCommand(request: any, view: ProjectStore, project: Project, destination: string, source: "library" | "project") {
   if (!request || typeof request.id !== "string" || !request.digest || !Number.isSafeInteger(request.start) || request.start < 0)
     throw new Error("Use the full graphic ID and digest from editor_library_get and a start time in µs.");
+  if (request.duration !== undefined && (!Number.isSafeInteger(request.duration) || request.duration <= 0))
+    throw new Error("duration must be timeline microseconds.");
   // The Library must add the same source it previewed. Project operations keep their offline copy.
   const loaded = await loadLibraryGraphic(view.root, request.id, destination, source === "project" ? project.library?.style : undefined, view.directory);
   try {
     const checked = checkGraphic(loaded, request, project.canvas, project.library?.style);
     const motion = await prepareMotion(checked, undefined, view, destination);
-    return { type: "motion" as const, motion, start: request.start, trackId: request.trackId };
+    return { type: "motion" as const, motion, start: request.start, trackId: request.trackId,
+      ...(request.duration !== undefined && { duration: request.duration as number }) };
   } catch (error) {
     if (loaded.motion.package) await fs.rm(path.join(destination, "motion-sources", loaded.motion.package.id), { recursive: true, force: true });
     throw error;
@@ -708,7 +712,9 @@ const updates = new Updates({
   version: app.getVersion(),
   feed: resolveFeed(typeof __NAMI_UPDATE_FEED__ === "undefined" ? null : __NAMI_UPDATE_FEED__, process.env.NAMI_UPDATE_FEED),
   settingsFile: path.join(app.getPath("userData"), "updates.json"),
-  supported: app.isPackaged && process.platform === "darwin",
+  // A Windows build has this file only when it is signed. It names the signer every update must have.
+  supported: app.isPackaged && (process.platform === "darwin" ||
+    process.platform === "win32" && existsSync(path.join(process.resourcesPath, "app-update.yml"))),
   // Loaded on first check, not at launch.
   loadUpdater: () => require("electron-updater").autoUpdater,
   blocked: () => capturing ? "Finish the recording first." : exportJobs.hasActive() ? "Wait for exports to finish." : "",
@@ -3892,6 +3898,9 @@ async function dispatch(
       }
       if (!Array.isArray(files) || !files.length || files.length > 100)
         throw new Error("Choose 1 to 100 files");
+      // Project paths (style.sounds and the like) are listed relative to the project; approvedFile still checks each one.
+      if (agent && !operationScope.getStore()?.inputs)
+        files = files.map((f: string) => typeof f === "string" && !path.isAbsolute(f) ? path.join(store.directory, f) : f);
       // Agents add media to the project; a clip is placed only where they ask (start), never also at the end.
       if (a.start !== undefined && (!Number.isSafeInteger(a.start) || a.start < 0)) throw new Error("start must be timeline microseconds");
       if (a.trackId !== undefined && !["video", "camera"].includes(a.trackId)) throw new Error("trackId must be video or camera");
@@ -5275,6 +5284,7 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     const warnings = made.length
       ? agents.warnings(session, projectId, ranges.length ? { start: Math.min(...ranges.map((r) => r.start)), end: Math.max(...ranges.map((r) => r.end)) } : undefined, made.some((r) => r.touches.wholeVideo))
       : [];
+    if (made.length && method === "edit") warnings.push(...unusedBoxes(view.project!, rest.command));
     return changeIds.length && result && typeof result === "object" && !Array.isArray(result)
       ? { ...result, changeId: changeIds.at(-1), ...(changeIds.length > 1 ? { changeIds } : {}), ...(warnings.length ? { warnings } : {}) }
       : result;
@@ -5739,7 +5749,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         // No implicit access to the workspace's settings or other project folders.
         const inputs = ["import", "materialsImport", "motion", "motionRefresh", "motionProject",
           "replaceMedia", "transcriptImport", "pageWrite", "publishWrite"].includes(method)
-          ? await inputRoots(view.directory, row, store.root, app.getPath("userData")) : undefined;
+          ? await inputRoots(view.directory, row, store.root, app.getPath("userData"), method === "import") : undefined;
         verify();
         if (method === "motion" && inputs && args.path) {
           args.path = await operationScope.run({ check: verify, inputs }, () => approvedFile(inputs, args.path));
@@ -5851,6 +5861,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         const touched = ripple ? { start: ripple.at, end: ripple.at + Math.max(1, Math.abs(ripple.delta)) } : range;
         return agents.warnings(session, projectId, touched, !!wholeVideo, true);
       });
+      warnings.push(...unusedBoxes(s.project, a.command));
       return { ...result, changeId: ids.at(-1), ...(changesPicture(a.command) && { check: LOOK }), ...(warnings.length ? { warnings } : {}) };
     };
     const operation = operationScope.run({ check: verify }, write);

@@ -201,6 +201,20 @@ test("stale agent edits cannot replace newer human changes", () => {
     /Project changed/,
   );
 });
+test("a graphic placed with a length keeps it, and holds its last picture when that is longer", () => {
+  const m = template("clear-title"), before = project();
+  const place = (duration?: number) => {
+    const p = apply(before, { type: "motion", motion: m, start: ticks(2), duration }, before.revision);
+    return { clip: p.clips.at(-1)!, motion: p.motions.at(-1)! };
+  };
+  assert.deepEqual([place().clip.duration, place().motion.duration], [m.duration, m.duration]);
+  assert.deepEqual([place(ticks(1)).clip.duration, place(ticks(1)).motion.duration], [ticks(1), m.duration]);
+  const long = m.duration + ticks(6);
+  assert.deepEqual([place(long).clip.duration, place(long).motion.duration], [long, long]);
+  assert.throws(() => place(0), /Invalid graphic length/);
+  const sound = { ...m, media: [{ id: "a", path: "a.wav", start: 0, in: 0, duration: ticks(1), rate: 1, volume: 1, hasAudio: true }] };
+  assert.throws(() => apply(before, { type: "motion", motion: sound, start: 0, duration: long }, before.revision), /cannot be held longer/);
+});
 test("motion keeps editable source, parameters, version and correct source time after splitting", () => {
   const m = template("clear-title");
   let p = apply(project(), { type: "motion", motion: m, start: ticks(2) }, 1);
@@ -997,6 +1011,7 @@ import "./layouts.test";
 import "./layout-kinds.test";
 import "./zooms.test";
 import "./export-zoom.test";
+import "./export-background-fade.test";
 
 import "./static-render.test";
 

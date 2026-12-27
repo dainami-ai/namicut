@@ -288,11 +288,11 @@ export function cameraHideAt(
   sample: (t: number) => { cursor?: { x: number; y: number }; bubble?: { x: number; y: number; w: number; h: number } } | undefined,
 ) {
   if (!zoomStyleOf(p).hideCameraUnderCursor || cursorStyleOf(p).visible === false) return 1;
-  if (!screenClips(p).some((c) => cursorTrack(c.assetId) && !cursorTrack(c.assetId)!.baked)) return 1;
   let memo = hides.get(p);
   if (!memo || memo.version !== tracksVersion) {
     const events: Event[] = [];
-    const total = Math.max(0, ...p.clips.map((c) => c.start + c.duration));
+    const drawn = screenClips(p).some((c) => cursorTrack(c.assetId) && !cursorTrack(c.assetId)!.baked);
+    const total = drawn ? p.clips.reduce((end, c) => Math.max(end, c.start + c.duration), 0) : -1;
     const step = 50_000, margin = 12;
     let state = 1, lastInside = -Infinity;
     for (let t = 0; t <= total; t += step) {

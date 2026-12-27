@@ -54,6 +54,12 @@ function subscribe(fn: () => void) {
   return () => { listeners.delete(fn); };
 }
 const useLights = () => useSyncExternalStore(subscribe, () => version);
+/** Items (clip, caption or graphic IDs) an agent on this video last read or changed: the timeline keeps them drawn. */
+export function useAgentLightItems(projectId?: string): Set<string> {
+  const ver = useLights();
+  return useMemo(() => new Set([...lights, ...last.values()].filter((l) => l.projectId === projectId)
+    .flatMap((l) => l.targets.flatMap((t) => (t.id ? [t.id] : [])))), [ver, projectId]);
+}
 
 // ---- Setting (Settings → Agent light), default on. Kept per Mac in this window's storage.
 const SETTING = "agentLight";

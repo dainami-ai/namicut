@@ -1,6 +1,7 @@
 name: Private desktop QA
 run-name: Private Windows installer and project exchange requested by ${{ github.actor }}
 on:
+  # Signed. Azure trusts only the main branch; a pull request build stays unsigned.
   workflow_dispatch:
   # Before a merge: only when the owner puts the windows-installer label on a pull request.
   pull_request:
@@ -25,7 +26,10 @@ jobs:
         github.event.pull_request.head.repo.id == github.event.repository.id &&
         github.event.pull_request.user.id == 167511299))
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       geometry: ${{ steps.digest.outputs.geometry }}
       sha256: ${{ steps.digest.outputs.sha256 }}
@@ -38,6 +42,7 @@ jobs:
           sparse-checkout: |
             scripts/test-round-trip.cjs
             scripts/test-windows-install.ps1
+            scripts/test-windows-update.cjs
             scripts/prepare-mac-qa.sh
           sparse-checkout-cone-mode: false
       - &product
@@ -51,32 +56,78 @@ jobs:
         with:
           node-version: '22'
           package-manager-cache: false
-      - name: Build a private unsigned installer from integrated source
+      - name: Install dependencies
         working-directory: product
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
           if ((git rev-parse HEAD) -ne $env:REVISION) { throw "Product revision mismatch" }
           "Product and QA driver $env:REVISION" >> $env:GITHUB_STEP_SUMMARY
           npm ci --no-audit --no-fund
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # A short-lived pass from GitHub. No signing password is stored anywhere.
+      - name: Sign in for signing
+        if: github.event_name == 'workflow_dispatch'
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+      - name: Build a private installer from integrated source
+        working-directory: product
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          # Full wallpapers download when picked. Without this they are all packed in, about 400 MB.
+          NAMI_WALLPAPER_ORIGIN: https://assets.namicut.tech
+          AZURE_ENDPOINT: ${{ github.event_name == 'workflow_dispatch' && secrets.AZURE_ENDPOINT || '' }}
+          AZURE_CODE_SIGNING_NAME: ${{ github.event_name == 'workflow_dispatch' && secrets.AZURE_CODE_SIGNING_NAME || '' }}
+          AZURE_CERT_PROFILE_NAME: ${{ github.event_name == 'workflow_dispatch' && secrets.AZURE_CERT_PROFILE_NAME || '' }}
+          WINDOWS_PUBLISHER_NAME: ${{ github.event_name == 'workflow_dispatch' && vars.WINDOWS_PUBLISHER_NAME || '' }}
+        run: |
           npm run pack:windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!$env:AZURE_ENDPOINT) { exit 0 }
+          # The same app with a higher number, only to test updating. Never publish it.
+          $env:WINDOWS_UPDATE_TEST = '1'
+          npx electron-builder --config scripts/windows-builder.cjs --win nsis --x64 --publish never
+      - name: Check every program is signed by us
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          SIGNER: ${{ vars.WINDOWS_SIGNER }}
+        run: |
+          if (!$env:SIGNER) { throw 'Missing expected signer' }
+          $files = @(Get-ChildItem product/release/windows,product/release/windows-next -Recurse -File -Filter '*.exe')
+          if ($files.Count -lt 6) { throw 'Expected the installer and the programs inside it' }
+          foreach ($file in $files) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -cne $env:SIGNER -or !$signature.TimeStamperCertificate) {
+              throw "Not signed correctly: $($file.Name) ($($signature.Status))"
+            }
+            "Signed: $($file.Name)" >> $env:GITHUB_STEP_SUMMARY
+          }
       - id: digest
         run: |
           $geometry = "not-applicable"
           if (Test-Path product/native/capture-windows/Geometry.cs) {
-            $geometry = (Get-FileHash product/dist/nami-geometry.exe -Algorithm SHA256 -ErrorAction Stop).Hash
+            $geometry = (Get-FileHash product/release/windows/win-unpacked/resources/app.asar.unpacked/dist/nami-geometry.exe -Algorithm SHA256 -ErrorAction Stop).Hash
           }
           "geometry=$geometry" >> $env:GITHUB_OUTPUT
           $file = @(Get-ChildItem product/release/windows -Filter '*-setup.exe')
           if ($file.Count -ne 1) { throw 'Expected one setup executable' }
           $hash = (Get-FileHash $file[0].FullName -Algorithm SHA256).Hash
           "sha256=$hash" >> $env:GITHUB_OUTPUT
-          "Unsigned test installer $($file[0].Name) · SHA256 $hash" >> $env:GITHUB_STEP_SUMMARY
+          "Private installer $($file[0].Name) · SHA256 $hash" >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: private-windows-x64
           path: product/release/windows/*-setup.exe
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: update-test-only
+          path: |
+            product/release/windows-next/*-setup.exe
+            product/release/windows-next/latest.yml
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
@@ -137,6 +188,7 @@ jobs:
         env:
           NAMI_TEST_GEOMETRY_HASH: ${{ needs.package.outputs.geometry }}
           SETUP_HASH: ${{ needs.package.outputs.sha256 }}
+          SIGNER: ${{ github.event_name == 'workflow_dispatch' && vars.WINDOWS_SIGNER || '' }}
         run: ./scripts/test-windows-install.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -144,6 +196,25 @@ jobs:
           path: returned/
           if-no-files-found: error
           retention-days: 1
+
+  update:
+    needs: package
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - *driver
+      - *node
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: private-windows-x64
+          path: installer
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: update-test-only
+          path: next
+      - name: Refuse a changed file, then update the installed app and reopen it
+        run: node scripts/test-windows-update.cjs installer next
 
   return:
     needs: [package, install]

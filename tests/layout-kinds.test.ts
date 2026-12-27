@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { apply, createProject, ticks, validate, type Project } from "../packages/project-core/index";
-import { evaluatedClip, layoutBoundaries, layoutPieces } from "../packages/project-core/layouts";
+import { canvasFade, evaluatedClip, layoutBoundaries, layoutPieces, unusedBoxes } from "../packages/project-core/layouts";
 import {
   computeLayout,
   glideProgress,
@@ -416,4 +416,25 @@ test("a recording that starts with the section fades in while the camera moves",
   assert(screen(4.1).layoutOpacity! > 0 && screen(4.1).layoutOpacity! < 1);
   assert.equal(screen(5).layoutVisible, true);
   assert.equal(screen(5).layoutOpacity ?? 1, 1);
+});
+
+test("a new background fades in while rectangles glide", () => {
+  const p = rects("glide");
+  p.layouts!.find((l) => l.start === ticks(4))!.background = "#ff0000";
+  const fade = canvasFade(p, ticks(4.1));
+  assert.equal(fade?.start, ticks(4));
+  assert(fade!.progress > 0 && fade!.progress < 1);
+  assert.equal(canvasFade(p, ticks(5)), null);
+});
+
+test("an agent hears when a kind makes its boxes useless", () => {
+  let p = rects("glide");
+  const l = p.layouts!.find((x) => x.start === ticks(4))!, camera = { rect: { x: 0.1, y: 0.1, width: 0.3, height: 0.3 } };
+  const update = (value: any) => ({ type: "layoutUpdate" as const, id: l.id, value });
+  assert.deepEqual(unusedBoxes(apply(p, update({ camera }), p.revision), update({ camera })), []);
+  p = apply(p, update({ kind: "camera", camera }), p.revision);
+  assert.match(unusedBoxes(p, { type: "batch", commands: [update({ camera })] })[0], /kind:null/);
+  assert.deepEqual(unusedBoxes(p, update({ kind: "camera" })), [], "only for boxes sent now");
+  p = apply(p, update({ kind: null, camera }), p.revision);
+  assert.deepEqual(unusedBoxes(p, update({ camera })), []);
 });
