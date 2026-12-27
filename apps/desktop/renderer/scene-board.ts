@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Command, Project, Scene } from "../../../packages/project-core/index";
 import type { Page } from "../../../packages/project-core/page";
 import { sceneBoard, syncScenes, tableRowIds, type SceneBoard } from "../../../packages/project-core/scenes";
+import { onApp } from "./app-events";
 
 /**
  * The Page's scene board for the open project. While `active` (Record or the Scenes panel is open) it syncs the
@@ -34,7 +35,7 @@ export function useSceneBoard(project: Project | null, active: boolean, edit: (c
       if (alive && next && p && syncScenes(structuredClone(p), next)) await edit({ type: "scenesSync", board: next }).catch(() => {});
     };
     void sync();
-    const off = window.nami.subscribe((e: any) => {
+    const off = onApp((e: any) => {
       if (e.type === "page" && e.projectId === id) void sync();
     });
     return () => {

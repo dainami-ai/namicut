@@ -1,0 +1,57 @@
+/* Clip > Sound: icon button, name, slider, value. Every row shares the same four columns. */
+.sd { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
+.sd-row { display: grid; grid-template-columns: 28px 50px minmax(0, 1fr) 38px; column-gap: 8px; align-items: center; height: 40px; }
+.editor-theme .inspector .sd .sd-ic { position: relative; box-sizing: border-box; width: 28px; height: 28px; min-height: 0 !important; margin: 0; padding: 0 !important; border: 0; border-radius: 7px; background: var(--gray-9); color: var(--gray-19); display: grid; place-items: center; overflow: visible; }
+.editor-theme .inspector .sd .sd-ic.on { color: var(--white); }
+.editor-theme .inspector .sd .sd-ic:hover { background: var(--gray-12); }
+.editor-theme .inspector .sd .sd-ic:disabled { opacity: 1; }
+.editor-theme .inspector .sd .sd-ic .agent-logo { position: absolute; right: -5px; bottom: -5px; width: 14px; height: 14px; padding: 1px; border: none; border-radius: 5px; background: var(--gray-2); }
+.sd-name { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--gray-26); white-space: nowrap; }
+.sd .pc-range { margin: 0 !important; width: 100%; }
+.editor-theme .inspector .sd input.sd-val { box-sizing: border-box; width: 38px; height: 24px; min-height: 0; margin: 0; padding: 0 !important; border: 0; border-radius: 5px; background: transparent; color: var(--white); font-size: 12px; font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
+.editor-theme .inspector .sd input.sd-val:hover, .editor-theme .inspector .sd input.sd-val:focus { background: var(--gray-9); }
+.sd-progress { width: 100%; height: 5px; accent-color: var(--accent); }
+.sd .sd-error { font-size: 12px; color: var(--color-text-2); }
+.sd .sd-ic .agent-logo :is(img,svg) { width: 12px; height: 12px; }
+.editor-theme .inspector .sd .sd-x { justify-self: end; width: 24px; height: 24px; min-height: 0 !important; margin: 0 -5px 0 0; padding: 0 !important; border: 0; border-radius: 6px; background: transparent; color: var(--gray-24); display: grid; place-items: center; }
+.editor-theme .inspector .sd .sd-x:hover { background: var(--gray-10); color: var(--white); }
+.editor-theme .inspector .sd .sd-all { align-self: flex-start; box-sizing: border-box; height: 28px; min-height: 0 !important; width: auto; margin: 8px 0 0; padding: 0 12px !important; border: 0; border-radius: 7px; background: var(--gray-10); color: var(--white); font-size: 12px; font-weight: 600; }
+.editor-theme .inspector .sd .sd-all:hover { background: var(--gray-13); }
+/* CC Captions menu */
+.reader-cc.on { color: var(--accent); }
+.reader-menu.reader-captions .cc { padding: 4px 8px; }
+.cc-row { display: flex; align-items: center; justify-content: space-between; height: 40px; font-size: 13px; color: var(--gray-26); }
+.cc-row b { font-weight: 600; color: var(--white); }
+.editor-theme .reader-menu .cc .cc-sw { position: relative; flex: none; box-sizing: border-box; width: 32px; height: 18px; min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 999px; background: var(--gray-13); transition: background .16s; }
+.editor-theme .reader-menu .cc .cc-sw.on { background: var(--accent); }
+.cc-sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--white); transition: left .12s; }
+.cc-sw.on::after { left: 16px; }
+.cc-seg { display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--gray-6); }
+.editor-theme .reader-menu .cc .cc-seg button { box-sizing: border-box; width: 34px; height: 24px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--gray-24); font-size: 12px; font-weight: 600; display: grid; place-items: center; }
+.editor-theme .reader-menu .cc .cc-seg button[aria-checked="true"] { background: var(--gray-13); color: var(--white); }
+.editor-theme .timeline .track.track-captions { animation: cap-in .2s ease; }
+@keyframes cap-in { from { height: 0; opacity: 0; } }
+/* Talking with no captions: empty, until you point at it. A click fills only that part. */
+.editor-theme .timeline .cap-gap { position: absolute; top: 3px; height: calc(100% - 6px); box-sizing: border-box; min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 5px; background: transparent; color: transparent; display: grid; place-items: center; }
+.editor-theme .timeline .cap-gap:hover, .editor-theme .timeline .cap-gap:focus-visible { background: color-mix(in oklab, var(--timeline-caption) 22%, transparent); color: var(--white); }
+/* Whole video: one line for each part that sounds the same. */
+.sd-parts { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--gray-10); display: flex; flex-direction: column; gap: 2px; }
+.sd-part, .editor-theme .inspector .sd button.sd-part { box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr) 44px 44px; align-items: center; justify-items: end; width: calc(100% + 16px); height: 30px; min-height: 0 !important; margin: 0 -8px; padding: 0 8px !important; border: 0; border-radius: 6px; background: transparent; color: var(--gray-27); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; }
+.sd-part > :first-child { justify-self: start; }
+.sd-part.head { color: var(--gray-21); }
+.sd-part.head b { font-size: 12px; font-weight: 600; color: var(--white); }
+.sd-part.head svg { width: 15px; height: 15px; }
+.editor-theme .inspector .sd button.sd-part:hover { background: var(--gray-9); }
+.editor-theme .inspector .sd button.sd-part.now { background: var(--gray-10); color: var(--white); }
+.sd-part .none { color: var(--gray-22); }
+/* Only while the Sound tab is open: each clip says how much noise is removed. */
+.editor-theme .timeline .nr-num { position: absolute; left: 6px; bottom: 6px; z-index: 3; box-sizing: border-box; height: 18px; padding: 0 6px 0 4px; border-radius: 5px; font-size: 11px; line-height: 18px; font-weight: 600; font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: 3px; pointer-events: none; }
+.cc-row em { font-style: normal; font-weight: 600; color: var(--white); margin-left: 8px; }
+.editor-theme .reader-menu .cc .cc-fill { box-sizing: border-box; width: auto; height: 28px; min-height: 0; margin: 0; padding: 0 12px; border: 0; border-radius: 7px; background: var(--gray-13); color: var(--white); font-size: 12px; font-weight: 600; }
+.editor-theme .reader-menu .cc .cc-fill:hover { background: var(--gray-15); }
+.editor-theme .timeline .timeline-clip .nr-num { background: var(--gray-2) !important; color: var(--white) !important; -webkit-text-fill-color: currentColor; opacity: 1; text-shadow: none; }
+.editor-theme .timeline .timeline-clip .nr-num.none { color: var(--gray-24) !important; }
+.editor-theme .timeline .timeline-clip .nr-num svg { position: static; display: block; flex: none; width: 12px; height: 12px; margin: 0; }
+.sd-part small { display: block; text-align: left; font-size: 11px; color: var(--gray-23); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sd-part > span:first-child { min-width: 0; max-width: 100%; }
+.editor-theme .inspector .sd button.sd-part:has(small) { height: 44px; }

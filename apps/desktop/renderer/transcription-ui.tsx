@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 
 import { chooseModel, speechLanguages, turbo } from "../../../packages/project-core/speech-policy";
+import { onApp } from "./app-events";
 
 export type LocalModel = { id: string; name: string; ready: boolean; mb: number };
 
@@ -98,7 +99,7 @@ export function useTranscriptionState(
     mounted.current = true;
     void refreshModels();
     void refreshPrefs();
-    const unsubscribe = window.nami.subscribe((e: any) => {
+    const unsubscribe = onApp((e: any) => {
       if (!mounted.current) return;
       if (e.type === "transcription") {
         setDownloadProgress(e.progress || null);
@@ -204,8 +205,34 @@ export function useTranscriptionState(
   };
 }
 
+export type SpeechModelMeta = {
+  id: string;
+  label: string;
+  uses: string;
+  accuracy: 1 | 2 | 3 | 4;
+  folded?: boolean;
+};
+
+/** Display order and plain names for local speech models (aligned with transcription.ts catalog). */
+export const SPEECH_MODEL_META: readonly SpeechModelMeta[] = [
+  { id: "small.en", label: "English Balanced", uses: "Whisper Small", accuracy: 3 },
+  { id: "base.en", label: "English Light", uses: "Whisper Base", accuracy: 2, folded: true },
+  { id: "tiny.en", label: "English Quick", uses: "Whisper Tiny", accuracy: 1 },
+  { id: turbo, label: "Multilingual Best", uses: "Whisper Turbo", accuracy: 4 },
+  { id: "small", label: "Multilingual Balanced", uses: "Whisper Small", accuracy: 3, folded: true },
+  { id: "base", label: "Multilingual Light", uses: "Whisper Base", accuracy: 2, folded: true },
+];
+
+const SPEECH_META_BY_ID = new Map(SPEECH_MODEL_META.map((m) => [m.id, m]));
+
+export function speechModelMeta(id: string): SpeechModelMeta | undefined {
+  return SPEECH_META_BY_ID.get(id);
+}
+
 export function modelName(id: string) {
-  if (id === turbo) return "Large v3 Turbo";
+  const known = SPEECH_META_BY_ID.get(id);
+  if (known) return known.label;
+  if (id === turbo) return "Multilingual Best";
   const [size, lang] = id.split(".");
   return size[0].toUpperCase() + size.slice(1) + (lang === "en" ? " English" : " multilingual");
 }

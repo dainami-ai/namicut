@@ -23,6 +23,7 @@ import {
   changeMaterialPrompt, materialPromptSetting, readMaterialMic, writeMaterialMic,
   type MaterialMic, type MaterialPrompt, type PromptSetting,
 } from "./record-material";
+import { onApp } from "./app-events";
 /** Record material: the clips go to Materials (placed at `place` on the Page), never on the timeline. */
 export type RecordMaterialMode = { place?: MaterialTarget; spot?: string; session: string; clips: MaterialClip[] };
 const stored = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -66,7 +67,7 @@ export function RecordingStudio({
     [picking, setPicking] = useState(false),
     [epoch, setEpoch] = useState(0);
   const [stoppedByUser, setStoppedByUser] = useState(false);
-  useEffect(() => window.nami.subscribe((e: any) => {
+  useEffect(() => onApp((e: any) => {
     if (e.type === "capture" && e.event === "stopped" && e.reason === "userStopped") setStoppedByUser(true);
   }), []);
   const [screenOn, setScreenOn] = useState(true);
@@ -223,7 +224,7 @@ export function RecordingStudio({
       if (live) retryCount.current = 0;
       setReady(live);
     };
-    const unsubscribe = window.nami.subscribe((e) => {
+    const unsubscribe = onApp((e) => {
       if (!alive || e.type !== "preview" || e.sessionId !== sessionId) return;
       if (e.event === "preview-stopped" && e.reason === "userStopped") {
         failed = true;

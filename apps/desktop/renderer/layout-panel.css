@@ -575,7 +575,8 @@
   top: 0;
   bottom: 0;
   width: 1px;
-  background: white;
+  background: var(--white);
+  box-shadow: 0 0 0 1px var(--black-a53);
   z-index: 8;
   pointer-events: none;
 }

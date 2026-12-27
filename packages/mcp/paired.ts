@@ -80,7 +80,7 @@ export function scopedTools(access: ToolAccess) {
     }
     switch (TOOL_METHODS[t.name]) {
       case "create": return { ...t, description: "Create and pin a video. Choose a unique requestId for each new video. Retry with the same name and requestId across sessions on this approval. Set width, height and fps afterwards with the canvas command. Does not change the user's screen." };
-      case "state": return { ...t, description: "Read the current timeline." + VIEW + " Use includeHandoff:true for the shared note and its version. For editable IDs and safe settings, send detail with the current revision and clipIds or zero-based captionOffset and gradeOffset. Each page has up to 50 entries. Send demo {action,revision,...} alone for browser preflight, actions, focus, pace and replace plans.",
+      case "state": return { ...t, description: "Read the current timeline and project.sound ranges (clipIds, volume multiplier, muted, denoise percent, agent and advanced processing)." + VIEW + " Use includeHandoff:true for the shared note and its version. For editable IDs and safe settings, send detail with the current revision and clipIds or zero-based captionOffset and gradeOffset. Each page has up to 50 entries. Caption detail includes enabled, wordsPerCaption and gaps. Use editor_edit captions with mode fill (optional range) or regroup (keep gaps). Send demo {action,revision,...} alone for browser preflight, actions, focus, pace and replace plans.",
         inputSchema: schema({ ...t.inputSchema.properties, includeHandoff:{type:"boolean"}, detail: schema({
           revision: number, clipIds: { type: "array", items: string, minItems: 1, maxItems: 8 },
           captionOffset: { ...number, minimum: 0 }, gradeOffset: { ...number, minimum: 0 },

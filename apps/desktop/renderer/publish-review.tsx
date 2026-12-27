@@ -5,6 +5,7 @@ import { type Post, type ReviewPayload } from "../../../packages/project-core/po
 import type { Change } from "../../../packages/project-core/post-queue";
 import { AppIcon } from "./app-logos";
 import { Layer } from "./layer";
+import { onApp } from "./app-events";
 
 /* What the main process tells the screen about a review (no file paths). */
 export type ReviewView = {
@@ -29,7 +30,7 @@ export function usePublishing(projectId: string) {
       void window.nami.call("reviewList").then((r: ReviewView[]) => live && setReviews(r)).catch(() => {});
     };
     load();
-    const off = window.nami.subscribe((e: any) => {
+    const off = onApp((e: any) => {
       if (e.projectId !== projectId) return;
       if (e.type === "posts") load();
       if (e.type === "review") setReviews((list) => [...list.filter((r) => r.id !== e.review.id), e.review].filter((r) => r.status !== "skipped"));

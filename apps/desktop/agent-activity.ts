@@ -1,7 +1,7 @@
 import type { Project } from "../../packages/project-core/index";
 import type { Receipt } from "../../packages/project-core/change-touch";
 
-/** One thing the agent light marks: an object by id, or a span of timeline seconds. */
+/** One thing an agent changed: an object by id, or a span of timeline seconds. */
 export type ActivityTarget = {
   kind: "clip" | "layout" | "zoom" | "motion" | "caption" | "word" | "range";
   id?: string;
@@ -45,24 +45,6 @@ export function changedTargets(receipts: Receipt[], before: Project | null | und
   }
   if (Number.isFinite(start)) out.push({ kind: "range", start, end: Math.max(start, end) });
   return out;
-}
-
-/** What a read tool is looking at, when it targets something: a frame's time, a graphic, a source's clips, a span. */
-export function readingTargets(method: string, args: any, project: Project | null | undefined): ActivityTarget[] {
-  const frame = project ? Math.round(1_000_000 / (project.canvas?.fps || 30)) : 33_333;
-  if ((method === "inspectFrame") && typeof args?.time === "number")
-    return [{ kind: "range", start: args.time, end: args.time + frame }];
-  if (method === "reviewResult" && typeof args?.noteId === "string") {
-    const note = project?.reviews?.find((n) => n.id === args.noteId) as any;
-    const t = note?.current?.time;
-    return typeof t === "number" ? [{ kind: "range", start: t, end: t + frame }] : [];
-  }
-  if (method === "motionSource" && typeof args?.id === "string" && find(project, "motion", args.id)) return [{ kind: "motion", id: args.id }];
-  if (method === "sourceFrames" && typeof args?.assetId === "string")
-    return (project?.clips ?? []).filter((c) => c.assetId === args.assetId).slice(0, 8).map((c) => ({ kind: "clip" as const, id: c.id }));
-  if (typeof args?.start === "number" && typeof args?.end === "number" && args.end > args.start)
-    return [{ kind: "range", start: args.start, end: args.end }];
-  return [];
 }
 
 /** Clips a change touched (for Jump): clip-like targets still on the timeline, and where the change starts. */

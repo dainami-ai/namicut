@@ -265,7 +265,7 @@ const USER_SUMMARIES: Record<string, string> = {
   gradeSave: "Saved a grade",
   gradeApply: "Applied a grade",
   gradeRemove: "Removed a grade",
-  audioApply: "Used processed voice",
+  sound: "Changed sound", audioApply: "Used processed voice",
   lookSave: "Saved a look",
   lookApply: "Applied a look",
 };
@@ -313,18 +313,21 @@ export class ChangedError extends Error {
  * Lets a write made on an older revision through when nothing since then touched the same objects and no ripple
  * since then landed at or before its seconds. Returns the revision to apply on, or throws ChangedError.
  * Called inside the project's write queue, so nothing commits in between.
+ * `own`: revisions the writer had already applied on its side when it made this edit.
  */
-export function rebase(project: Project, receipts: Receipt[], command: Command, revision: number, now = Date.now()): number {
+export function rebase(project: Project, receipts: Receipt[], command: Command, revision: number, now = Date.now(), own?: ReadonlySet<number>): number {
   if (!Number.isInteger(revision) || revision >= project.revision) return revision;
   if (command.type === "graphicStyle") throw new Error("Project changed. Check graphic matches again.");
   if (command.type === "applyWalkthrough") throw new Error("Project changed. Review the walkthrough cues again.");
   const since = receipts.filter((r) => r.revision > revision && r.revision <= project.revision);
   if (since.length !== project.revision - revision || new Set(since.map((r) => r.revision)).size !== since.length)
     throw new Error(`Project changed: expected revision ${revision}, current ${project.revision}. Read it again before editing.`);
+  const others = own ? since.filter((r) => !own.has(r.revision)) : since;
+  if (!others.length) return project.revision;
   const dry = apply(project, command, project.revision);
   if (dry === project) return project.revision;
   const mine = touches(project, dry);
-  const hits = since.flatMap((r) => {
+  const hits = others.flatMap((r) => {
     const c = clash(mine, r.touches);
     return c ? [{ r, c }] : [];
   });

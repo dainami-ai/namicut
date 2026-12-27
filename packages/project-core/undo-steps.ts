@@ -4,7 +4,7 @@ import { duration, type Command, type Project } from "./index";
 export type UndoStep = { label: string; agent?: string };
 
 const NAMES: Record<string, string> = {
-  replaceDemoStep: "Replace demo step", gradeSave: "Save grade", gradeApply: "Apply grade", gradeRemove: "Remove grade", audioApply: "Use processed voice",
+  replaceDemoStep: "Replace demo step", gradeSave: "Save grade", gradeApply: "Apply grade", gradeRemove: "Remove grade", sound: "Change sound", audioApply: "Use processed voice",
   background: "Background", lookSave: "Save look", lookApply: "Apply look",
   split: "Split clip", join: "Join clips", remove: "Delete clip", insert: "Add clip", duplicate: "Duplicate clip",
   speedRamp: "Speed ramp",

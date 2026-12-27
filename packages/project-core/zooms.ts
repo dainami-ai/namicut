@@ -256,7 +256,11 @@ export function zoomStateAt(p: Project, time: number): ZoomState {
   const snap = snapIndex >= 0 ? snaps[snapIndex] : -Infinity;
   const from = Math.max(snap, t - SPRING_MEMORY, 0);
   const spring = SPRINGS[zoomStyleOf(p).follow];
-  const [level, x, y, zoomed] = springTo(from, t, targetAt(from), targetAt, spring);
+  // Nothing new to follow in the spring's memory: it is at rest there. Most of a long video is, on every frame.
+  const start = targetAt(from), first = sampleBefore(times, from + 1e-9);
+  let next = first + 1;
+  while (next < events.length && events[next].t <= t && events[next].v.every((v, j) => v === start[j])) next++;
+  const [level, x, y, zoomed] = next >= events.length || events[next].t > t ? start : springTo(from, t, start, targetAt, spring);
   return { level: Math.max(1, level), x, y, zoomed: Math.min(1, Math.max(0, zoomed)) };
 }
 /** Where the view is heading at `time` (no spring): cheap, for coarse checks like hiding the camera. */

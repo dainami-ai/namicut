@@ -19,6 +19,7 @@ import {
   premiumWallpapers,
   wallpaperFamilies,
 } from "../../../packages/project-core/wallpaper-library";
+import { onApp } from "./app-events";
 export type WallpaperDraft = { url?: string; cancel: () => void };
 export type BackgroundValue = Pick<
   LayoutSegment,
@@ -173,7 +174,7 @@ export function BackgroundPicker({
       if (live) setAvailable(ids);
     }).catch(() => { if (live) setAvailable([]); });
     void refresh();
-    const off = window.nami.subscribe(event => { if (event?.type === "wallpaperStorage") void refresh(); });
+    const off = onApp(event => { if (event?.type === "wallpaperStorage") void refresh(); });
     return () => { live = false; off(); };
   }, [scopeKey, revision, format]);
   useEffect(() => () => cancelWallpaper(), [scopeKey, format]);

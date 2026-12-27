@@ -1,3 +1,4 @@
+import { soundClips } from "./sound";
 import {seconds} from "./index";
 import type {ResolvedAudioClip} from "./audio-envelope";
 import type { Project, Asset, Clip } from "./index";
@@ -25,5 +26,7 @@ export function compositionAudio(p:Project): {assets:Asset[];clips:ResolvedAudio
 }
 export function withCompositionAudio(p:Project):Project {
   const media=compositionAudio(p);
-  return media.clips.length ? {...p,assets:[...p.assets,...media.assets],clips:[...p.clips,...media.clips]} : p;
+  const clips = soundClips(p);
+  if (!media.clips.length) return clips === p.clips ? p : { ...p, clips };
+  return { ...p, assets: [...p.assets, ...media.assets], clips: [...clips, ...media.clips] };
 }

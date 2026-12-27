@@ -44,6 +44,7 @@ import { totalmem } from "node:os";
 import {motionSourceKey} from "../../packages/project-core/index";
 import { EFFECTS, isBuiltIn, effectsGuide } from "../../packages/project-core/effects";
 import { looksGuide } from "../../packages/project-core/looks";
+import { soundParts } from "../../packages/project-core/sound";
 import { AudioProcessing } from "./process-audio";
 import { CutoutService } from "./cutout-service";
 import { parseHTML } from "linkedom";
@@ -103,11 +104,13 @@ declare const __NAMI_VERSION__: string;
 import { readChanges, savedTakeovers } from "../../packages/project-core/change-log";
 import { ChangedError, ago as changeAgo, type ChangeOwner } from "../../packages/project-core/change-touch";
 import { UndoBlocked, ownerAfter, type UndoActor } from "../../packages/project-core/selective-undo";
+import type { WindowEdit } from "../../packages/project-core/store";
+import { isEditId } from "../../packages/project-core/ids";
 import { UndoRefused } from "../../packages/project-core/store";
 /** The user in the app: may undo any change; ⌘Z undoes their own newest. */
 const USER: UndoActor = { kind: "user" };
 const isUser = (o: ChangeOwner) => o.kind === "user";
-import { changedTargets, readingTargets, jumpFocus, type ActivityTarget } from "./agent-activity";
+import { changedTargets, jumpFocus } from "./agent-activity";
 import { saveReviewBatch, saveReview, prepareReviewPacket, checkReviewBrief, readPacket, packetBrief, evidenceImage, importReviewReference, reviewDirectory, writeCapture } from "../../packages/project-core/review-files";
 import {
   backgroundPresets,
@@ -781,7 +784,19 @@ previews.onChange = () => {
   previewEmit = setTimeout(() => { previewEmit = undefined; emit({ type: "previews", previews: previewRows(), paused: previews.isPaused }); }, 250);
 };
 const syncPreviews = () => previews.sync(store.project, store.directory, (id) => store.assetPath(id));
-store.onChange = () => { syncPreviews(); emit({ type: "state", state: state() }); };
+// Send the saved edit with its state. An agent can have more calls in flight by the time a tool returns.
+store.onChange = (receipt) => {
+  const current = state(), owner = receipt?.owner;
+  const made = receipt && current.project ? {
+    projectId: current.project.id, revision: receipt.revision,
+    items: receipt.touches.objects.map((x) => x.id),
+    by: owner?.kind === "agent" ? {
+      id: owner.sessionId ?? owner.client, client: owner.client, name: owner.helper || owner.label || owner.client,
+      color: owner.color ?? 0, named: !!owner.helper || agents.projectSessions(current.project.id).length > 1,
+    } : null,
+  } : undefined;
+  emit({ type: "state", state: current, made });
+};
 agents.onChange = () => emit({ type: "agents", rows: agentRows() });
 /** "Show me in NamiCut": NamiCut sits beside the window an agent's chat is in. */
 // Outside the Mac the system's three window buttons share the header, so it needs their width too.
@@ -1869,6 +1884,7 @@ async function prepareEdit(view: ProjectStore, revision: number, request: EditRe
   };
   let command: Command;
   switch (request?.type) {
+    case "sound": throw Error("Use processAudio mix to change denoise");
     case "demoApply": return applyDemo(current(), request);
     case "trackMask": command = await slots.run(() => trackMask(view, revision, request)); break;
     case "pictureFix": command = await slots.run(() => pictureFix(view, revision, request)); break;
@@ -1883,6 +1899,22 @@ async function prepareEdit(view: ProjectStore, revision: number, request: EditRe
   }
   current();
   return command;
+}
+
+/** An edit the editor window already shows (its id and the unsaved edits before it). Agents never send one. */
+function windowEdit(a: any, agent: boolean, projectId?: string): WindowEdit | undefined {
+  if (agent) return undefined;
+  if (a?.edit === undefined) {
+    if (a?.projectId !== undefined && a.projectId !== projectId) throw new Error("The open project changed.");
+    return undefined;
+  }
+  const { id, after } = a.edit ?? {};
+  if (!isEditId(id) || !Array.isArray(after) || after.length > 200 || !after.every(isEditId)) throw new Error("Invalid edit");
+  return { id, after };
+}
+function openView(projectId: string) {
+  if (!store.sessions.some((s) => s.id === projectId)) throw new Error("That project is closed");
+  return store.view(projectId);
 }
 
 async function dispatch(
@@ -2221,8 +2253,12 @@ async function dispatch(
       });
     }
     case "processAudio": {
-      if (!agent) throw Error("Use the connected agent tool");
-      if (a.action !== "status" && a.action !== "cancel") ensureIdle(store, true);
+      if (a.action !== "status" && a.action !== "cancel") {
+        ensureIdle(store, agent);
+        if (!agent && a.action === "mix" && a.projectId !== store.project?.id) throw Error("Project changed");
+        if (a.action === "mix") return audioProcessing.mix(store, a, ctx.approvalId, agent ? ctx.client || "Agent" : undefined);
+        if (!agent) throw Error("Use the connected agent tool");
+      }
       return audioProcessing.request(store, a, ctx.approvalId);
     }
     case "cutout": {
@@ -3502,7 +3538,7 @@ async function dispatch(
       }
       return {...state(store), ...(agent && a.view !== undefined && store.project ? { view: describeView(store.project, a.view) } : {}), assetRoots: store.root ? await assetRoots(store.root) : [],
         // Agents see the same buckets as Media: Film, Materials (used or not, who added them), app files unlisted.
-        ...(agent && store.project ? { media: await materials.summary(store).catch(() => undefined) } : {})};
+        ...(agent && store.project ? { sound: soundParts(store.project), media: await materials.summary(store).catch(() => undefined) } : {})};
     case "cursorTracks": {
       // Cursor data per screen recording, cleaned once per file version, for the editor to draw.
       const p = store.project;
@@ -3824,8 +3860,11 @@ async function dispatch(
       await dropEmptyDraft(String(a.id || ""));
       return state(store);
     case "edit": {
+      const edit = windowEdit(a, agent, store.project?.id);
+      // The window sends its cuts while it already shows them; one may arrive just after another project opened.
+      if (edit && a.projectId !== store.project?.id) return dispatch("edit", a, agent, { ...ctx, store: openView(a.projectId) });
       ensureIdle(store, agent);
-      const context={projectId:store.project?.id || "",directory:store.directory};
+      const context={projectId:store.project?.id || "",directory:store.directory,edit};
       if(!store.session?.canRebase(a.revision)) throw new Error("Project changed. Read the current revision before editing.");
       if (["reviewSave", "reviewBatch"].includes(a.command?.type))
         throw new Error("Use Save note so evidence files are validated before saving");
@@ -3877,14 +3916,17 @@ async function dispatch(
         return { changeId: session.receipts.find(r => r.revision === saved.revision)?.id };
       return state(store);
     }
-    case "history":
+    case "history": {
+      const edit = windowEdit(a, agent, store.project?.id);
+      if (edit && a.projectId !== store.project?.id) return dispatch("history", a, agent, { ...ctx, store: openView(a.projectId) });
       ensureIdle(store, agent);
       if (!["undo", "redo"].includes(a.direction))
         throw new Error("Invalid history direction");
       // Your own newest change, by receipt: works while agents write in between (no "Project changed").
       if (!store.session) throw new Error("Open a project first");
-      await store.session.undoChanges(undefined, a.direction, USER, store.meta, isUser);
+      await store.session.undoChanges(undefined, a.direction, USER, store.meta, isUser, undefined, edit);
       return state(store);
+    }
     case "import": {
       ensureIdle(store, agent);
       if (agent && a.browser !== undefined) return importDemo(store, a);
@@ -5282,11 +5324,7 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     agents.noteWrite(session, projectId);
     agents.activity(session, "editing", typeof summary === "string" && summary ? summary : "Editing");
   } else if (checking) agents.activity(session, "checking", "Checking frames");
-  // Agent light: what this call reads now, and (after it lands) what its own receipts changed.
-  const lightBefore = writing ? view.project : undefined;
-  const light = (phase: "reading" | "changed", targets: ActivityTarget[], changeIds?: string[]) =>
-    targets.length && emit({ type: "agentActivity", projectId, sessionId: session.id, ...agents.identity(session, projectId), phase, targets, ...(changeIds ? { changeIds } : {}) });
-  light("reading", readingTargets(method, rest, view.project));
+  const projectBefore = writing ? view.project : undefined;
   const run = async () => {
     const result = method === "history"
       ? await agentHistory(view, session, rest)
@@ -5310,8 +5348,7 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     const result = await (request ? agentRequests.remember(request.key, run(), request.signature) : run());
     if (writing && view.project) {
       const ids = new Set(view.session?.changesFor(callId) ?? []);
-      const targets = changedTargets((view.session?.receipts ?? []).filter((r) => ids.has(r.id)), lightBefore, view.project);
-      light("changed", targets, [...ids]);
+      const targets = changedTargets((view.session?.receipts ?? []).filter((r) => ids.has(r.id)), projectBefore, view.project);
       const t = jumpFocus(targets);
       if (t.clipIds.length || t.start >= 0) {
         touched.set(`${projectId}:${view.project.revision}`, t);
@@ -5583,19 +5620,14 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
     };
     verify();
     const method = TOOL_METHODS[name];
-    const light = (phase: "reading" | "changed", targets: ActivityTarget[], changeIds?: string[]) => {
-      if (targets.length) emit({ type: "agentActivity", projectId, sessionId, ...identity, phase, targets, changeIds });
-    };
     if (method === "team") {
       agents.makeTeam(session, a.name, grant.id);
       return { team: agents.teamOf(session), guide: teamGuide };
     }
     if (method === "focus") {
       const focus = agents.focus(session, a, grant.id);
-      light("reading", readingTargets(method, a, s.project));
       return { ...focus, label: identity.label };
     }
-    light("reading", readingTargets(method, a, s.project));
     if (method === "pageRead") {
       const page = await readPage(view.directory);
       return { projectId, version: page.version,
@@ -5616,6 +5648,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
       return { id: p.id, name: p.name, revision: p.revision,
         canvas: { width: p.canvas.width, height: p.canvas.height, fps: p.canvas.fps },
         ...(grant.role === "full" ? {
+          sound: soundParts(p),
           assets: p.assets.map(({ id, name, kind, duration }) => ({ id, name, kind, duration })),
           motions: p.motions.map(({ id, name, duration }) => ({ id, name, duration })),
         } : {}),
@@ -5867,7 +5900,6 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
       const ids = s.changesFor(callId);
       const made = s.receipts.filter(r => ids.includes(r.id));
       const targets = changedTargets(made, before, s.project);
-      light("changed", targets, ids);
       const jump = jumpFocus(targets);
       if (jump.clipIds.length || jump.start >= 0) {
         touched.set(`${projectId}:${s.project.revision}`, jump);
@@ -6282,7 +6314,9 @@ app.whenReady().then(async () => {
       event.sender.startDrag({ file: drags.take(ui.root, args.token), icon: path.join(app.getAppPath(), "build/icon.png") });
       return true;
     }
-    return dispatch(method, args);
+    const work = dispatch(method, args);
+    // The window already shows this edit: quitting waits until it is saved, even while it is still in the queue.
+    return args?.edit ? historyWrites.track(work) : work;
   });
   const testIndex = process.argv.indexOf("--workspace");
   if (testIndex >= 0) {

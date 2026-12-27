@@ -4,6 +4,7 @@ import { PartProgressSection, type PartsController } from "./page-parts";
 import type { MaterialsView, Copy } from "../materials-service";
 import type { PartsView } from "../parts-service";
 import type { IndexStatus } from "../source-indexer";
+import { onApp } from "./app-events";
 
 const media = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
 const call = (method: string, args: any) => window.nami.call(method, args);
@@ -28,7 +29,7 @@ export function useMaterials(projectId: string, revision: number) {
     live.current = projectId;
     setView(null);
     refresh();
-    return window.nami.subscribe((e: any) => {
+    return onApp((e: any) => {
       if (e.type !== "materials" || e.projectId !== projectId) return;
       if (e.index) setView((v) => v && { ...v, items: v.items.map((it) => (it.assetId === e.index.assetId ? { ...it, index: e.index as IndexStatus } : it)) });
       else if (e.copy) setView((v) => v && { ...v, copying: [...v.copying.filter((c) => c.id !== e.copy.id), e.copy as Copy] });
@@ -77,7 +78,7 @@ export function useParts(projectId: string, revision: number) {
     setView(null);
     setError("");
     refresh();
-    return window.nami.subscribe((e: any) => {
+    return onApp((e: any) => {
       if (e.type === "parts" && e.projectId === projectId) refresh();
     });
   }, [projectId, refresh]);

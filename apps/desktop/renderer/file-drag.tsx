@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { DragSource } from "../file-drag";
 import "./file-drag.css";
+import { onApp } from "./app-events";
 
 // Keep the tray outside draggable cards and scrolling panels. The existing card
 // gesture continues to carry only the internal material ID.
@@ -43,7 +44,7 @@ export function FileDrag({ source, className = "" }: { source: DragSource; class
     window.dispatchEvent(new Event("nami:another-drag"));
     setStatus("Preparing file…");
     const key = pending.current = crypto.randomUUID();
-    const off = window.nami.subscribe(e => {
+    const off = onApp(e => {
       if (e.type === "dragProgress" && e.key === key && pending.current === key) setStatus(e.message);
     });
     try {
