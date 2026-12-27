@@ -1509,18 +1509,22 @@ export function captionGaps(p: Project, assetIds?: string[], index?: WordIndex) 
   return gaps;
 }
 
-function generateCaptions(p: Project, input: CueWord[], size: number, include?: (w: CueWord) => boolean): Caption[] {
+function generateCaptions(p: Project, input: CueWord[], size: number, manual: Caption[], include?: (w: CueWord) => boolean): Caption[] {
   const words = captionWords(p, input);
+  const reserved = (start: number, end: number) => manual.some(c => c.start < end && c.start + c.duration > start);
+  const eligible = include ?? ((w: CueWord) => !reserved(w.start, w.end));
   const captions: Caption[] = [];
   const quietByClip = new Map(p.clips.map(c => [c.id, clipQuiet(p, c)]));
   for (let i = 0; i < words.length; ) {
     // Keep excluded words as boundaries so regrouping cannot span a deleted cue.
-    if (include && !include(words[i])) { i++; continue; }
+    if (!eligible(words[i])) { i++; continue; }
     const chunk = [words[i++]];
     while (
       i < words.length &&
       chunk.length < size &&
-      (!include || include(words[i])) &&
+      eligible(words[i]) &&
+      // An entire manual cue can sit in a pause without touching either word.
+      !reserved(chunk.at(-1)!.end, words[i].start) &&
       words[i].start - chunk.at(-1)!.end < 450000 &&
       !quietByClip.get(words[i].clipId)?.some(q =>
         q.start < words[i].start && q.end > chunk.at(-1)!.start) &&
@@ -2044,20 +2048,20 @@ export function apply(
       assert(range === undefined || (mode === "fill" && range && time(range.start) && time(range.end) && range.start < range.end),
         "Use a timeline range to fill a caption gap");
       const coverage = captionCoverage(p);
-      const captions = generateCaptions(p, words, size, mode ? w =>
+      const bindings = transcriptBindings(p);
+      const scope = (command.assetIds ?? (command.assetId ? [command.assetId] : undefined))?.map(id => bindings.get(id) ?? id);
+      const outsideScope = (c: Caption) => scope && c.assetId && !scope.includes(c.assetId);
+      const manual = (p.captions ?? []).filter(c => !c.wordIds && (mode || command.preserveManual || outsideScope(c)));
+      const captions = generateCaptions(p, words, size, manual, mode ? w =>
         (!range || (w.start < range.end && w.end > range.start)) &&
         coverage(w) === (mode === "fill" ? "empty" : "generated") : undefined);
       assert(captions.length || mode === "regroup", mode === "fill" ? "No missing captions here" :
         "Only short word fragments remain. Extend the cut to include speech.");
       p.captionSize = size;
-      const bindings = transcriptBindings(p);
-      const scope = (command.assetIds ?? (command.assetId ? [command.assetId] : undefined))?.map(id => bindings.get(id) ?? id);
       const rebuilt = new Set(captions.map(c => c.clipId));
       const kept = (p.captions || []).filter(c => mode === "fill" || (mode === "regroup" && !rebuilt.has(c.clipId)) ||
-        (scope && c.assetId && !scope.includes(c.assetId)) || ((mode || command.preserveManual) && !c.wordIds));
-      const manual = kept.filter(c => !c.wordIds);
-      p.captions = [...kept, ...captions.filter(c => !manual.some(m =>
-        m.start < c.start + c.duration && m.start + m.duration > c.start))].sort((a,b)=>a.start-b.start);
+        outsideScope(c) || ((mode || command.preserveManual) && !c.wordIds));
+      p.captions = [...kept, ...captions].sort((a,b)=>a.start-b.start);
       p.captionsEnabled = true;
       break;
     }
@@ -2714,10 +2718,9 @@ export function apply(
           const previous = generated.filter(c => c.clipId === clipId);
           const size = Math.max(...previous.map(c => c.wordIds!.length));
           replacements.push(...generateCaptions(p,
-            mappedWords.filter(w => w.clipId === clipId), size));
+            mappedWords.filter(w => w.clipId === clipId), size, manual));
         }
-        p.captions = [...retained, ...replacements.filter(c => !manual.some(m =>
-          m.start < c.start + c.duration && m.start + m.duration > c.start))];
+        p.captions = [...retained, ...replacements];
       }
       for (const cue of p.captions || []) {
         if (cue.assetId !== command.assetId || !cue.wordIds) continue;

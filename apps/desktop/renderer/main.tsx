@@ -1308,6 +1308,7 @@ function App() {
     try {
       setError("");
       const value = await window.nami.call(method, args);
+      if ((method === "history" || method === "edit") && args.projectId && args.projectId !== stateRef.current.project?.id) return null;
       if (value?.state?.project !== undefined) {
         accept(value.state);
       }
@@ -1356,17 +1357,19 @@ function App() {
         return null;
       }
     }
-    if (pending.waiting) await pending.idle();
     const before = stateRef.current.project;
-    const value = await send("edit", { command, revision: before?.revision });
+    if (!before || (pending.waiting && !(await pending.confirmed(before.id, before.revision)))) return null;
+    const value = await send("edit", { command, projectId: before.id, revision: before.revision });
     const after = stateRef.current.project;
-    if (value && before && after?.id === before.id && after.revision === before.revision + 1) pending.remember(before, after);
+    if (value && after?.id === before.id && after.revision === before.revision + 1) pending.remember(before, after);
     return value;
   }
   async function undoRedo(direction: "undo" | "redo") {
     if (pending.history(direction, editView())) { setError(""); return; }
-    if (pending.waiting) await pending.idle();
-    await send("history", { direction, revision: stateRef.current.project?.revision });
+    // An older undo can wait behind a cut. Never redirect it to a newly opened project.
+    const before = stateRef.current.project;
+    if (!before || (pending.waiting && !(await pending.confirmed(before.id, before.revision)))) return;
+    await send("history", { direction, projectId: before.id, revision: before.revision });
   }
   const soundJob = useSoundJob(p?.id, send, (id, revision) => pending.confirmed(id, revision));
   const soundOpen = clipPane === "sound" && clipHasSound && right === "properties" &&

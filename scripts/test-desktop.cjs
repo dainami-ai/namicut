@@ -1012,7 +1012,10 @@ async function exercise(win) {
     project = await edit({ type: "canvas", value: { width: 320, height: 180 } });
     project = await edit({ type: "cutRange", start: 500000, end: 1000000, ripple: true });
     assert.equal(project.clips.length, 2);
-    assert.equal((await call("history", { direction: "undo" })).project.clips.length, 1);
+    // An undo intended for a different project must leave this cut alone.
+    await assert.rejects(call("history", { projectId: "another-project", direction: "undo" }), /open project changed/);
+    assert.equal((await call("state")).project.revision, project.revision);
+    assert.equal((await call("history", { projectId: project.id, direction: "undo" })).project.clips.length, 1);
     ({ project } = await call("history", { direction: "redo" }));
   }
   await checkManualConnection(call, project);

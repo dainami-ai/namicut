@@ -1902,8 +1902,12 @@ async function prepareEdit(view: ProjectStore, revision: number, request: EditRe
 }
 
 /** An edit the editor window already shows (its id and the unsaved edits before it). Agents never send one. */
-function windowEdit(a: any, agent: boolean): WindowEdit | undefined {
-  if (agent || a?.edit === undefined) return undefined;
+function windowEdit(a: any, agent: boolean, projectId?: string): WindowEdit | undefined {
+  if (agent) return undefined;
+  if (a?.edit === undefined) {
+    if (a?.projectId !== undefined && a.projectId !== projectId) throw new Error("The open project changed.");
+    return undefined;
+  }
   const { id, after } = a.edit ?? {};
   if (!isEditId(id) || !Array.isArray(after) || after.length > 200 || !after.every(isEditId)) throw new Error("Invalid edit");
   return { id, after };
@@ -3856,7 +3860,7 @@ async function dispatch(
       await dropEmptyDraft(String(a.id || ""));
       return state(store);
     case "edit": {
-      const edit = windowEdit(a, agent);
+      const edit = windowEdit(a, agent, store.project?.id);
       // The window sends its cuts while it already shows them; one may arrive just after another project opened.
       if (edit && a.projectId !== store.project?.id) return dispatch("edit", a, agent, { ...ctx, store: openView(a.projectId) });
       ensureIdle(store, agent);
@@ -3913,7 +3917,7 @@ async function dispatch(
       return state(store);
     }
     case "history": {
-      const edit = windowEdit(a, agent);
+      const edit = windowEdit(a, agent, store.project?.id);
       if (edit && a.projectId !== store.project?.id) return dispatch("history", a, agent, { ...ctx, store: openView(a.projectId) });
       ensureIdle(store, agent);
       if (!["undo", "redo"].includes(a.direction))

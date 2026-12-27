@@ -55,6 +55,25 @@ test("regroup leaves deleted words empty, and filling one gap keeps its neighbou
   assert.throws(() => edit(p, { type: "captions", mode: "fill", range: { start: 10, end: 0 } }), /range/);
 });
 
+test("a manual caption inside a pause splits regrouped and filled captions without losing words", () => {
+  let p = speech();
+  const manual = p.captions!.at(-1)!;
+  p = edit(p, { type: "caption", id: manual.id, value: { text: "Pause", start: 215000, duration: 30000 } });
+  const expected = p.transcript.map(w => w.id);
+  const generated = () => p.captions!.flatMap(c => c.wordIds ?? []);
+  for (const size of [3, 5]) {
+    p = edit(p, { type: "captions", mode: "regroup", wordsPerCaption: size });
+    assert.deepEqual(generated(), expected.slice(0, -1));
+  }
+  for (const cue of p.captions!.filter(c => c.wordIds))
+    p = edit(p, { type: "removeCaption", id: cue.id });
+  p = edit(p, { type: "captions", mode: "fill" });
+  assert.deepEqual(generated(), expected);
+  assert.equal(p.captions![1].text, "Pause");
+  assert.equal(p.captions![0].duration, 210000);
+  assert.equal(p.captions![2].start, 250000);
+});
+
 test("a repeated recording has its own gaps even when word IDs are identical", () => {
   let p = speech();
   p = edit(p, { type: "insert", assetId: "camera", trackId: p.clips[0].trackId, start: ticks(4) });

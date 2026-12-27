@@ -6,7 +6,8 @@ import { SPEECH_MODEL_META, modelName, type useTranscriptionState } from "./tran
 import type { ModelInfo } from "../local-models";
 import type { WallpaperUsage } from "../wallpaper-storage";
 import { tidyPath, useHomeDir } from "./workspace-step";
-import { ConnectAgents, type AgentRow } from "./agents-ui";
+import type { AgentRow } from "./agents-ui";
+import { ConnectAgents } from "./agent-settings";
 import { PostingSettings } from "./publishing-settings";
 import { onApp } from "./app-events";
 import { BrandGlyph, SettingsIcon, type SettingsIconName } from "./settings-icons";
