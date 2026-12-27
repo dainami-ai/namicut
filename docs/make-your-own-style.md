@@ -47,7 +47,7 @@ npm run check:style -- /path/to/your-style
 
 It names each part that is missing. Three mistakes are easy to make:
 
-- **A picture that shows in the browser but not in NamiCut.** Every file a scene uses must be in its `files` list.
+- **A picture that shows in the browser but not in NamiCut.** Every file a scene uses must be in its `files` list. Write each picture's name out in full in the scene, like `images/bike.webp`. A name put together while the scene runs is not found.
 - **A scene called `menu`, `kit` or `sounds`.** The folder already uses those file names. Choose another.
 - **A field with the same name as a colour.** The app turns every field into a CSS name. A text field called `line` wipes out a colour called `--line`.
 
