@@ -45,16 +45,17 @@ function windowsFiles({ gh, repo, head, version, dir }) {
       `Run: gh workflow run ${WORKFLOW} --repo ${repo} --ref main`);
   }
   const run = String(passed.databaseId);
-  const kept = path.join(dir, run);
-  // The real release reuses what the dry run fetched. It is checked again either way.
+  // Only the CI copy has been verified by the signing and installation jobs.
+  fs.mkdirSync(dir, { recursive: true });
+  const fresh = fs.mkdtempSync(path.join(dir, `${run}-`));
   try {
-    return { run, files: checkWindowsFiles(kept, version) };
-  } catch {
-    fs.rmSync(dir, { recursive: true, force: true });
+    const got = gh(["run", "download", run, "--repo", repo, "--name", "private-windows-x64", "--dir", fresh]);
+    if (got.status !== 0) throw Error("the Windows build could not be downloaded. GitHub keeps it for one day; run the build again");
+    return { run, files: checkWindowsFiles(fresh, version), dir: fresh };
+  } catch (error) {
+    fs.rmSync(fresh, { recursive: true, force: true });
+    throw error;
   }
-  const got = gh(["run", "download", run, "--repo", repo, "--name", "private-windows-x64", "--dir", kept]);
-  if (got.status !== 0) throw Error("the Windows build could not be downloaded. GitHub keeps it for one day; run the build again");
-  return { run, files: checkWindowsFiles(kept, version) };
 }
 
 module.exports = { windowsFiles, checkWindowsFiles, hasSignature };

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -41,7 +41,7 @@ test("a Windows release needs the right version, an unchanged signed installer a
   for (const without of [setup, `${setup}.blockmap`, "latest.yml"]) assert.throws(check(`no-${without}`, { without }), /has no/);
 });
 
-test("a Windows release uses only a passed build of the same commit, and downloads it once", t => {
+test("a Windows release always downloads a fresh copy of a passed build of the same commit", t => {
   const dir = path.join(temp(t), "windows-signed");
   let runs: object[] = [], downloads: string[] = [];
   const gh = (args: string[]) => {
@@ -61,11 +61,13 @@ test("a Windows release uses only a passed build of the same commit, and downloa
   assert.throws(find, /still running/);
   assert.deepEqual(downloads, []);
   runs = [run(4, "abc", "success"), run(2, "abc", "failure")];
-  assert.equal(find().run, "4");
-  assert.ok(find().files.every((file: string) => existsSync(file)));
-  assert.deepEqual(downloads, ["4"]);
-  // A damaged copy is fetched again.
-  rmSync(path.join(dir, "4", "latest.yml"));
-  find();
+  const previous = find();
+  assert.equal(previous.run, "4");
+  assert.ok(previous.files.every((file: string) => existsSync(file)));
+  // Even an apparently valid local set can contain a file the CI never produced.
+  writeFileSync(previous.files[1], "replaced map");
+  const fresh = find();
   assert.deepEqual(downloads, ["4", "4"]);
+  assert.notEqual(fresh.dir, previous.dir);
+  assert.equal(readFileSync(fresh.files[1], "utf8"), "map");
 });

@@ -70,6 +70,7 @@ const windowsDir = path.join(release, "windows-signed");
 let windows = null;
 if (!macOnly) try {
   windows = windowsFiles({ gh: (list) => run("gh", list), repo, head, version, dir: windowsDir });
+  process.once("exit", () => fs.rmSync(windows.dir, { recursive: true, force: true }));
   files.push(...windows.files);
 } catch (error) {
   fail(`${error.message}. To release only the Mac app, add --mac-only.`);
@@ -98,5 +99,4 @@ const result =
     ? run("gh", ["release", "upload", tag, ...files, "--repo", repo], { stdio: "inherit" })
     : run("gh", ["release", "create", tag, ...files, "--repo", repo, "--title", `NamiCut ${version} — ${title}`, "--target", head, ...notes], { stdio: "inherit" });
 if (result.status !== 0) fail("gh could not upload the release.");
-if (windows) fs.rmSync(windowsDir, { recursive: true, force: true });
 console.log(`Published ${tag} to ${repo}. NamiCut apps will find it on their next check.`);
