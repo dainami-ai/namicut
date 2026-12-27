@@ -1,3 +1,5 @@
+import { promises as fs } from "node:fs";
+import path from "node:path";
 import { spawn } from "node:child_process";
 import { SpeechEnergy, merged, subtractQuiet, type SpeechAnalysis } from "../../packages/project-core/speech";
 
@@ -5,7 +7,7 @@ import { SpeechEnergy, merged, subtractQuiet, type SpeechAnalysis } from "../../
 export function decodeSpeechBoundaries(file:string, ffmpeg:string, signal?:AbortSignal):Promise<SpeechAnalysis> {
   return new Promise((resolve,reject)=>{
     const energy=new SpeechEnergy();
-    const child=spawn(ffmpeg,["-v","error","-i",file,"-map","0:a:0","-vn","-ar","16000","-ac","1","-f","s16le","pipe:1"],{signal});
+    const child=spawn(ffmpeg,["-v","error","-i",file,"-map","0:a:0","-vn","-ar","16000","-ac","1","-f","s16le","pipe:1"],{ windowsHide: true, signal});
     let carry: number|undefined, errors="";
     child.stdout.on("data",(data:Buffer)=>{
       let offset=0;
@@ -29,14 +31,29 @@ export function decodeSpeechBoundaries(file:string, ffmpeg:string, signal?:Abort
 
 /** Local speech classification tolerates the background noise that defeats a
  * simple volume gate. CLI segment values are centiseconds (whisper.cpp 1.8.6). */
+type SpeechFiles = { wav: string; out: string; model: string; vad: string };
+/**
+ * Whisper on Windows can't open a path with letters like é or 陈 (a user name often has them). Run it inside the working
+ * folder with short names there: two folder links that need no admin rights and go away with the folder.
+ */
+export async function plainNames(dir: string, files: SpeechFiles, windows = process.platform === "win32"): Promise<SpeechFiles & { cwd?: string }> {
+  if (!windows || Object.values(files).every(f => /^[\x20-\x7e]*$/.test(f))) return files;
+  try {
+    await fs.symlink(path.dirname(files.model), path.join(dir, "model"), "junction");
+    await fs.symlink(path.dirname(files.vad), path.join(dir, "vad"), "junction");
+  } catch { return files; }
+  return { cwd: dir, wav: path.relative(dir, files.wav), out: path.relative(dir, files.out),
+    model: path.join("model", path.basename(files.model)), vad: path.join("vad", path.basename(files.vad)) };
+}
+
 export async function detectSpeech(
-  wav: string, ffmpeg: string, executable: string, model: string, signal: AbortSignal, durationUs?: number,
+  wav: string, ffmpeg: string, executable: string, model: string, signal: AbortSignal, durationUs?: number, cwd?: string,
 ): Promise<SpeechAnalysis> {
-  const duration = durationUs ?? (await decodeSpeechBoundaries(wav, ffmpeg, signal)).duration;
+  const duration = durationUs ?? (await decodeSpeechBoundaries(cwd ? path.resolve(cwd, wav) : wav, ffmpeg, signal)).duration;
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(executable, ["-f", wav, "-vm", model,
       "--vad-min-speech-duration-ms", "80", "--vad-min-silence-duration-ms", "200",
-      "--vad-speech-pad-ms", "30"], { signal });
+      "--vad-speech-pad-ms", "30"], { windowsHide: true, signal, cwd });
     let out = "", err = "";
     child.stdout.on("data", d => { out += d; if (out.length > 5_000_000) child.kill(); });
     child.stderr.on("data", d => { err = (err + d).slice(-3000); });

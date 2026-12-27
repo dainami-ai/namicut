@@ -1,3 +1,5 @@
+import { inside, moveFile, moveFileChecked, samePath } from "./files";
+import { words } from "./platform-words";
 import { importBrowserTake, type BrowserTakeRequest } from "./browser-import";
 import { finishPlacement, type PartsFile } from "./parts";
 import { checkOperation, operationScope } from "./operation-scope";
@@ -21,7 +23,7 @@ import { hasMedia, postFacts, readTimelineEdited } from "./project-stage";
 import { PendingHistory, prepareChange, finishChange, recoverChange, markTakeover, readChangeValues, readChanges, recordTakeover, savedReceipts, savedTakeovers } from "./change-log";
 import { RECEIPT_LIMIT, changeSummary, newChangeId, rebase, touchedValues, touches, type ChangeOwner, type Receipt } from "./change-touch";
 import { UndoBlocked, ownerAfter, takeBack, undoRight, type ChangeValues, type Takeover, type UndoActor } from "./selective-undo";
-import { constants, promises as fs, linkSync, renameSync, unlinkSync } from "node:fs";
+import { constants, promises as fs, linkSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -55,10 +57,7 @@ export async function atomic(file: string, data: unknown, beforeReplace?: () => 
     await h.close();
   }
   try {
-    if (beforeReplace) {
-      beforeReplace();
-      renameSync(tmp, file);
-    } else await fs.rename(tmp, file);
+    await (beforeReplace ? moveFileChecked(tmp, file, beforeReplace) : moveFile(tmp, file));
   } catch (error) {
     await fs.rm(tmp, { force: true }).catch(() => {});
     throw error;
@@ -68,7 +67,7 @@ export async function atomic(file: string, data: unknown, beforeReplace?: () => 
 export async function publishNewDirectory(stage: string, target: string) {
   // Windows refuses to rename a directory onto even an empty directory.
   // POSIX can replace an empty one, so first reserve the name exclusively.
-  if (process.platform === "win32") return fs.rename(stage, target);
+  if (process.platform === "win32") return moveFile(stage, target);
   await fs.mkdir(target);
   try {
     await fs.rename(stage, target);
@@ -88,9 +87,20 @@ export function saveDocument(file: string, data: unknown) {
 export function projectRelative(root: string, file: string) {
   return path.relative(root, file).split(path.sep).join("/");
 }
+/**
+ * Windows signs in to a server as soon as a \\server\share path is touched, so a project from someone else must not name
+ * one. Call this before any other use of the path: network paths pass only on a share the user already works on.
+ */
+export function refuseOtherServers(file: string, roots: string[], p: Pick<typeof path, "resolve" | "parse"> = path) {
+  const drive = (value: string) => p.parse(p.resolve(value)).root.toLowerCase();
+  const own = drive(file);
+  if (own.startsWith("\\\\") && !roots.some((root) => drive(root) === own))
+    throw new Error("Path is outside the selected workspace");
+}
 export async function confined(root: string, file: string) {
+  refuseOtherServers(file, [root]);
   const [r, f] = await Promise.all([fs.realpath(root), fs.realpath(file)]);
-  if (f !== r && !f.startsWith(r + path.sep))
+  if (!inside(r, f))
     throw new Error("Path is outside the selected workspace");
   return f;
 }
@@ -103,7 +113,7 @@ export async function projectCacheDirectory(directory: string, create = false) {
     if (e.code === "ENOENT") return null;
     throw e;
   });
-  return info?.isDirectory() && (await fs.realpath(cache)) === cache ? cache : null;
+  return info?.isDirectory() && samePath(await fs.realpath(cache), cache) ? cache : null;
 }
 /**
  * Like `confined`, for an export snapshot folder: a big source file on another drive (a cloud folder) is pointed to by a
@@ -141,6 +151,7 @@ export function run(
       return;
     }
     const child = spawn(executable, args, {
+      windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let out = "",
@@ -180,7 +191,8 @@ export function run(
       options.signal?.removeEventListener("abort", abort);
       reject(e);
     });
-    child.on("exit", (code) => {
+    // Not "exit": the last of the output can still be on its way then, and a slow first start loses all of it.
+    child.on("close", (code) => {
       clearTimeout(timer);
       clearTimeout(escalation);
       options.signal?.removeEventListener("abort", abort);
@@ -209,7 +221,7 @@ export async function copyInto(from: string, to: string, total: number, onCopy?:
   }
   try {
     await fs.copyFile(from, part, fs.constants.COPYFILE_EXCL);
-    await fs.rename(part, to);
+    await moveFile(part, to);
     onCopy?.(total, total);
   } catch (e) {
     await fs.rm(part, { force: true });
@@ -454,7 +466,7 @@ export class ProjectSession {
       const r = byId.get(id);
       if (!r) throw new Error(`Unknown change ${id} on this video (or older than the last ${RECEIPT_LIMIT} changes).`);
       if (r.action) throw new Error(`${id} is itself an ${r.action}. Undo or redo the original change instead.`);
-      if (r.revision <= this.wall) throw new Error(`"${r.summary}" came before Clean up, which moved files to the Trash, so it can't be ${action === "undo" ? "undone" : "redone"}.`);
+      if (r.revision <= this.wall) throw new Error(`"${r.summary}" came before Clean up, which moved files to the ${words.trash}, so it can't be ${action === "undo" ? "undone" : "redone"}.`);
       const denied = undoRight(actor, this.ownerOf(r));
       if (denied) throw new UndoRefused(denied);
       if (action === "undo" && this.undoneBy.has(id)) throw new Error(`"${r.summary}" is already undone. Use redo to put it back.`);
@@ -1025,7 +1037,7 @@ export class ProjectStore {
           .then(data=>JSON.parse(data)).catch(()=>null);
         if (pending?.id===id && pending.relative===relative) {
           if (pending.confirmed===true && !directoryFound) return;
-          e=Error("Move interrupted. Reconnect the drive and check the original folder and system Trash.");
+          e=Error(`Move interrupted. Reconnect the drive and check the original folder and ${words.trash === "Trash" ? "system Trash" : words.trash}.`);
         }
         if (dismissed[id] === relative) return;
         const missingFolder = !directoryFound && (e as NodeJS.ErrnoException).code === "ENOENT";
@@ -1107,8 +1119,7 @@ export class ProjectStore {
         const stage = path.join(d, ".pending-" + p.id);
         await saveDocument(stage, p);
         await reserve(p.id, fingerprint(Buffer.from(JSON.stringify(p, null, 2))));
-        checkOperation();
-        renameSync(stage, target);
+        await moveFileChecked(stage, target, checkOperation);
       } else {
         checkOperation();
         await saveDocument(target, p);
@@ -1151,8 +1162,9 @@ export class ProjectStore {
         throw new Error("Project identity differs from its registry");
       const root = await fs.realpath(d);
       const check = async (file: string) => {
+        refuseOtherServers(file, [d, root]);
         const actual = await fs.realpath(file);
-        if (actual !== root && !actual.startsWith(root + path.sep))
+        if (!inside(root, actual))
           throw new Error("Path is outside the selected workspace");
       };
       const checkAsset = async (a: Asset) => {

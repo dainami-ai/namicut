@@ -1,3 +1,4 @@
+import { profileFolder } from "./profile";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { savePictures } from "./cli-pictures";
@@ -33,7 +34,7 @@ Set NAMICUT_CLIENT=<app name> (e.g. Codex) to show that name in NamiCut instead 
 function connectionFile() {
   const i = process.argv.indexOf("--connection");
   if (i >= 0 && process.argv[i + 1]) return process.argv[i + 1];
-  const profile = process.env.NAMI_USER_DATA || path.join(os.homedir(), "Library", "Application Support", "Nami Editor");
+  const profile = process.env.NAMI_USER_DATA || profileFolder();
   return path.join(profile, "mcp-connection.json");
 }
 

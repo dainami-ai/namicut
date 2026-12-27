@@ -1,3 +1,4 @@
+import { moveFile } from "../../packages/project-core/files";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -33,7 +34,7 @@ export async function writeCutoutFile(file: string, write: (part: string) => Pro
     await handle.close();
     await write(part);
     if (!(await fs.stat(part)).size) throw new Error("Empty cut-out file");
-    await fs.rename(part, file);
+    await moveFile(part, file);
     published = true;
   }, async () => {
     if (!published) await fs.rm(part, { force: true });
@@ -82,10 +83,10 @@ export async function runCutoutPipes(
     })));
   }
   try {
-    const decoder = spawn(ffmpeg, decode, { stdio: ["ignore", "pipe", "pipe"] });
+    const decoder = spawn(ffmpeg, decode, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     watch(decoder);
     decoder.stdout.on("error", stop);
-    const encoder = spawn(ffmpeg, encode, { stdio: ["pipe", "ignore", "pipe"] });
+    const encoder = spawn(ffmpeg, encode, { windowsHide: true, stdio: ["pipe", "ignore", "pipe"] });
     watch(encoder);
     encoder.stdin.on("error", stop);
     encoder.stdin.on("close", () => {

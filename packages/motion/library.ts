@@ -3,6 +3,7 @@ import path from "node:path";
 import { Motion, ticks, uid } from "../project-core/index";
 import { loadGraphic, readGraphic } from "./portable-graphic";
 import { atomic, confined, publishNewDirectory } from "../project-core/store";
+import { samePath } from "../project-core/files";
 import { connectRoot, libraryRoots } from "./catalogue";
 export type LibraryTemplate = {
   id: string;
@@ -180,7 +181,7 @@ export async function readLibraries(root: string) {
   try {
     return await Promise.all((await libraryRoots(root)).filter(r => !r.hidden).map(async r => {
       try {
-        if (await fs.realpath(r.path) !== r.path) throw new Error("Folder changed");
+        if (!samePath(await fs.realpath(r.path), r.path)) throw new Error("Folder changed");
         return await scanLibrary(r.path);
       } catch { return {path:r.path, templates:[], guides:[], issue:"Folder unavailable. Locate it in My Library."}; }
     }));

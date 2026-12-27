@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { operationScope } from "./operation-scope";
 import type { ProjectSession, ChangeMeta } from "./store";
+import { samePath } from "./files";
 
 export type CaptureStatus = {
   id: string;
@@ -107,7 +108,7 @@ export class BrowserCaptureQueue {
           registering = true;
           try {
             const file = await fs.realpath(take.file);
-            if (path.dirname(file) !== (await fs.realpath(directory)))
+            if (!samePath(path.dirname(file), await fs.realpath(directory)))
               throw new Error("Use this recording's own output");
             const stat = await fs.stat(file);
             if (!stat.isFile() || stat.nlink !== 1) throw new Error("Use a private recording file");

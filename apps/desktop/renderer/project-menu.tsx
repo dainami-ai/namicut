@@ -1,3 +1,4 @@
+import { words } from "../../../packages/project-core/platform-words";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useDialogFocus } from "./dialog-focus";
@@ -120,7 +121,7 @@ export function ProjectMenu({
         </button>
       )}
       <button role="menuitem" disabled={busy} onClick={act(() => void send("projectAction", { type: "reveal", id: project.id }))}>
-        <ActionIcon name="folder" /><span>Show in Finder</span>
+        <ActionIcon name="folder" /><span>Show in {words.files}</span>
       </button>
       {!archived && <button role="menuitem" disabled={off} onClick={act(()=>{window.dispatchEvent(new CustomEvent("namicut-share",{detail:{id:project.id,name:project.name}}))})}>
         <ActionIcon name="share"/><span>Share with agents</span>
@@ -134,7 +135,7 @@ export function ProjectMenu({
       )}
       <span className="project-menu-tip" title={project.blocked || undefined}>
         <button role="menuitem" className="danger" disabled={off || !!project.blocked} onClick={act(onTrash)}>
-          <ActionIcon name="trash" /><span>Move to Trash…</span>
+          <ActionIcon name="trash" /><span>Move to {words.trash}…</span>
         </button>
       </span>
       </>)}
@@ -155,12 +156,12 @@ export function TrashDialog({ name, onCancel, onConfirm }: { name: string; onCan
     <div className="modal-backdrop trash-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget && !working) onCancel(); }}>
       <section ref={dialog} className="modal trash-dialog" role="alertdialog" aria-modal="true" aria-labelledby="trash-title"
         onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape" && !working) onCancel(); }}>
-        <h2 id="trash-title">Move “{name}” to {bin ? "NamiCut Bin" : "Trash"}?</h2>
+        <h2 id="trash-title">Move “{name}” to {bin ? "NamiCut Bin" : words.trash}?</h2>
         {retry && <p role="alert">{failure}</p>}
         {bin ? <>
           <p role="alert">{failure}</p>
           <p>NamiCut Bin hides this project from your workspace. Files stay on the drive and still use storage. Restore from Bin on Home.</p>
-        </> : !retry && <p>Move the project folder, recordings and exports to the system Trash.</p>}
+        </> : !retry && <p>Move the project folder, recordings and exports to the {words.trash === "Trash" ? "system Trash" : words.trash}.</p>}
         <div className="trash-actions">
           <button disabled={working} onClick={onCancel}>Cancel</button>
           <button className="danger" disabled={working} onClick={async () => {
@@ -168,7 +169,7 @@ export function TrashDialog({ name, onCancel, onConfirm }: { name: string; onCan
             try { await onConfirm(bin); }
             catch (e) { setFailure(String((e as Error).message || e).replace(/^Error invoking remote method .*?: Error: /,"")); }
             finally { setWorking(false); }
-          }}>{bin ? "Move to NamiCut Bin" : "Move to Trash"}</button>
+          }}>{bin ? "Move to NamiCut Bin" : `Move to ${words.trash}`}</button>
         </div>
       </section>
     </div>

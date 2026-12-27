@@ -1,3 +1,4 @@
+import { words } from "../../../packages/project-core/platform-words";
 import { FileDrag } from "./file-drag";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -120,7 +121,7 @@ function CleanUp({ run, onClose }: { run: (m: string, a?: any) => Promise<any>; 
       {!!rows.length && <button className="primary" disabled={working} onClick={async () => {
         setWorking(true);
         try { await run("cleanup"); onClose(); } catch (e) { setError(String(e).replace(/^Error: (Error invoking remote method 'nami:call': )?(Error: )?/, "")); setWorking(false); }
-      }}>{working ? "Moving…" : "Move to Trash"}</button>}
+      }}>{working ? "Moving…" : `Move to ${words.trash}`}</button>}
     </>}>
       <div className="mat-clean">
         {!plan && !error && <div className="mat-clean-row"><span>Looking…</span></div>}
@@ -205,7 +206,7 @@ function Card({ projectId, item, where, run, onAdd, onPreview, onDetails }: {
           {where === "edit" && onAdd && item.pair && <button role="menuitem" disabled={item.missing} onClick={() => onAdd(item, true)}>Add screen and camera</button>}
           <button role="menuitem" onClick={() => setRenaming(true)}>Rename</button>
           <hr />
-          <button role="menuitem" disabled={item.missing} onClick={() => void run("fileAction", { assetId: item.assetId })}>Show in Finder</button>
+          <button role="menuitem" disabled={item.missing} onClick={() => void run("fileAction", { assetId: item.assetId })}>Show in {words.files}</button>
           <button role="menuitem" onClick={() => onDetails(item)}>Details…</button>
           {item.index?.state === "failed" && <button role="menuitem" onClick={() => void run("materialsRetry", { assetId: item.assetId })}>Index again</button>}
           <hr />

@@ -1,3 +1,4 @@
+import { words } from "../../../packages/project-core/platform-words";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { DeliveryManifest, ExportRecord } from "../../../packages/project-core/delivery";
 import { PAGE_APPS, blockText, type Block, type Page, type PageApp, type PageOp } from "../../../packages/project-core/page";
@@ -159,7 +160,7 @@ function ExportRow({ choices, chosen, busy, canExport, onPick, onExport, onMarkF
       {deleting && (
         <Dialog label={`Delete ${deleting.c.name}`} className="post-confirm" onClose={() => setDeleting(null)}>
           <h2>{deleting.why ? `Can't delete ${deleting.c.name}` : `Delete ${deleting.c.name}?`}</h2>
-          <p>{deleting.why ?? `${choiceText(deleting.c)} moves to the Trash.`}</p>
+          <p>{deleting.why ?? `${choiceText(deleting.c)} moves to the ${words.trash}.`}</p>
           <footer>
             {deleting.why ? <button className="post-button" onClick={() => setDeleting(null)}>OK</button> : (
               <>

@@ -1,5 +1,6 @@
 // Stage only verified x64 inputs in a generated directory. No signing or publishing.
 import { execFileSync } from "node:child_process";
+import { copyRuntime } from "./windows-runtime.cjs";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -22,7 +23,14 @@ async function verify(file, sha) {
   if (hash.digest("hex") !== sha) throw Error("Checksum mismatch for " + path.basename(file));
 }
 async function download(url, file, sha) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(180000) });
+  let response;
+  // The download sites sometimes answer "busy" (5xx) for a moment.
+  for (let tries = 1; ; tries++) {
+    response = await fetch(url, { signal: AbortSignal.timeout(180000) });
+    if (response.status < 500 || tries === 4) break;
+    await response.body?.cancel();
+    await new Promise(done => setTimeout(done, tries * 3000));
+  }
   if (!response.ok || !response.body) throw Error(`Download failed for ${url} (${response.status})`);
   await pipeline(response.body, createWriteStream(file, { flags: "wx" }));
   await verify(file, sha);
@@ -56,6 +64,10 @@ try {
   await verify(path.join(models, vad), "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987");
   await copyFile(path.join(models, vad), path.join(speech, vad));
   await copyFile(path.join(models, "LICENSE"), path.join(speech, "SILERO-LICENSE.txt"));
+
+  // A new PC may not have Microsoft's C++ files. Speech and cut-outs each need them in their own folder.
+  await copyRuntime(speech);
+  await copyRuntime(path.join(output, "cpp-runtime"));
 
   // Match the managed chrome-headless-shell revision in @hyperframes/engine.
   const browser = path.join(output, "export-browser");

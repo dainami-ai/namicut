@@ -190,6 +190,7 @@ export class FrameService {
       await fs.writeFile(requestFile, JSON.stringify(request));
       return await new Promise<{ type: string; error?: string; result?: any }>((resolve, reject) => {
         const child = spawn(this.executable, [this.workerPath, "--namicut-frame-worker", requestFile], {
+          windowsHide: true,
           env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NAMI_EXPORT_RESOURCES: this.resources },
           stdio: ["ignore", "pipe", "pipe"],
         });

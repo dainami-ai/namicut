@@ -296,6 +296,12 @@ test("Ctrl+A selects and Ctrl+S splits from anywhere; Cmd+A and ⌘B are not too
   assert.equal(timelineToolShortcut({ ...key, key: "b", ctrlKey: false, metaKey: true }), null);
   assert.equal(timelineToolShortcut({ ...key, key: "s", shiftKey: true }), null);
   assert.equal(timelineToolShortcut({ ...key, key: "s", ctrlKey: false }), null);
+  // Windows: Ctrl+A and Ctrl+S mean Select all and Save there, so they never pick a tool.
+  assert.equal(timelineToolShortcut(key, false), null);
+  assert.equal(timelineToolShortcut({ ...key, key: "s" }, false), null);
+  assert.equal(timelineToolShortcut({ ...key, key: "v", ctrlKey: false }, false), "select");
+  assert.equal(timelineToolShortcut({ ...key, key: "b", ctrlKey: false }, false), "blade");
+  assert.equal(timelineToolShortcut({ ...key, key: "b" }, false), null);
 });
 
 test("applying a saved style resets background intent in one revision", () => {

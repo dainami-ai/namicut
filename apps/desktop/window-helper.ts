@@ -22,7 +22,7 @@ export class WindowHelper {
 
   private start() {
     if (this.child) return this.child;
-    const child = spawn(this.executable, [], { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(this.executable, [], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
       this.buffer += chunk;

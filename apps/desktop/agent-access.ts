@@ -61,7 +61,12 @@ export function connector(
 const quote = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'";
 
 /** Text the user runs or pastes themselves. */
-export function setupText(client: string, c: Connector) {
+export function setupText(client: string, c: Connector, windows = process.platform === "win32") {
+  if (windows && (client === "claude" || client === "codex")) {
+    // Double quotes work in Command Prompt and PowerShell alike. A Windows path can't hold one. JSON arguments lose theirs.
+    const env = Object.entries(c.env).map(([k, v]) => `--env ${k}=${v}`).join(" ");
+    return `${client} mcp add ${client === "claude" ? "--scope user " : ""}namicut ${env} -- ${[c.command, ...c.args].map(v => `"${v}"`).join(" ")}`;
+  }
   if (client === "claude")
     return `claude mcp add-json --scope user namicut ${quote(
       JSON.stringify({ type: "stdio", ...c }),

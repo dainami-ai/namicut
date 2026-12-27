@@ -95,6 +95,11 @@ export const LINK_MIN_BYTES = LARGE_INPUT;
 export function shouldLinkSnapshotFile(size: number, sourceDevice: number, snapshotDevice: number) {
   return size >= LINK_MIN_BYTES && sourceDevice !== snapshotDevice;
 }
+/** Windows only lets administrators (or developer mode) make file links. Without one the file is copied. */
+export async function pointTo(source: string, target: string, symlink: (a: string, b: string) => Promise<void> = fs.symlink) {
+  try { await symlink(source, target); return true; }
+  catch (error: any) { if (error?.code === "EPERM") return false; throw error; }
+}
 export async function materializeSnapshot(
   request: ExportRequest,
   report: (p: ExportProgress) => void,
@@ -127,15 +132,22 @@ export async function materializeSnapshot(
       await fs.lstat(target);
       exists = true;
     } catch {}
-    if (!exists && link(f, before, snapshotDevice)) {
-      await fs.symlink(f.source, target);
-      f.linked = true;
-    } else if (!exists)
-      await copyWorkingFile(f.source, target, f.size, before.dev === snapshotDevice);
+    // Reading a very big file takes minutes. Say how far it is, or the export looks stuck and is stopped.
+    let told = 0;
+    const share = (from: number, to: number) => (bytes: number) => {
+      const part = from + (to - from) * Math.min(1, bytes / Math.max(1, f.size));
+      if (part - told < 0.01) return;
+      told = part;
+      report({ stage: "preparing", message: "Preparing files", completed: completed + part, total: request.files.length, unit: "files" });
+    };
+    const pointed = !exists && link(f, before, snapshotDevice) && await pointTo(f.source, target);
+    if (pointed) f.linked = true;
+    else if (!exists)
+      await copyWorkingFile(f.source, target, f.size, before.dev === snapshotDevice, undefined, share(0, 0.5), signal);
     else if ((await fs.lstat(target)).isSymbolicLink()) f.linked = true;
     // Linked files are identified by size and modified time (reading 3 GB from the cloud to hash it would download all
     // of it); a recorded hash (deliberately linked external media) is still checked.
-    const actual = f.linked && !f.hash ? undefined : await fileHash(target),
+    const actual = f.linked && !f.hash ? undefined : await fileHash(target, share(told, 0.99)),
       after = await fs.stat(f.source);
     if (
       after.size !== f.size ||

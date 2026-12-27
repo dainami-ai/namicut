@@ -1,3 +1,4 @@
+import { shortcuts } from "./shortcuts";
 import "./tokens.css";
 import { previousHome, rememberHome } from "./home-index";
 import type { WallpaperDraft } from "./background-picker";
@@ -903,14 +904,14 @@ function App() {
   }
   // Rail: 8 panels, ⌘1–⌘8 in this order. An item that can't act is greyed and still opens to say why.
   const RAIL: [string, string, string, string, string][] = [
-    ["canvas", "Canvas", "canvas", "⌘1", "Video size, padding and background"],
-    ["layout", "Layout", "layout", "⌘2", "Where the screen and camera sit"],
-    ["zoom", "Zoom", "zoom", "⌘3", "Zoom blocks and the cursor"],
-    ["properties", "Clip", "media", "⌘4", "Timing, speed, audio and transitions"],
-    ["motion", "Graphics", "motion", "⌘5", "Titles, graphics and My Library"],
-    ["media", "Media", "folder", "⌘6", "Film and Materials"],
-    ["page", "Page", "page", "⌘7", "Your script beside the video"],
-    ["agent", "Agents", "agent", "⌘8", "Let AI agents edit"],
+    ["canvas", "Canvas", "canvas", shortcuts.label("1"), "Video size, padding and background"],
+    ["layout", "Layout", "layout", shortcuts.label("2"), "Where the screen and camera sit"],
+    ["zoom", "Zoom", "zoom", shortcuts.label("3"), "Zoom blocks and the cursor"],
+    ["properties", "Clip", "media", shortcuts.label("4"), "Timing, speed, audio and transitions"],
+    ["motion", "Graphics", "motion", shortcuts.label("5"), "Titles, graphics and My Library"],
+    ["media", "Media", "folder", shortcuts.label("6"), "Film and Materials"],
+    ["page", "Page", "page", shortcuts.label("7"), "Your script beside the video"],
+    ["agent", "Agents", "agent", shortcuts.label("8"), "Let AI agents edit"],
   ];
   const railWhy = (id: string) => !p ? undefined
     : id === "layout" && !hasVisualClips ? "Needs a screen or camera clip on the timeline. Click to see how to add one."
@@ -1695,7 +1696,7 @@ function App() {
   }, [frameSteps, engine]);
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (e.metaKey && e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
+      if (shortcuts.fullScreen(e) && e.key.toLowerCase() === "f") {
         e.preventDefault();
         if (!e.repeat) toggleFullScreenRef.current();
         return;
@@ -1733,7 +1734,7 @@ function App() {
         )
       )
         return;
-      const tool = timelineToolShortcut(e);
+      const tool = timelineToolShortcut(e, shortcuts.mac);
       if (tool) {
         e.preventDefault();
         setTimelineTool(tool);
@@ -1799,7 +1800,7 @@ function App() {
         railOpen(RAIL[Number(e.key) - 1][0]);
         return;
       }
-      if ((e.metaKey || e.ctrlKey) && e.key === "z") {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "z") {
         e.preventDefault();
         void send("history", {
           direction: e.shiftKey ? "redo" : "undo",
@@ -1901,15 +1902,15 @@ function App() {
     if (shown) { setPlaying(false); setHome(true); }
     await send("projects");
   }
-  // Home shortcuts: ⌘N New video, ⌘K search projects, ⌘\ hide or show the sidebar.
+  // Keep Home shortcuts available under the same conditions as the sidebar buttons.
   useEffect(() => {
     if (!home) return;
     const key = (e: KeyboardEvent) => {
-      if (!e.metaKey || e.altKey || e.ctrlKey || document.querySelector(".modal-backdrop")) return;
+      if (e.defaultPrevented || e.isComposing || !shortcuts.primary(e) || document.querySelector(".modal-backdrop")) return;
       const k = e.key.toLowerCase();
       if (k === "\\") { e.preventDefault(); toggleSidebar(); }
-      else if (k === "k") { e.preventDefault(); showSidebar(); setSidebarSearch(true); }
-      else if (k === "n" && !e.shiftKey && state.workspace) { e.preventDefault(); showSidebar(); setNewMenu(true); }
+      else if (k === "k" && state.workspace) { e.preventDefault(); showSidebar(); setSidebarSearch(true); }
+      else if (k === "n" && state.workspace && !busy) { e.preventDefault(); showSidebar(); setNewMenu(true); }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
@@ -2091,7 +2092,7 @@ function App() {
             <WindowPill fullScreen={!!state.fullScreen}>
               {home ? (
                 <button className="pill-button" aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-                  data-tip={sidebarOpen ? "Hide sidebar" : "Show sidebar"} data-keys="⌘\\" onClick={toggleSidebar}>
+                  data-tip={sidebarOpen ? "Hide sidebar" : "Show sidebar"} data-keys={shortcuts.label("\\")} onClick={toggleSidebar}>
                   <PillIcon name="sidebar" />
                 </button>
               ) : (
@@ -2142,7 +2143,7 @@ function App() {
                 );
                 return (
                   <div className="clip-options-menu panels-list" role="menu" aria-label="Panels">
-                    {row("transcript", "panelTranscript", "Transcript", "⌘T")}
+                    {row("transcript", "panelTranscript", "Transcript", shortcuts.label("T"))}
                     {row("side", "panelSide", "Side panel")}
                     {row("timeline", "panelTimeline", "Timeline")}
                     <hr />
@@ -2158,13 +2159,13 @@ function App() {
               <button className="tb-icon" onClick={() => send("history", { direction: "undo", revision: p?.revision })}
                 disabled={!state.canUndo || busy} aria-label="Undo"
                 data-tip={state.canUndo && state.undoStep ? `Undo ${state.undoStep.label}` : state.canUndo ? "Undo" : "Nothing to undo"}
-                data-keys="⌘Z" data-more={state.canUndo && state.undoStep?.agent ? `by ${state.undoStep.agent}` : undefined}>
+                data-keys={shortcuts.label("Z")} data-more={state.canUndo && state.undoStep?.agent ? `by ${state.undoStep.agent}` : undefined}>
                 <Icon name="undo" />
               </button>
               <button className="tb-icon" onClick={() => send("history", { direction: "redo", revision: p?.revision })}
                 disabled={!state.canRedo || busy} aria-label="Redo"
                 data-tip={state.canRedo && state.redoStep ? `Redo ${state.redoStep.label}` : state.canRedo ? "Redo" : "Nothing to redo"}
-                data-keys="⇧⌘Z" data-more={state.canRedo && state.redoStep?.agent ? `by ${state.redoStep.agent}` : undefined}>
+                data-keys={shortcuts.label("Z", true)} data-more={state.canRedo && state.redoStep?.agent ? `by ${state.redoStep.agent}` : undefined}>
                 <span className="flip"><Icon name="undo" /></span>
               </button>
               <button className="topbar-record" disabled={busy} aria-label="Record" data-tip={tight ? "Record" : undefined}
@@ -2336,7 +2337,7 @@ function App() {
                       className={why ? "rail-off" : undefined}
                       aria-pressed={right === id && (narrow ? drawer : layout.side) && expanded !== "viewer" && expanded !== "transcript"}
                       aria-label={label}
-                      aria-keyshortcuts={`Meta+${index + 1}`}
+                      aria-keyshortcuts={`${shortcuts.ariaModifier}+${index + 1}`}
                       data-shortcut={key}
                       data-tip={label} data-keys={key} data-more={why || what} data-tip-side="right"
                       onClick={() => railOpen(id)}
@@ -2418,7 +2419,7 @@ function App() {
                     <Icon name="comment" /><span className="review-word"> Review</span>
                   </button>
                   {p && (
-                    <button className="size-label" title="Video size · change it in Canvas (⌘1)" aria-label={`Video size ${p.canvas.width} × ${p.canvas.height}. Change it in Canvas`}
+                    <button className="size-label" title={`Video size · change it in Canvas (${shortcuts.label("1")})`} aria-label={`Video size ${p.canvas.width} × ${p.canvas.height}. Change it in Canvas`}
                       onClick={() => openPanel("canvas")}>{p.canvas.width} × {p.canvas.height}</button>
                   )}
                   {p && expandButton("viewer")}
@@ -2520,7 +2521,7 @@ function App() {
                   </button>
                   <button
                     className="play"
-                    data-tip="Play / pause" data-keys="Space" data-more="← → one frame · ⇧← ⇧→ one second"
+                    data-tip="Play / pause" data-keys="Space" data-more={shortcuts.mac ? "← → one frame · ⇧← ⇧→ one second" : "← → one frame · Shift ← → one second"}
                     disabled={!total}
                     onClick={() => {
                       if (now() >= total) setTime(0);
@@ -2547,7 +2548,7 @@ function App() {
                     </option>
                   ))}
                 </select>
-                <button className="fs-open" aria-label="Full screen" data-tip="Full screen" data-keys="Cmd Ctrl F"
+                <button className="fs-open" aria-label="Full screen" data-tip="Full screen" data-keys={shortcuts.fullScreenLabel}
                   disabled={!p?.clips.length} onClick={toggleFullScreen}>
                   {fullScreenIcon(16)}
                 </button>
@@ -2653,7 +2654,7 @@ function App() {
                             </button>
                           </>}
                           <button onClick={() => edit({ type: "duplicate", id: clip.id })}>
-                            <Icon name="copy"/> Duplicate <kbd>⌘D</kbd>
+                            <Icon name="copy"/> Duplicate <kbd>{shortcuts.label("D")}</kbd>
                           </button>
                           {p && replaceTargets(p, clip.id).length > 0 && (
                             <button disabled={busy} title="Replace footage" onClick={() => setReplaceFor(clip.id)}>
@@ -2668,7 +2669,7 @@ function App() {
                     </div>
                     <PageTabs label="Clip properties" value={clipPane} onPick={setClipPane} tabs={[
                       ["design", <Icon name="motion" size={16}/>, "Design", motion || clipIsPicture ? undefined : "Only for graphics"],
-                      ["position", <Icon name="position" size={16}/>, "Position", !clipIsVisual ? "Audio has no picture" : layoutPlaced ? "Set in Layout (⌘2)" : undefined],
+                      ["position", <Icon name="position" size={16}/>, "Position", !clipIsVisual ? "Audio has no picture" : layoutPlaced ? `Set in Layout (${shortcuts.label("2")})` : undefined],
                       ["timing", <Icon name="clock" size={16}/>, "Timing"],
                     ]} />
                     {!motion && !clipIsPicture && clipPane === "design" && <div className="pc-empty">Design is only for graphics. This clip has no design settings.</div>}
@@ -2704,7 +2705,7 @@ function App() {
                     {clipIsVisual && <section className="clip-property-page" hidden={clipPane!=="position"} aria-label="Position and size">
                     {layoutPlaced ? (<>
                       <div className="pc-empty">Where the {clip.trackId === "camera" ? "camera" : "screen"} appears is set in Layout.</div>
-                      <div className="pc-btns one"><button onClick={() => openLayout(activeLayout, now())}>Open Layout <kbd>⌘2</kbd></button></div>
+                      <div className="pc-btns one"><button onClick={() => openLayout(activeLayout, now())}>Open Layout <kbd>{shortcuts.label("2")}</kbd></button></div>
                     </>) : (<Section title="Position and size">
                     <div className="field-grid pc-grid">
                       {(["x", "y", "width", "height"] as const).map((key) => (
@@ -3039,7 +3040,7 @@ function App() {
                   <button
                     className="tb-btn tb-icon"
                     disabled={!canDeleteSelection || busy}
-                    aria-label="Delete" data-tip="Delete" data-keys="⌫" data-more="Clip, words, range or gap · the gap closes"
+                    aria-label="Delete" data-tip="Delete" data-keys={shortcuts.mac ? "⌫" : "Del"} data-more="Clip, words, range or gap · the gap closes"
                     onClick={() => void deleteSelection()}
                   >
                     <Icon name="trash" size={16} />
@@ -4044,10 +4045,10 @@ function DefaultLayoutClip({range, zoom, fps, cutMode, disabled, selected, curso
 
 type TimelineTool = "select" | "blade";
 const TOOLS: { id: TimelineTool; label: string; icon: string; keys: string; more: string }[] = [
-  { id: "select", label: "Select", icon: "pointer", keys: "Ctrl A", more: "Pick, move and trim clips" },
-  { id: "blade", label: "Split", icon: "cut", keys: "Ctrl S", more: "Click a clip to split it there" },
+  { id: "select", label: "Select", icon: "pointer", keys: shortcuts.mac ? "Ctrl A" : "V", more: "Pick, move and trim clips" },
+  { id: "blade", label: "Split", icon: "cut", keys: shortcuts.mac ? "Ctrl S" : "B", more: "Click a clip to split it there" },
 ];
-/** One pill shows the tool you're on; click it for the list (CapCut style). Ctrl A / Ctrl S switch from anywhere. */
+/** One pill shows the tool you're on; click it for the list (CapCut style). Its keys switch from anywhere. */
 function ToolPill({ tool, onTool }: { tool: TimelineTool; onTool: (t: TimelineTool) => void }) {
   const [open, setOpen] = useState(false);
   // No tooltip over the open menu, and none again until the pointer leaves the pill and comes back.

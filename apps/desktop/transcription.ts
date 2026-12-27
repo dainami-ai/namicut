@@ -5,12 +5,12 @@ import { LocalModels } from "./local-models";
 import { CUTOUT_MODEL } from "../../packages/project-core/cutout";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import os from "node:os";
+import os, { availableParallelism } from "node:os";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { chooseModel, turbo } from "../../packages/project-core/speech-policy";
 import { atomic, binary } from "../../packages/project-core/store";
-import { detectSpeech } from "./speech-audio";
+import { detectSpeech, plainNames } from "./speech-audio";
 import { parseWhisperWords, speechWords } from "../../packages/project-core/word-alignment";
 const revision = "5359861c739e955e79d9a303bcbc70fb988958b1";
 const catalog = [
@@ -148,10 +148,13 @@ function processRun(
   args: string[],
   signal: AbortSignal,
   notify: (s: string) => void,
+  cwd?: string,
 ) {
   return new Promise<void>((resolve, reject) => {
     const child = spawn(command, args, {
+      windowsHide: true,
       signal,
+      cwd,
       env: { ...process.env, GGML_BACKEND_PATH: path.dirname(runtime()) },
     });
     let errors = "";
@@ -306,9 +309,10 @@ async function recognize(
       notify,
     );
     notify("Detecting speech…");
+    const names = await plainNames(dir, { wav, out, model, vad: speechModel() });
     const analysis = await detectSpeech(
-      wav, binary("ffmpeg"), speechRuntime(), speechModel(), controller.signal,
-      interactiveBytes ? Math.round(interactiveBytes * 1e6 / 32000) : undefined,
+      names.wav, binary("ffmpeg"), speechRuntime(), names.vad, controller.signal,
+      interactiveBytes ? Math.round(interactiveBytes * 1e6 / 32000) : undefined, names.cwd,
     );
     if (!analysis.activity.length && !options.force) {
       if (!interactiveBytes) await atomic(saved,{key,analysis,raw:[]});
@@ -319,21 +323,22 @@ async function recognize(
       runtime(),
       [
         "-m",
-        model,
+        names.model,
         "-f",
-        wav,
+        names.wav,
         "-l",
         language,
         "-ojf",
         "-of",
-        out,
+        names.out,
         "-ml",
         "1",
         "-sow",
         "-pp",
         ...(cpu ? ["-ng"] : []),
+        ...(process.platform === "darwin" ? [] : ["-t", String(Math.min(8, Math.max(2, Math.floor(availableParallelism() * 0.75))))]),
         ...(interactiveBytes ? [] : [
-          "--vad", "-vm", speechModel(),
+          "--vad", "-vm", names.vad,
           "--vad-min-speech-duration-ms", "80",
           "--vad-min-silence-duration-ms", "200",
           "--vad-speech-pad-ms", "30",
@@ -341,6 +346,7 @@ async function recognize(
       ],
       controller.signal,
       notify,
+      names.cwd,
     );
     const cpu = options.cpu || process.platform !== "darwin" || process.arch !== "arm64";
     try { await recognizeWith(cpu); }
@@ -359,7 +365,9 @@ async function recognize(
   } finally {
     options.signal?.removeEventListener("abort",cancel);
     if (!interactiveBytes) task = null;
-    await fs.rm(dir, { recursive: true, force: true });
+    // Take the links away first, so clearing the folder can never reach the models behind them.
+    if (process.platform === "win32") for (const link of ["model", "vad"]) await fs.unlink(path.join(dir, link)).catch(() => {});
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 }
 

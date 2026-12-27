@@ -1,3 +1,4 @@
+import { words } from "../../../packages/project-core/platform-words";
 import React, { useState } from "react";
 import type { Command, Project } from "../../../packages/project-core/index";
 import { usePreviewRow } from "./preview-source";
@@ -131,7 +132,7 @@ export function MediaPanel({
                 }
               })}>Locate original…</button>
             ) : (
-              <button role="menuitem" disabled={busy} onClick={() => act(() => send("fileAction", target))}>Show in Finder</button>
+              <button role="menuitem" disabled={busy} onClick={() => act(() => send("fileAction", target))}>Show in {words.files}</button>
             )}
             <button role="menuitem" disabled={busy} onClick={() => act(() => send("fileAction", { ...target, action: "copy" }))}>Copy path</button>
             {asset.kind === "video" && <PreviewStatus id={id} />}
