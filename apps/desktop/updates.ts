@@ -52,7 +52,7 @@ export function resolveFeed(configured: unknown, testFeed?: string): UpdateFeed 
 }
 
 /** Where gh usually lives. Apps opened from Finder have no Homebrew PATH. NAMI_GH names another gh (or a missing one, to test). */
-const ghPaths = () => (process.env.NAMI_GH ? [process.env.NAMI_GH] : ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"]);
+const ghPaths = () => (process.env.NAMI_GH ? [process.env.NAMI_GH] : ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh", ...(process.env.ProgramFiles ? [path.join(process.env.ProgramFiles, "GitHub CLI", "gh.exe")] : [])]);
 /** The GitHub CLI token, or null when gh is missing or not signed in. */
 export function ghToken(paths = ghPaths()): Promise<string | null> {
   const gh = paths.find((p) => existsSync(p));
@@ -82,7 +82,7 @@ export function nothingPublished(error: unknown): string | null {
   const e = error as any, raw = String(e?.message ?? e ?? ""), code = String(e?.code ?? "");
   if (/\b(401|403)\b/.test(raw)) return null;
   const tag = raw.match(/\/releases\/tag\/(v?\d+\.\d+\.\d+)/)?.[1];
-  if (/ERR_UPDATER_CHANNEL_FILE_NOT_FOUND/.test(code) || /Cannot find latest-mac\.yml/i.test(raw))
+  if (/ERR_UPDATER_CHANNEL_FILE_NOT_FOUND/.test(code) || /Cannot find latest(-mac)?\.yml/i.test(raw))
     return tag ? `The latest release (${tag}) has no update for this ${words.computer} yet.` : "No update has been published yet.";
   if (/ERR_UPDATER_LATEST_VERSION_NOT_FOUND/.test(code) || /please ensure a production release exists/i.test(raw)) return "No update has been published yet.";
   return null;
@@ -92,13 +92,13 @@ export function plainError(error: unknown, secrets: string[] = []): string {
   const raw = String(e?.message ?? e ?? "");
   const code = String(e?.code ?? "");
   const text = scrub(raw, secrets);
-  if (/ERR_UPDATER_LATEST_VERSION_NOT_FOUND|ERR_UPDATER_CHANNEL_FILE_NOT_FOUND/.test(code) || /please ensure a production release exists|Cannot find latest-mac\.yml/i.test(raw))
+  if (/ERR_UPDATER_LATEST_VERSION_NOT_FOUND|ERR_UPDATER_CHANNEL_FILE_NOT_FOUND/.test(code) || /please ensure a production release exists|Cannot find latest(-mac)?\.yml/i.test(raw))
     return /\b(401|403)\b/.test(raw) ? "GitHub refused the request. Run gh auth login again." : "No update has been published yet.";
   if (/\b(401|403)\b/.test(raw) && /github/i.test(raw)) return "GitHub refused the request. Run gh auth login again.";
   if (/ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED|ERR_CONNECTION|net::|socket hang up/i.test(raw))
     return "Can't reach the update server. Check your connection and try again.";
   if (/sha512 checksum mismatch|checksum/i.test(raw)) return "The download was damaged. Try again.";
-  if (/code signature|signature|codesign|did not pass validation|SecCode|designated requirement/i.test(raw))
+  if (/code signature|signature|codesign|not signed by the application owner|did not pass validation|SecCode|designated requirement/i.test(raw))
     return "The update's signature could not be verified, so it was not installed.";
   if (/ENOSPC/.test(raw)) return "Not enough disk space to download the update.";
   const line = text.split("\n")[0].replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim();
@@ -184,8 +184,9 @@ export class Updates {
     if (blocked) throw new Error(blocked);
     if (this.view.phase !== "ready" || !this.updater) throw new Error("No update is ready to install");
     this.set({ phase: "installing", message: undefined });
-    // Squirrel checks the new app's signature against this one before it swaps; a failure arrives as "error".
-    this.updater.quitAndInstall(false, true);
+    // Mac: Squirrel checks the new app's signature against this one before it swaps; a failure arrives as "error".
+    // Windows: the signer was checked after the download. Install without setup windows, then reopen.
+    this.updater.quitAndInstall(process.platform === "win32", true);
     return this.state();
   }
 

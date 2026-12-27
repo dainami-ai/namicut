@@ -159,6 +159,8 @@ test("updates: a release without update files reads as nothing to install, not a
     const v = await updates.check();
     assert.equal(v.phase, "none");
     assert.equal(v.message, "The latest release (v0.3.0) has no update for this Mac yet.");
+    assert.match(nothingPublished(new Error("Cannot find latest.yml in the latest release artifacts (https://github.com/o/r/releases/download/v0.3.0/latest.yml)")) ?? "", /No update has been published/);
+    assert.match(plainError(new Error("New version 9.0.0 is not signed by the application owner: publisherNames: X")), /signature could not be verified/);
     assert.equal(nothingPublished(new Error("HttpError: 401 Bad credentials please ensure a production release exists")), null, "auth failures stay errors");
     assert.equal(plainNotes("Faster exports.\nClearer messages"), "Faster exports. Clearer messages");
   } finally { updates.stop(); await rm(dir, { recursive: true, force: true }); }
