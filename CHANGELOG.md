@@ -15,8 +15,6 @@ paths, keys, customer or test project names, and no internal file or function na
 7. Preview covers at full size without changing your selection.
 8. Keep projects accessible when a drive has no Trash and restore them from the workspace Bin.
 
-Known limits — Playback can still stutter with several animated overlays.
-
 [Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.15.0)
 
 ## 0.14.0 — 2026-12-25 — Smoother playback and a smaller Mac app
