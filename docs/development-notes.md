@@ -417,7 +417,7 @@ Saved evidence uses the background frame worker up to 1600 px on its long edge. 
 - Compositions must use the documented seek contract. No arbitrary editor HTML or remote assets.
 - Video export uses H.264/AAC; odd output dimensions are padded by one pixel for encoder compatibility. Audio-only WAV/M4A, SRT and TXT outputs are also available.
 - Recorder fragments are retained on failure, but crash-recovery UX is not yet verified.
-- No production signing, notarization, installer, update service or Windows capture implementation.
+- No signed Windows build, Windows update service or public Windows release.
 
 ## Code map
 
@@ -787,6 +787,15 @@ Run `npm run test:desktop` after the JS build. It launches Electron twice with a
 The private `pack:windows` configuration targets an unsigned per-user x64 NSIS installer in `release/windows` with publishing disabled. Packaging requires separate authorization. CI exercises staged resources in development and produces no installer. Review third-party redistribution terms and notices, signing, installation on a clean PC and a separate update path before release. Speech recognition models remain on-demand downloads.
 
 The Mac updater is unavailable on Windows. A background decode already in progress can finish when paused. Hardware playback, cross-machine projects and upgrades need separate verification. Ubuntu CI covers the portable subset only.
+
+### How Windows differs
+
+- **Window and words.** The system's three buttons sit in the header, so it keeps their width free and the smallest window is 860 wide. ☰ opens the app menu. Take words such as File Explorer, Recycle Bin and Ctrl from `packages/project-core/platform-words.ts` and `renderer/shortcuts.ts`. Never write a Mac word or key straight into the interface.
+- **Files.** Use `packages/project-core/files.ts`. `inside` also handles a whole drive (`D:\`). `moveFile` waits about two seconds for a file held by a virus scanner. Paths on another server are refused before Windows can sign in to it. File links need admin rights, so an export copies footage from another drive.
+- **Commands.** One command holds about 32,000 characters. Sound with many clips is mixed in groups and long picture recipes go through a file. Start every helper program with `windowsHide`.
+- **Engines.** Preview asks for the hardware decoder and falls back to software. The Microsoft C++ files are packed beside speech and cut-outs. Cut-outs run on the processor. Text in pictures is not read. The Pull beside button is Mac only.
+
+Run `npm run test:windows-media` with `NAMI_FFMPEG` and `NAMI_FFPROBE` set to check joined recordings and grouped sound with real FFmpeg.
 
 ### Windows recording preview
 

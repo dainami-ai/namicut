@@ -86,7 +86,8 @@ export async function exportAudio(
     const file = `${output}.group-${i}.w64`;
     temporary.push(file);
     const parts = group.map(({ clip }, n) => audioClipFilter({ ...clip, start: clip.start - from }, n));
-    parts.push(audioMixFilter(group.map((_, n) => `[a${n}]`), seconds(end - from)));
+    // A clip with changed speed can run a few samples past its end. One spare second keeps them.
+    parts.push(audioMixFilter(group.map((_, n) => `[a${n}]`), seconds(end - from) + 1));
     await run(binary("ffmpeg"), [...start, ...group.flatMap(({ input }) => input), "-filter_complex", parts.join(";"),
       "-map", "[outa]", "-ar", "48000", "-ac", String(channels), "-c:a", "pcm_f32le", "-f", "w64", "-progress", "pipe:1", "-nostats", file],
       { signal, onProgress: (s) => onProgress?.((i + Math.min(1, s / seconds(end - from))) / groups.length * seconds(range ? range.end - range.start : duration(p)) * 0.8) });

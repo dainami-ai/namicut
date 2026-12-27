@@ -22,17 +22,21 @@ test("a film with too many sounds for one Windows command sounds the same", { ti
       p.clips.push({ id: "c" + i, trackId: track.id, assetId: i % 3 ? "mono" : "stereo", start: 500_000 + i * 90_000, in: (i % 9) * 100_000,
         duration: 170_000, volume: 0.5 + (i % 4) / 8, speed: i % 7 ? 1 : 1.25, rect: { x: 0, y: 0, w: 1, h: 1 } } as any);
     const range = { start: 700_000, end: 5_200_000 };
+    const pcm = (file: string) => { const raw = execFileSync(binary("ffmpeg"), ["-v", "error", "-i", file, "-f", "f32le", "-"], { maxBuffer: 1e8 }); return new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length)); };
     for (const channels of [1, 2]) {
-      const one = path.join(dir, `one${channels}.wav`), many = path.join(dir, `many${channels}.wav`);
+      const one = path.join(dir, "one.wav"), many = path.join(dir, "many.wav");
       await exportAudio(p, dir, one, "wav", channels, undefined, undefined, range, Infinity);
-      await exportAudio(p, dir, many, "wav", channels, undefined, undefined, range, 4000);
-      const pcm = (file: string) => { const raw = execFileSync(binary("ffmpeg"), ["-v", "error", "-i", file, "-f", "f32le", "-"], { maxBuffer: 1e8 }); return new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length)); };
-      const a = pcm(one), b = pcm(many);
-      assert.equal(b.length, a.length);
-      let worst = 0, loud = 0;
-      for (let i = 0; i < a.length; i++) { worst = Math.max(worst, Math.abs(a[i] - b[i])); loud = Math.max(loud, Math.abs(a[i])); }
-      assert.ok(loud > 0.05);
-      assert.ok(worst < 1e-5, `largest difference ${worst} at ${channels} channels`);
+      const a = pcm(one);
+      assert.ok(a.some((v) => Math.abs(v) > 0.05));
+      // Down to one clip in a group: a sped-up clip runs a few samples past its end, wherever the group is split.
+      for (const limit of [1, 1500, 4000]) {
+        await exportAudio(p, dir, many, "wav", channels, undefined, undefined, range, limit);
+        const b = pcm(many);
+        assert.equal(b.length, a.length);
+        let worst = 0;
+        for (let i = 0; i < a.length; i++) worst = Math.max(worst, Math.abs(a[i] - b[i]));
+        assert.ok(worst < 1e-5, `largest difference ${worst} at ${channels} channels, groups of ${limit}`);
+      }
     }
     assert.deepEqual((await readdir(dir)).filter((f) => f.includes(".group-")), []);
   } finally {
