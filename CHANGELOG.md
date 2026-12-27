@@ -4,6 +4,21 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.15.0 — 2026-12-27 — Clearer agent access and more precise editing
+
+1. See which agents are ready or connected, manage project access and stop individual sessions.
+2. Agents can check which layers are visible, zoom in on the speaker and fade overlays in and out.
+3. Motion titles keep the text you give your agent.
+4. Trim clips from the left with live feedback and select transcript text to delete or undo edits.
+5. Captions stay readable as you zoom out on the timeline.
+6. Recordings handle small timing gaps at the start and end more reliably.
+7. Preview covers at full size without changing your selection.
+8. Keep projects accessible when a drive has no Trash and restore them from the workspace Bin.
+
+Known limits — Playback can still stutter with several animated overlays.
+
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.15.0)
+
 ## 0.14.0 — 2026-12-25 — Smoother playback and a smaller Mac app
 
 1. More accurate scrubbing and frame previews.
