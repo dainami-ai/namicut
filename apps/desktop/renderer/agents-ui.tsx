@@ -7,7 +7,7 @@ import "./agents.css";
 import type { SetupHint } from "../agent-setup";
 import type { AgentHost } from "../agent-directory";
 import type { Connector } from "../agent-access";
-import { manualSetup, projectScopeLabel, setupReference } from "../agent-formats";
+import { agentSetupAction, manualSetup, projectScopeLabel, setupReference } from "../agent-formats";
 import { Pop, useMenu } from "./layer";
 import { SettingsIcon } from "./settings-icons";
 import { setAgentLight, useAgentLightOn } from "./agent-light";
@@ -444,6 +444,7 @@ export function useConnections(listen: boolean, workspace = "") {
   const [handoffs, setHandoffs] = useState<SetupHint[]>([]);
   const [loadError, setLoadError] = useState(false);
   const [reload, setReload] = useState(0);
+  const [loaded, setLoaded] = useState(0);
   useEffect(() => {
     if (!listen) return;
     let disposed = false, request = 0;
@@ -451,6 +452,7 @@ export function useConnections(listen: boolean, workspace = "") {
       const id = ++request;
       const rows = await window.nami.call("agentApps", { progress: true }).catch(() => null);
       if (disposed || id !== request) return;
+      setLoaded(reload);
       setLoadError(!rows);
       if (rows) {
         setApps([...rows.managed, ...rows.manual]);
@@ -468,7 +470,7 @@ export function useConnections(listen: boolean, workspace = "") {
     const timer = setInterval(refresh, 30000);
     return () => { disposed = true; clearTimeout(update); off(); window.removeEventListener("focus", refresh); clearInterval(timer); };
   }, [listen, reload, workspace]);
-  return { apps, handoffs, permissions, loadError, refresh: () => setReload(x => x + 1) };
+  return { apps, handoffs, permissions, loadError, refreshing: loaded !== reload, refresh: () => setReload(x => x + 1) };
 }
 
 function AgentOptions({ name, children }: { name: string; children: (close: () => void) => React.ReactNode }) {
@@ -493,7 +495,7 @@ function AgentOptions({ name, children }: { name: string; children: (close: () =
 }
 
 type Sheet =
-  | { action: "Active sessions" | "Connection details"; key: string; name: string }
+  | { action: "Active sessions" | "Connection details"; key: string; name: string; rechecked?: boolean }
   | { action: "Limit agent access" }
   | { action: "Permissions" | "Revoke access"; permission: Permission }
   | { action: "Add agent" | "Find an agent" | "Advanced" | "Enable access" | "Connect via MCP" }
@@ -553,7 +555,7 @@ export function ConnectAgents({
   chooseWorkspace: () => void;
   onHeader?: (h: SettingsSubHeader) => void;
 }) {
-  const { apps, handoffs, permissions, loadError, refresh } = useConnections(true, workspace);
+  const { apps, handoffs, permissions, loadError, refreshing, refresh } = useConnections(true, workspace);
   const agentLight = useAgentLightOn();
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
   const [search, setSearch] = useState("");
@@ -707,8 +709,10 @@ export function ConnectAgents({
     });
 
   const info = sheet && "key" in sheet ? sheet : undefined;
-  const current = visible.find((a) => a.id === info?.key);
+  const current = apps.find((a) => a.id === info?.key);
   const policy = current ? assigned(current) : permissions?.find((p) => p.id === info?.key);
+  const app = current && !current.manual ? current : undefined;
+  const setupAction = app && agentSetupAction(app, restricted, !!policy);
   const sessions = policy?.sessions ?? current?.sessions ?? [];
   const config = sheet?.action === "MCP setup" ? sheet.config : undefined;
 
@@ -730,7 +734,9 @@ export function ConnectAgents({
                 ? host?.name ?? "Connect via MCP"
                 : sheet?.action === "Finish setup"
                   ? sheet.name
-                  : action ?? "";
+                  : info?.action === "Connection details" && setupAction === "Fix"
+                    ? "Fix " + info.name
+                    : action ?? "";
 
   useEffect(() => {
     if (!onHeader) return;
@@ -994,35 +1000,56 @@ export function ConnectAgents({
               {policy && reference(policy.slot) && (
                 <p className="sx-note-line">Setup {reference(policy.slot)}</p>
               )}
-              <p className="sx-sub-copy">
-                {(current && !current.manual && current.problem) ||
-                  (current && !current.manual && !current.available
+              {app && setupAction === "Fix" ? (
+                <>
+                  <p className="sx-sub-copy">
+                    {app.problem || `Install the ${app.name} command-line tool or set up MCP manually.`}
+                  </p>
+                  <p className="sx-sub-copy"><strong>{app.file}</strong></p>
+                  <div className="sx-foot">
+                    <span className="sx-spacer" />
+                    <button
+                      className="sx-btn"
+                      disabled={unavailable || refreshing || !workspace}
+                      onClick={() => open({ action: "Manual setup", host: { name: app.name } })}
+                    >
+                      Manual setup
+                    </button>
+                    <button
+                      className="sx-btn is-main"
+                      disabled={refreshing}
+                      onClick={() => {
+                        setSheet({ ...info, rechecked: true });
+                        refresh();
+                      }}
+                    >
+                      {refreshing ? "Checking…" : "Check again"}
+                    </button>
+                  </div>
+                  {info.rechecked && !refreshing && (
+                    <p className="sx-note-line" role="status">
+                      {loadError ? "Couldn’t check settings. Try again." : "Still needs attention."}
+                    </p>
+                  )}
+                </>
+              ) : app && (setupAction === "Connect" || setupAction === "Reconnect") ? (
+                <div className="sx-row">
+                  <b>{app.name}</b>
+                  <div className="sx-right">
+                    <button className="sx-btn is-main" disabled={unavailable || refreshing || !workspace}
+                      onClick={() => open({ action: setupAction, app })}>
+                      {setupAction}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="sx-sub-copy">
+                  {app && !app.available
                     ? "Command unavailable. Check the app’s MCP settings."
                     : policy?.role && !policy.live
                       ? "Ask " + info.name + " to list your NamiCut projects. If tools are missing, start a new session there."
-                      : current && !current.manual && !current.connected
-                        ? "Connect to choose access in " + label + "."
-                        : "Workspace · " + label)}
-              </p>
-              {current && !current.manual && current.problem && (
-                <div className="sx-foot">
-                  <span className="sx-spacer" />
-                  <button
-                    className="sx-btn"
-                    onClick={() => open({ action: "Manual setup", host: { name: current.name } })}
-                  >
-                    Advanced setup
-                  </button>
-                  <button
-                    className="sx-btn is-main"
-                    onClick={() => {
-                      refresh();
-                      close();
-                    }}
-                  >
-                    Check again
-                  </button>
-                </div>
+                      : "Workspace · " + label}
+                </p>
               )}
             </>
           )
@@ -1787,9 +1814,10 @@ export function ConnectAgents({
 
           {visible.map((a) => {
             const grant = assigned(a);
-            const needsSetup = !a.manual && !a.connected && !a.problem;
-            const needsHelp = !a.manual && (!!a.problem || (!a.available && !grant));
-            const repair = !a.manual && !needsHelp && a.connected && (a.outdated || (restricted && !a.tracked));
+            const setup = !a.manual && agentSetupAction(a, restricted, !!grant);
+            const needsSetup = setup === "Connect";
+            const needsHelp = setup === "Fix";
+            const repair = setup === "Reconnect";
             const fullStatus = !enabled
               ? "Paused"
               : needsHelp || repair
@@ -1844,7 +1872,7 @@ export function ConnectAgents({
                       >
                         Fix
                       </button>
-                    ) : needsSetup || repair ? (
+                    ) : !a.manual && (needsSetup || repair) ? (
                       <button
                         className="sx-btn"
                         disabled={unavailable || !workspace}

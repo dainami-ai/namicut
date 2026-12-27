@@ -1,6 +1,17 @@
 import type { ProjectRule } from "../../packages/mcp/roles";
 import type { Connector } from "./agent-access";
 
+// Use the same recovery decision on the card and after a settings rescan.
+export function agentSetupAction(
+  app: Pick<import("./agent-apps").AgentApp, "connected" | "available" | "problem" | "outdated"> & { tracked: boolean },
+  restricted: boolean, hasGrant: boolean,
+) {
+  if (app.problem) return "Fix";
+  if (!app.available) return hasGrant ? undefined : "Fix";
+  if (!app.connected) return "Connect";
+  if (app.outdated || (restricted && !app.tracked)) return "Reconnect";
+}
+
 export function localServer(name: string, c: Connector) {
   if (name === "OpenCode") return { type: "local", command: [c.command, ...c.args], environment: c.env };
   return name === "Muse Code" ? { type: "stdio", ...c } : c;
@@ -14,6 +25,7 @@ export function manualSetup(name: string, c: Connector) {
       return { file: "mcp.json", text: json({ servers: { namicut: { type: "stdio", ...c } } }) };
     case "OpenCode":
       return { file: "opencode.json", text: json({ mcp: { namicut: localServer(name, c) } }) };
+    case "Grok":
     case "Codex":
       return { file: "config.toml", text: ["[mcp_servers.namicut]", "command = " + JSON.stringify(c.command),
         "args = " + JSON.stringify(c.args), "[mcp_servers.namicut.env]",
