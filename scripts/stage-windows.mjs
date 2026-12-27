@@ -23,7 +23,14 @@ async function verify(file, sha) {
   if (hash.digest("hex") !== sha) throw Error("Checksum mismatch for " + path.basename(file));
 }
 async function download(url, file, sha) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(180000) });
+  let response;
+  // The download sites sometimes answer "busy" (5xx) for a moment.
+  for (let tries = 1; ; tries++) {
+    response = await fetch(url, { signal: AbortSignal.timeout(180000) });
+    if (response.status < 500 || tries === 4) break;
+    await response.body?.cancel();
+    await new Promise(done => setTimeout(done, tries * 3000));
+  }
   if (!response.ok || !response.body) throw Error(`Download failed for ${url} (${response.status})`);
   await pipeline(response.body, createWriteStream(file, { flags: "wx" }));
   await verify(file, sha);
