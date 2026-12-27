@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, rename, symlink, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { lstat, mkdir, rename, realpath, symlink, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { apply, createProject } from "../packages/project-core/index";
-import { frameRange, syncFrameRoot } from "../packages/export/frame";
+import { confinedMedia } from "../packages/project-core/store";
+import { frameRange, planFrame, syncFrameRoot, verifyLinkedFrameSources } from "../packages/export/frame";
+import type { SnapshotFile } from "../packages/export/types";
 import { exportFrameCount } from "../packages/project-core/frames";
 import { FrameService } from "../apps/desktop/frame-service";
 
@@ -223,4 +225,81 @@ test("a replaced frame slot cannot redirect cleanup through a directory link", a
   await symlink(outside, slot);
   await assert.rejects(syncFrameRoot(slot, project(), []), /frame folder/i);
   assert.equal(await readFile(path.join(outside, "original"), "utf8"), "keep");
+});
+
+test("syncFrameRoot links cross-device sources with a verified manifest and rejects mid-render changes", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "namicut-frame-link-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const source = path.join(dir, "cloud-video.mp4");
+  await writeFile(source, "video-bytes");
+  const st = await stat(source);
+  const slotDir = path.join(dir, "slot"), snap = path.join(slotDir, "snapshot");
+  await mkdir(slotDir);
+  const files: SnapshotFile[] = [{ source, target: "media/a1.mp4", size: st.size, mtimeMs: st.mtimeMs }];
+  await syncFrameRoot(snap, project(), files, { allowLink: true, link: () => true });
+  const target = path.join(snap, "media/a1.mp4");
+  assert.equal((await lstat(target)).isSymbolicLink(), true);
+  assert.equal(files[0].linked, true);
+  assert.equal(await confinedMedia(snap, "media/a1.mp4"), await realpath(source));
+  // Unmanifested symlinks remain rejected by confinedMedia.
+  await symlink(source, path.join(snap, "media/stray.mp4"));
+  await assert.rejects(confinedMedia(snap, "media/stray.mp4"), /outside the selected workspace/);
+  await verifyLinkedFrameSources(files);
+  // Unchanged linked source is reused without error.
+  const reused: SnapshotFile[] = [{ source, target: "media/a1.mp4", size: st.size, mtimeMs: st.mtimeMs }];
+  await syncFrameRoot(snap, project(), reused, { allowLink: true, link: () => true });
+  assert.equal(reused[0].linked, true);
+  // Modified source after linking fails verification.
+  await writeFile(source, "modified-bytes");
+  await assert.rejects(verifyLinkedFrameSources(files), /changed while preparing/);
+});
+
+test("planFrame skips audio-only clips, hidden tracks and unrelated layout wallpapers", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "namicut-plan-frame-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const mediaDir = path.join(dir, "media");
+  await mkdir(mediaDir, { recursive: true });
+  for (const name of ["vid.mp4", "mic.wav", "hidden.mp4", "bg-active.png", "bg-other.png"]) {
+    await writeFile(path.join(mediaDir, name), name);
+  }
+  const p = createProject("Plan");
+  p.assets.push(
+    { id: "vid", name: "vid.mp4", path: "media/vid.mp4", kind: "video", duration: 10_000_000, width: 1920, height: 1080, hasAudio: false },
+    { id: "mic", name: "mic.wav", path: "media/mic.wav", kind: "audio", duration: 10_000_000, hasAudio: true },
+    { id: "hid", name: "hidden.mp4", path: "media/hidden.mp4", kind: "video", duration: 10_000_000, width: 1920, height: 1080, hasAudio: false },
+    { id: "bg1", name: "bg-active.png", path: "media/bg-active.png", kind: "image", duration: 5_000_000, width: 1920, height: 1080, hasAudio: false },
+    { id: "bg2", name: "bg-other.png", path: "media/bg-other.png", kind: "image", duration: 5_000_000, width: 1920, height: 1080, hasAudio: false },
+  );
+  p.tracks.push({ id: "hidden-track", name: "Hidden", kind: "video", hidden: true });
+  p.clips.push(
+    { id: "c1", trackId: "video", assetId: "vid", name: "vid", start: 0, duration: 10_000_000, in: 0, fit: "contain", rect: { x: 0, y: 0, width: 1, height: 1 }, volume: 1, muted: false },
+    { id: "c2", trackId: "audio", assetId: "mic", name: "mic", start: 0, duration: 10_000_000, in: 0, fit: "contain", rect: { x: 0, y: 0, width: 1, height: 1 }, volume: 1, muted: false },
+    { id: "c3", trackId: "hidden-track", assetId: "hid", name: "hid", start: 0, duration: 10_000_000, in: 0, fit: "contain", rect: { x: 0, y: 0, width: 1, height: 1 }, volume: 1, muted: false },
+  );
+  p.layouts = [
+    { id: "l1", name: "First", start: 0, duration: 2_000_000, backgroundAssetId: "bg1" },
+    { id: "l2", name: "Later", start: 5_000_000, duration: 5_000_000, backgroundAssetId: "bg2" },
+  ];
+  const plan = await planFrame(p, dir, [], 1_000_000);
+  const targets = plan.files.map((f) => f.target).sort();
+  assert.deepEqual(targets, ["media/bg1.png", "media/vid.mp4"]);
+});
+
+test("interactive review captures do not wait behind a hanging agent frame", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "namicut-review-line-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const worker = path.join(dir, "worker.cjs");
+  await writeFile(worker, `const fs=require("fs");const r=JSON.parse(fs.readFileSync(process.argv[3],"utf8"));
+if(r.time===1){setInterval(()=>{},1000);}
+else{fs.writeFileSync(r.output,"review-png");console.log("NAMI_FRAME "+JSON.stringify({type:"result",result:{}}));}`);
+  const frames = new FrameService(process.execPath, worker, "", dir, 30_000);
+  const base = { project: project(), files: [], root: path.join(dir, "r"), cacheRoot: dir, sourceCache: dir };
+  const agentFrame = frames.render({ ...base, time: 1 }, "agent-1");
+  const started = Date.now();
+  const review = await frames.render({ ...base, time: 0 }, "review-1", { line: "review", timeoutMs: 10_000 });
+  assert.equal(String(review), "review-png");
+  assert.ok(Date.now() - started < 5000, "review capture did not wait behind the hanging agent frame");
+  const done = assert.rejects(agentFrame, /cancelled/);
+  frames.cancel("agent-1");
+  await done;
 });

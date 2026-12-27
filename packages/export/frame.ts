@@ -7,10 +7,10 @@ import { resolveOutput } from "../project-core/output";
 import { rawFrameBytes } from "../project-core/frames";
 import { atomic, binary, run } from "../project-core/store";
 import { exportProject } from "../motion/export";
-import { renderHyperframesMotion } from "../motion/hyperframes-export";
+import { findCachedMotion, renderHyperframesMotion } from "../motion/hyperframes-export";
 import { renderCaptionFrame } from "../motion/caption-export";
 import { copyWorkingFile } from "./working-copy";
-import { planSnapshot } from "./snapshot";
+import { planSnapshot, pointTo, shouldLinkSnapshotFile } from "./snapshot";
 import type { SnapshotFile } from "./types";
 
 /** The one-frame range that contains `time`, by the shared export frame rule. */
@@ -26,23 +26,41 @@ export function frameRange(p: Project, time: number) {
 /** Which files one frame needs, resolved and permission-checked in the app process. */
 export async function planFrame(p: Project, directory: string, roots: AssetRoot[], time: number) {
   const range = frameRange(p, time);
-  const plan = await planSnapshot(p, directory, roots, range);
+  const plan = await planSnapshot(p, directory, roots, range, undefined, { videoOnly: true });
   return { ...plan, range };
 }
 
 /**
- * Keeps a private per-project copy of the frame's media. Copies are copy-on-write clones where
- * the disk supports them, and are reused while the source size and time are unchanged.
- * Sources are never modified, so no hashing is needed for preview pictures.
+ * Keeps a private per-project copy of the frame's media. Large files on another drive (e.g. Nami Cloud)
+ * are symlinked when `allowLink` is enabled in a private slot directory, avoiding multi-GB cloud downloads
+ * for a single frame. Same-drive files use copy-on-write clones where supported and are reused while unchanged.
  */
-export async function syncFrameRoot(root: string, project: Project, files: SnapshotFile[]) {
+export async function syncFrameRoot(
+  root: string,
+  project: Project,
+  files: SnapshotFile[],
+  options: {
+    /** Allow symlinking large cross-device sources with a verified sibling `snapshot-manifest.json`. */
+    allowLink?: boolean;
+    link?: (f: SnapshotFile, source: import("node:fs").Stats, rootDevice: number) => boolean;
+  } = {},
+) {
   await fs.mkdir(root, { recursive: true });
   const folder = await fs.lstat(root);
   if (!folder.isDirectory()) throw new Error("Invalid frame folder");
   // Mark ownership only after checking the slot itself. Atomic replacement also
   // avoids writing through a stale link in place of the process marker.
   await atomic(path.join(root, "worker.pid"), process.pid);
+  const allowLink = Boolean(options.allowLink || options.link);
+  if (allowLink) {
+    const parent = path.dirname(root);
+    if (!(await fs.lstat(parent)).isDirectory()) throw new Error("Invalid frame folder");
+    await atomic(path.join(parent, "worker.pid"), process.pid);
+  }
   const device = folder.dev;
+  const link = options.link ?? (options.allowLink
+    ? (f: SnapshotFile, st: import("node:fs").Stats, dev: number) => shouldLinkSnapshotFile(f.size, st.dev, dev)
+    : () => false);
   const parents = new Set([root]);
   async function destination(relative: string) {
     const file = path.resolve(root, relative);
@@ -59,7 +77,7 @@ export async function syncFrameRoot(root: string, project: Project, files: Snaps
     return file;
   }
   const manifestFile = path.join(root, "frame-manifest.json");
-  const manifest: Record<string, { source: string; size: number; mtimeMs: number; ino: number; ctimeMs: number }> =
+  const manifest: Record<string, { source: string; size: number; mtimeMs: number; ino: number; ctimeMs: number; linked?: boolean }> =
     JSON.parse(await fs.readFile(manifestFile, "utf8").catch(() => "{}"));
   // The previous worker has released this slot. Prune only its known inputs.
   const keep = new Set(files.map(f => f.target));
@@ -74,17 +92,44 @@ export async function syncFrameRoot(root: string, project: Project, files: Snaps
     const before = await fs.stat(f.source);
     const changed = () => new Error("Source changed while preparing the frame: " + path.basename(f.source));
     if (!before.isFile() || before.size !== f.size || before.mtimeMs !== f.mtimeMs) throw changed();
-    if (known?.source === f.source && known.size === f.size && known.mtimeMs === f.mtimeMs &&
-        known.ino === before.ino && known.ctimeMs === before.ctimeMs &&
-        await fs.lstat(target).then(st => st.isFile(), () => false)) continue;
+    const wantsLink = link(f, before, device);
+    const intact = known?.source === f.source && known.size === f.size && known.mtimeMs === f.mtimeMs &&
+      known.ino === before.ino && known.ctimeMs === before.ctimeMs &&
+      (known.linked
+        ? wantsLink && await fs.lstat(target).then(st => st.isSymbolicLink(), () => false) &&
+          await fs.readlink(target).then(dest => path.resolve(path.dirname(target), dest) === f.source, () => false)
+        : await fs.lstat(target).then(st => st.isFile(), () => false));
+    if (intact) {
+      if (known.linked) f.linked = true;
+      continue;
+    }
     await fs.rm(target, { force: true });
-    await copyWorkingFile(f.source, target, f.size, before.dev === device);
+    const pointed = wantsLink && await pointTo(f.source, target);
+    if (pointed) f.linked = true;
+    else {
+      delete f.linked;
+      await copyWorkingFile(f.source, target, f.size, before.dev === device);
+    }
     const after = await fs.stat(f.source);
     if (after.size !== f.size || after.mtimeMs !== f.mtimeMs || after.ino !== before.ino) throw changed();
-    manifest[f.target] = { source: f.source, size: f.size, mtimeMs: f.mtimeMs, ino: after.ino, ctimeMs: after.ctimeMs };
+    manifest[f.target] = {
+      source: f.source, size: f.size, mtimeMs: f.mtimeMs, ino: after.ino, ctimeMs: after.ctimeMs,
+      ...(pointed ? { linked: true } : {}),
+    };
   }
   await atomic(manifestFile, manifest);
+  if (allowLink) await atomic(path.join(path.dirname(root), "snapshot-manifest.json"), files);
   await atomic(path.join(root, "project.nami.json"), project);
+}
+
+/** Re-verify symlinked sources after frame rendering so mid-render edits never produce mixed evidence. */
+export async function verifyLinkedFrameSources(files: SnapshotFile[]) {
+  for (const f of files) {
+    if (!f.linked) continue;
+    const st = await fs.stat(f.source);
+    if (!st.isFile() || st.size !== f.size || st.mtimeMs !== f.mtimeMs)
+      throw new Error("Source changed while preparing the frame: " + path.basename(f.source));
+  }
 }
 
 /**
@@ -108,8 +153,14 @@ export async function composeFrame(
   },
 ): Promise<Buffer> {
   const range = frameRange(project, time);
-  const settings = resolveOutput(project, options.width
-    ? { kind: "video", size: "custom", width: options.width, fps: project.canvas.fps }
+  const longEdge = Math.max(project.canvas.width, project.canvas.height);
+  const targetWidth = options.width ?? (
+    options.maxEdge && longEdge > options.maxEdge
+      ? Math.max(2, Math.round((project.canvas.width * options.maxEdge) / longEdge))
+      : undefined
+  );
+  const settings = resolveOutput(project, targetWidth
+    ? { kind: "video", size: "custom", width: targetWidth, fps: project.canvas.fps }
     : { kind: "video", size: "original", fps: project.canvas.fps });
   const p = structuredClone(project);
   p.canvas.width = settings.width;
@@ -117,22 +168,49 @@ export async function composeFrame(
   await fs.mkdir(options.temp, { recursive: true });
   try {
     const prepared: Record<string, string> = {}, motionOffsets: Record<string, number> = {};
-    for (const c of p.clips) {
-      if (!c.motionId || c.start >= range.end || c.start + c.duration <= range.start) continue;
-      if (p.tracks.find((t) => t.id === c.trackId)?.hidden) continue;
+    const motionClips = p.clips.filter(
+      (c) =>
+        c.motionId &&
+        c.start < range.end &&
+        c.start + c.duration > range.start &&
+        !p.tracks.find((t) => t.id === c.trackId)?.hidden,
+    );
+    const uncached: typeof motionClips = [];
+    for (const c of motionClips) {
       options.signal.throwIfAborted();
-      const captureRange = { start: Math.max(0, range.start - c.start), end: Math.min(c.duration, range.end - c.start) };
-      motionOffsets[c.id] = captureRange.start;
-      prepared[c.id] = await renderHyperframesMotion(p, c, root, {
-        cacheRoot: options.cacheRoot,
-        sourceCache: options.sourceCache,
-        runtime: options.runtime,
-        signal: options.signal,
-        captureRange,
-        chromePath: options.chromePath,
-        report: () => {},
-      });
+      // Reuse any already-rendered full-clip motion (at composed or original canvas size) to skip Chromium boot.
+      const cached =
+        (await findCachedMotion(p, c, { cacheRoot: options.cacheRoot, sourceCache: options.sourceCache, runtime: options.runtime })) ||
+        (p.canvas.width !== project.canvas.width || p.canvas.height !== project.canvas.height
+          ? await findCachedMotion(project, c, { cacheRoot: options.cacheRoot, sourceCache: options.sourceCache, runtime: options.runtime })
+          : null);
+      if (cached) {
+        prepared[c.id] = cached;
+        motionOffsets[c.id] = 0;
+      } else {
+        uncached.push(c);
+      }
     }
+    let nextMotion = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(2, uncached.length) }, async () => {
+        while (nextMotion < uncached.length) {
+          const c = uncached[nextMotion++];
+          options.signal.throwIfAborted();
+          const captureRange = { start: Math.max(0, range.start - c.start), end: Math.min(c.duration, range.end - c.start) };
+          motionOffsets[c.id] = captureRange.start;
+          prepared[c.id] = await renderHyperframesMotion(p, c, root, {
+            cacheRoot: options.cacheRoot,
+            sourceCache: options.sourceCache,
+            runtime: options.runtime,
+            signal: options.signal,
+            captureRange,
+            chromePath: options.chromePath,
+            report: () => {},
+          });
+        }
+      }),
+    );
     const captions =
       p.captionsEnabled !== false && p.captions?.length
         ? await renderCaptionFrame(p, time, options.temp)

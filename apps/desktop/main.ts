@@ -615,8 +615,15 @@ function cancelReviewMic() {
   reviewMic = undefined;
 }
 const reviewFrameMaxEdge = 1600;
+const reviewFrameTimeoutMs = 60_000;
 const reviewFrames = new ReviewFrames();
-async function backgroundFrame(target: ProjectStore, time: number, revision: number, owner = "") {
+async function backgroundFrame(
+  target: ProjectStore,
+  time: number,
+  revision: number,
+  owner = "",
+  options?: { line?: "frame" | "review"; timeoutMs?: number },
+) {
   const p = target.snapshot(), directory = target.directory;
   if (!p || p.revision !== revision) throw new Error("Project changed. Read the current revision first.");
   const plan = await planFrame(p, directory, await assetRoots(target.root), time);
@@ -631,6 +638,7 @@ async function backgroundFrame(target: ProjectStore, time: number, revision: num
       maxEdge: reviewFrameMaxEdge,
     },
     owner,
+    options,
   );
   return writeCapture(directory, p, time, png, "composed");
 }
@@ -1931,7 +1939,25 @@ async function dispatch(
         throw Error("Project changed. Choose the frame again.");
       if (!Number.isSafeInteger(a.time) || a.time < 0 || a.time >= duration(p))
         throw Error("Choose a frame inside the video.");
-      return reviewFrames.get(store.directory,p.id,p.revision,a.time, () => backgroundFrame(store,a.time,p.revision));
+      const requestId = typeof a.requestId === "string" && a.requestId ? a.requestId : undefined;
+      const owner = `review:${uid()}`;
+      return reviewFrames.get(
+        store.directory,
+        p.id,
+        p.revision,
+        a.time,
+        () => backgroundFrame(store, a.time, p.revision, owner, { line: "review", timeoutMs: reviewFrameTimeoutMs }),
+        {
+          requestId,
+          force: Boolean(a.force),
+          cancel: () => frames.cancel(owner),
+        },
+      );
+    }
+    case "reviewCaptureCancel": {
+      if (agent) throw new Error("Use the review frame tool");
+      if (typeof a?.requestId === "string" && a.requestId) reviewFrames.cancel(a.requestId);
+      return true;
     }
     case "reviewSave": {
       if (agent) throw new Error("Save visual notes in the editor");
