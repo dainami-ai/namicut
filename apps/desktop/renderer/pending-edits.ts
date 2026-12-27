@@ -108,9 +108,11 @@ export class PendingEdits<View = unknown> {
     });
   }
   private finish(state = this.server) {
+    const from = this.batch?.projectId, open = this.io.current().project?.id;
     this.batch = null;
     this.server = null;
-    if (state) this.io.show(this.receive(state));
+    // Another project was opened while these saved: its window must not go back to the old one.
+    if (state && (open === from || state.project?.id !== from)) this.io.show(this.receive(state));
     this.wake();
   }
   private async takeBack(batch: Batch, error: unknown, view: View) {

@@ -81,6 +81,19 @@ test("a cut is on screen before it is saved, and the saved project is the one sh
   } finally { await s.done(); }
 });
 
+test("cuts still saving do not bring their project back after another one was opened", async () => {
+  let open = () => {};
+  const s = await setup(() => new Promise((r) => { open = r as () => void; }));
+  try {
+    s.edits.edit({ type: "split", id: camera(s.state.project)[0].id, at: ticks(10) }, "");
+    const other = createProject("Other");
+    s.state = s.edits.receive({ project: other });
+    open(); await s.edits.idle();
+    assert.equal(s.state.project.id, other.id);
+    assert.equal(camera(s.session.project).length, 2, "the cut is still saved in its own project");
+  } finally { await s.done(); }
+});
+
 test("ten fast cuts, then ten undos and a redo, all while saves are running", async () => {
   const s = await setup();
   try {
