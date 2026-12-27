@@ -1714,7 +1714,7 @@ function App() {
         )
       )
         return;
-      const tool = timelineToolShortcut(e);
+      const tool = timelineToolShortcut(e, shortcuts.mac);
       if (tool) {
         e.preventDefault();
         setTimelineTool(tool);
@@ -2500,7 +2500,7 @@ function App() {
                   </button>
                   <button
                     className="play"
-                    data-tip="Play / pause" data-keys="Space" data-more="← → one frame · ⇧← ⇧→ one second"
+                    data-tip="Play / pause" data-keys="Space" data-more={shortcuts.mac ? "← → one frame · ⇧← ⇧→ one second" : "← → one frame · Shift ← → one second"}
                     disabled={!total}
                     onClick={() => {
                       if (now() >= total) setTime(0);
@@ -3019,7 +3019,7 @@ function App() {
                   <button
                     className="tb-btn tb-icon"
                     disabled={!canDeleteSelection || busy}
-                    aria-label="Delete" data-tip="Delete" data-keys="⌫" data-more="Clip, words, range or gap · the gap closes"
+                    aria-label="Delete" data-tip="Delete" data-keys={shortcuts.mac ? "⌫" : "Del"} data-more="Clip, words, range or gap · the gap closes"
                     onClick={() => void deleteSelection()}
                   >
                     <Icon name="trash" size={16} />
@@ -4007,10 +4007,10 @@ function DefaultLayoutClip({range, zoom, fps, cutMode, disabled, selected, curso
 
 type TimelineTool = "select" | "blade";
 const TOOLS: { id: TimelineTool; label: string; icon: string; keys: string; more: string }[] = [
-  { id: "select", label: "Select", icon: "pointer", keys: "Ctrl A", more: "Pick, move and trim clips" },
-  { id: "blade", label: "Split", icon: "cut", keys: "Ctrl S", more: "Click a clip to split it there" },
+  { id: "select", label: "Select", icon: "pointer", keys: shortcuts.mac ? "Ctrl A" : "V", more: "Pick, move and trim clips" },
+  { id: "blade", label: "Split", icon: "cut", keys: shortcuts.mac ? "Ctrl S" : "B", more: "Click a clip to split it there" },
 ];
-/** One pill shows the tool you're on; click it for the list (CapCut style). Ctrl A / Ctrl S switch from anywhere. */
+/** One pill shows the tool you're on; click it for the list (CapCut style). Its keys switch from anywhere. */
 function ToolPill({ tool, onTool }: { tool: TimelineTool; onTool: (t: TimelineTool) => void }) {
   const [open, setOpen] = useState(false);
   // No tooltip over the open menu, and none again until the pointer leaves the pill and comes back.

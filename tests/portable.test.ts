@@ -1,3 +1,5 @@
+import "./platform-words.test";
+import "./network-paths.test";
 import "./picture-edits.test";
 // Also included by the full suite. Keep these tests independent of native helpers and media tools.
 import "./workflow.test";
@@ -134,8 +136,9 @@ test("Windows capture segments stay confined and use a shared pause-free timelin
     const args = trackArgs(role, spans, 30);
     assert.ok(args.includes("-n"));
     const filter = args[args.indexOf("-filter_complex") + 1];
-    assert.match(filter, /trim=duration=1\.250000/);
-    assert.match(filter, /trim=duration=0\.800000/);
+    const audio = role === "system" || role === "microphone";
+    assert.match(filter, audio ? /end_sample=60000\b/ : /end_frame=38\b/);
+    assert.match(filter, audio ? /end_sample=38400\b/ : /end_frame=24\b/);
     assert.match(filter, /concat=n=2/);
   }
 });

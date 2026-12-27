@@ -5,7 +5,7 @@ import { SpeechEnergy, merged, subtractQuiet, type SpeechAnalysis } from "../../
 export function decodeSpeechBoundaries(file:string, ffmpeg:string, signal?:AbortSignal):Promise<SpeechAnalysis> {
   return new Promise((resolve,reject)=>{
     const energy=new SpeechEnergy();
-    const child=spawn(ffmpeg,["-v","error","-i",file,"-map","0:a:0","-vn","-ar","16000","-ac","1","-f","s16le","pipe:1"],{signal});
+    const child=spawn(ffmpeg,["-v","error","-i",file,"-map","0:a:0","-vn","-ar","16000","-ac","1","-f","s16le","pipe:1"],{ windowsHide: true, signal});
     let carry: number|undefined, errors="";
     child.stdout.on("data",(data:Buffer)=>{
       let offset=0;
@@ -36,7 +36,7 @@ export async function detectSpeech(
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(executable, ["-f", wav, "-vm", model,
       "--vad-min-speech-duration-ms", "80", "--vad-min-silence-duration-ms", "200",
-      "--vad-speech-pad-ms", "30"], { signal });
+      "--vad-speech-pad-ms", "30"], { windowsHide: true, signal });
     let out = "", err = "";
     child.stdout.on("data", d => { out += d; if (out.length > 5_000_000) child.kill(); });
     child.stderr.on("data", d => { err = (err + d).slice(-3000); });

@@ -1,7 +1,7 @@
 import { operationScope } from "./operation-scope";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { atomic, confined } from "./store";
+import { atomic, confined, refuseOtherServers } from "./store";
 
 export type AssetRoot = { id: string; name: string; path: string; kind?:"file" };
 /** Grants are stored in workspace settings, never accepted from an agent command. */
@@ -35,6 +35,7 @@ export async function approvedFile(roots: AssetRoot[], file: string): Promise<st
       throw new Error("Use a file in a shared source folder.");
     file = path.join(root.path, ...parts);
   }
+  refuseOtherServers(file, roots.map(r => r.path));
   let real: string;
   try { real = await fs.realpath(file); }
   catch { throw new Error(`File unavailable: ${file}. Locate it or download it from cloud storage, then retry.`); }

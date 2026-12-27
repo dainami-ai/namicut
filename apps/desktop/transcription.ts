@@ -151,6 +151,7 @@ function processRun(
 ) {
   return new Promise<void>((resolve, reject) => {
     const child = spawn(command, args, {
+      windowsHide: true,
       signal,
       env: { ...process.env, GGML_BACKEND_PATH: path.dirname(runtime()) },
     });

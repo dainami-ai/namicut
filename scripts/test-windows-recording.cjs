@@ -160,6 +160,23 @@ module.exports = async function testRecording(call, evaluate, ffprobe, ffmpeg, w
     }
     assert.ok(source && child.exitCode === null, "Generated window missing from picker");
     await record({ kind: "window", sourceId: source.id }, ["screen"]);
+    // A window on top of the recorded one keeps its pointer and clicks out of the recording.
+    const { BrowserWindow } = require("electron");
+    const x = Math.round(source.x + source.logicalWidth / 2), y = Math.round(source.y + source.logicalHeight / 2);
+    const sampler = spawn(path.resolve("dist/nami-geometry.exe"), [id, 0, 0, 1, 1].map(String), { windowsHide: true });
+    const lines = require("node:readline").createInterface({ input: sampler.stdout })[Symbol.asyncIterator]();
+    const sample = async () => { sampler.stdin.write("sample\n"); return (await lines.next()).value; };
+    await run("powershell", ["-NoProfile", "-Command", "Add-Type -AssemblyName System.Windows.Forms; " +
+      `[System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(${x}, ${y})`], { windowsHide: true });
+    assert.match(await sample(), /^\d+ \d+ \d+ \d+ 0$/, "Pointer over the recorded window");
+    const cover = new BrowserWindow({ x: x - 100, y: y - 100, width: 200, height: 200, frame: false, focusable: false });
+    cover.setAlwaysOnTop(true, "screen-saver");
+    cover.moveTop();
+    await delay(700);
+    assert.equal(await sample(), "-", "Pointer over a covering window");
+    cover.destroy();
+    sampler.stdin.end();
+    console.log("Covered window keeps its pointer private");
   } finally {
     if (child) {
       fs.rmSync(marker(), { force: true });

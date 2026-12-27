@@ -123,9 +123,9 @@ async function renderShader(clip: Clip, start: number, w: number, h: number, fps
   const effects = customOf(clip);
   const codes = [...new Set(effects.map(e => e.code!))];
   const decode = spawn(binary("ffmpeg"), ["-v", "error", ...input, "-pix_fmt", "rgba", "-f", "rawvideo", "-"],
-    { stdio: ["ignore", "pipe", "inherit"], signal });
+    { windowsHide: true, stdio: ["ignore", "pipe", "inherit"], signal });
   const encode = spawn(binary("ffmpeg"), ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${w}x${h}`,
-    "-r", String(fps), "-i", "-", "-c:v", "qtrle", "-pix_fmt", "argb", out], { stdio: ["pipe", "ignore", "inherit"], signal });
+    "-r", String(fps), "-i", "-", "-c:v", "qtrle", "-pix_fmt", "argb", out], { windowsHide: true, stdio: ["pipe", "ignore", "inherit"], signal });
   const closed = [once(decode, "close"), once(encode, "close")];
   const done = Promise.all(closed);
   void done.catch(() => {});

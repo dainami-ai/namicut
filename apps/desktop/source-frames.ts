@@ -31,7 +31,7 @@ export const sourceTimeLabel = (t: number) => {
 function grab(ffmpeg: string, file: string, t: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const child = spawn(ffmpeg, ["-nostdin", "-v", "error", "-ss", (t / 1e6).toFixed(6), "-i", file, "-frames:v", "1", "-an", "-f", "image2pipe", "-c:v", "png", "-compression_level", "1", "-"],
-      { stdio: ["ignore", "pipe", "pipe"] });
+      { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     const out: Buffer[] = [];
     let err = "";
     child.stdout.on("data", (d) => out.push(d));

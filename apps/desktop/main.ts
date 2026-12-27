@@ -284,7 +284,7 @@ async function communitySource(id:string) {
 const templatePreviews = new Map<string, { motion: Motion; directory: string; libraryItem?: string; workspace?: string; digest?: string; defaultsKey?: string }>();
 type Recorder = ChildProcessWithoutNullStreams | WindowsRecorder;
 function spawnRecorder(): Recorder {
-  return process.platform === "win32" ? new WindowsRecorder() : spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
+  return process.platform === "win32" ? new WindowsRecorder() : spawn(helper(), [], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
 }
 let preview: Recorder | null = null;
 const captureSetup = new CaptureSetup();
@@ -847,7 +847,7 @@ let loginPath: Promise<string> | undefined;
 /** Apps opened from Finder get a minimal PATH; agent CLIs live where the user's shell finds them. */
 function shellPath() {
   return (loginPath ??= new Promise<string>((resolve) => {
-    const child = spawn(process.env.SHELL || "/bin/zsh", ["-lc", 'printf %s "$PATH"'], { stdio: ["ignore", "pipe", "ignore"] });
+    const child = spawn(process.env.SHELL || "/bin/zsh", ["-lc", 'printf %s "$PATH"'], { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
     child.stdout.on("data", (d) => (out += d));
     const timer = setTimeout(() => child.kill(), 5000);
@@ -885,7 +885,7 @@ function appDeps(): AppDeps {
         delete env.CLAUDE_CONFIG_DIR;
       }
       await new Promise<void>((resolve, reject) => {
-        const child = spawn(command, args, { cwd: home, env, stdio: ["ignore", "pipe", "pipe"] });
+        const child = spawn(command, args, { windowsHide: true, cwd: home, env, stdio: ["ignore", "pipe", "pipe"] });
         child.stdout.resume();
         child.stderr.resume();
         const timer = setTimeout(() => child.kill(), 60_000);
@@ -2849,7 +2849,7 @@ async function dispatch(
         );
       if (!file) throw new Error("Choose a workspace or project first");
       if (a.action === "copy") clipboard.writeText(file);
-      else if (a.action === "open" && a.target === "brief") {
+      else if (a.action === "open" && a.target === "brief" && /\.(md|txt|pdf|docx)$/i.test(file)) {
         const error = await shell.openPath(file);
         if (error) throw new Error(error);
       } else shell.showItemInFolder(file);
@@ -2962,7 +2962,7 @@ async function dispatch(
           filters: [
             {
               name: "Images",
-              extensions: ["png", "jpg", "jpeg", "webp", "heic"],
+              extensions: ["png", "jpg", "jpeg", "webp", ...(process.platform === "darwin" ? ["heic"] : [])],
             },
           ],
         });
@@ -4683,6 +4683,13 @@ async function dispatch(
       if (agent) throw new Error("Not available to agents");
       await beside.checkHost();
       return beside.public();
+    case "appMenu": {
+      if (agent) throw new Error("Not available to agents");
+      const scale = win.webContents.getZoomFactor();
+      const [x, y] = [a.x, a.y].map(v => Math.max(0, Math.round(Number(v) * scale) || 0));
+      Menu.getApplicationMenu()?.popup({ window: win, x, y });
+      return true;
+    }
     case "accessibilitySettings":
       if (agent) throw new Error("Not available to agents");
       return shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility");
@@ -6163,11 +6170,14 @@ app.whenReady().then(async () => {
     minHeight: NORMAL_MINIMUM.h,
     title: "NamiCut",
     backgroundColor: "#202020",
-    // Other desktops need the native frame for minimize, maximize and close.
+    // One row everywhere. Elsewhere the system draws minimize, maximize and close over our top bar (58 px, 1 px line).
     ...(process.platform === "darwin" ? {
       titleBarStyle: "hiddenInset" as const,
       trafficLightPosition: { x: 21, y: 22 },
-    } : {}),
+    } : {
+      titleBarStyle: "hidden" as const,
+      titleBarOverlay: { color: "#00000000", symbolColor: "#dedede", height: 57 },
+    }),
     icon: path.join(app.getAppPath(), "build/icon.png"),
     webPreferences: {
       backgroundThrottling:false,

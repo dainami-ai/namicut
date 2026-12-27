@@ -72,6 +72,18 @@ type Lane = {
 export class UnsupportedSource extends Error {}
 
 /**
+ * Uses the video chip when it takes this file, else the software decoder (many Windows PCs and all remote desktops
+ * refuse "prefer-hardware"). Leaves the working choice in `config`; false when neither can play it.
+ */
+export async function chooseDecoder(config: VideoDecoderConfig, supported: (config: VideoDecoderConfig) => Promise<boolean>) {
+  for (const choice of ["prefer-hardware", "no-preference"] as const) {
+    config.hardwareAcceleration = choice;
+    if (await supported(config)) return true;
+  }
+  return false;
+}
+
+/**
  * One video file: one demuxer and at most TWO hardware decoders, shared by every run that shows this file. The
  * scheduler lists the segments to decode in timeline order. A segment that the playing decoder can reach by just
  * decoding on (a short forward jump with no keyframe between) stays on that decoder; any other one (a backward
@@ -118,9 +130,8 @@ export class VideoSourceReader {
     if (!video) throw new Error("No picture in this file");
     const config = await video.getDecoderConfig();
     if (!config) throw new UnsupportedSource(`Can't decode ${video.codec ?? "this codec"}`);
-    config.hardwareAcceleration = "prefer-hardware";
-    const support = await VideoDecoder.isConfigSupported(config);
-    if (!support.supported) throw new UnsupportedSource(`Unsupported codec ${config.codec}`);
+    if (!(await chooseDecoder(config, async (c) => !!(await VideoDecoder.isConfigSupported(c)).supported)))
+      throw new UnsupportedSource(`Unsupported codec ${config.codec}`);
     this.width = video.displayWidth;
     this.height = video.displayHeight;
     this.cap = frameCap(this.width, this.height);

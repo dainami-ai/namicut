@@ -1,3 +1,4 @@
+import { words } from "../../../packages/project-core/platform-words";
 import { FileDrag } from "./file-drag";
 import React, { useState, useEffect, useRef } from "react";
 import {
@@ -188,7 +189,7 @@ export function ExportQueue({
                       void call("exportFile", { jobId: j.id, action: "reveal" })
                     }
                   >
-                    Show in Finder
+                    Show in {words.files}
                   </button>
                   <button
                     onClick={() =>

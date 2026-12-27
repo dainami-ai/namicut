@@ -5,7 +5,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 // Arguments (including media paths) are passed verbatim, never through a shell.
 const supervisor = `
   const child = require("node:child_process").spawn(process.argv[2], process.argv.slice(3), {
-    stdio: ["ignore", "inherit", "inherit"]
+    windowsHide: true, stdio: ["ignore", "inherit", "inherit"]
   });
   let stopping = false;
   function stop() {
@@ -31,6 +31,7 @@ const supervisor = `
 
 export function backgroundProcess(binary: string, args: string[], partial = "") {
   const child = spawn(process.execPath, ["-e", supervisor, "--", partial, binary, ...args], {
+    windowsHide: true,
     env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
   });
   child.stdin.on("error", () => {}); // The job may already have exited.

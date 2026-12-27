@@ -1,18 +1,22 @@
+import { words } from "../../packages/project-core/platform-words";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { run } from "../../packages/project-core/store";
-const root = "/System/Library/Desktop Pictures";
+const mac = process.platform === "darwin";
+const root = mac ? "/System/Library/Desktop Pictures"
+  : process.platform === "win32" ? path.join(process.env.SystemRoot || "C:\\Windows", "Web", "Wallpaper") : "";
 type Entry = { id: string; name: string; file: string };
 let entries: Entry[] = [];
 // Remote Apple catalogue entries are deliberately excluded. Existing project copies remain valid.
 export async function installedWallpapers() {
-  entries = (await fs.readdir(root).catch(() => []))
-    .filter((n) => /\.(heic|png|jpe?g)$/i.test(n))
+  // Windows keeps its wallpapers one folder down (Windows, ThemeA…).
+  entries = (root ? await fs.readdir(root, { recursive: !mac }).catch(() => []) : [])
+    .filter((n) => (mac ? /\.(heic|png|jpe?g)$/i : /\.(png|jpe?g)$/i).test(n))
     .map((name) => ({
       id: createHash("sha256").update(name).digest("hex").slice(0, 20),
-      name: name.replace(/\.[^.]+$/, ""),
+      name: path.basename(name).replace(/\.[^.]+$/, ""),
       file: path.join(root, name),
     }));
   entries.sort((a, b) => a.name.localeCompare(b.name));
@@ -41,7 +45,7 @@ export async function wallpaperFile(
   const entry = entries.find((e) => e.id === id);
   if (!entry)
     throw new Error(
-      "This wallpaper is not installed on this Mac. Choose an image from your files.",
+      `This wallpaper is not installed on this ${words.computer}. Choose an image from your files.`,
     );
   const key = path.join(cache, id + (thumbnail ? "-thumb" : "")),
     dest = key + ".png";
@@ -51,7 +55,8 @@ export async function wallpaperFile(
     if (await validImage(dest)) return dest;
     const temp = key + "-" + randomUUID() + ".png";
     try {
-      await run("/usr/bin/sips", [
+      if (!mac) await sharp(entry.file).resize(thumbnail ? { width: 320, height: 320, fit: "inside" } : undefined).png().toFile(temp);
+      else await run("/usr/bin/sips", [
         ...(thumbnail ? ["-Z", "320"] : []),
         "-s",
         "format",
@@ -62,7 +67,7 @@ export async function wallpaperFile(
       ]);
       if (!(await validImage(temp)))
         throw new Error(
-          "This Mac wallpaper could not be decoded. Choose another image.",
+          `This ${words.computer} wallpaper could not be decoded. Choose another image.`,
         );
       await fs.rename(temp, dest);
       return dest;
@@ -83,6 +88,7 @@ export async function prepareImage(file: string, cache: string) {
       throw new Error("Choose a valid still image");
     return file;
   }
+  if (!mac) throw new Error("HEIC pictures need a Mac. Choose a PNG, JPEG or WebP image.");
   await fs.mkdir(cache, { recursive: true });
   const dest = path.join(cache, "background-" + randomUUID() + ".png");
   try {

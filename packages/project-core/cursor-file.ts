@@ -3,6 +3,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { Project } from "./index";
+import { refuseOtherServers } from "./store";
 import { buildTrack, parseCursorFile, type CursorTrack } from "./cursor-data";
 import { autoZoomCandidates, zoomStyleOf, setCursorTrack, type AutoCandidate } from "./zooms";
 
@@ -17,6 +18,7 @@ export async function loadCursorTracks(p: Project, directory: string): Promise<C
     const asset = p.assets.find((a) => a.id === screen?.assetId);
     if (!cursor || !screen || !asset || asset.kind !== "video") continue;
     try {
+      refuseOtherServers(path.resolve(directory, cursor.path), [directory, root]);
       const file = await fs.realpath(path.resolve(directory, cursor.path));
       if (!inside(root, file)) continue;
       const stat = await fs.stat(file);

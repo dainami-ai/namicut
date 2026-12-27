@@ -3,6 +3,7 @@ type Modifiers = Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altKey" | "shiftKe
 export function shortcutsFor(platform: string) {
   const mac = platform.startsWith("Mac");
   return {
+    mac,
     label: (key: string, shift = false) =>
       mac ? (shift ? "⇧⌘" : "⌘") + key : (shift ? "Ctrl+Shift+" : "Ctrl+") + key,
     ariaModifier: mac ? "Meta" : "Control",

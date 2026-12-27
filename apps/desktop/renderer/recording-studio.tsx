@@ -1,3 +1,4 @@
+import { words } from "../../../packages/project-core/platform-words";
 import { RecordingLayout } from "./recording-layout";
 import { useDialogFocus } from "./dialog-focus";
 import React, { useEffect, useState, useRef } from "react";
@@ -407,7 +408,7 @@ export function RecordingStudio({
     ...(sources?.windows || []).map((s: any) => ({ ...s, kind: "window" })),
   ];
 
-  const sourceError = stoppedByUser ? "Screen sharing stopped in macOS." : denied ? "macOS blocked screen recording. Check access in System Settings."
+  const sourceError = stoppedByUser ? `Screen sharing stopped in ${words.system}.` : denied ? `${words.system} blocked screen recording. Check access in ${words.settings}.`
     : unavailable ? "This source is no longer available."
     : previewError || failure || (screenOn && !selection && sources?.desktopError);
   const area = selection?.region;
@@ -508,7 +509,7 @@ export function RecordingStudio({
                   <div role="alert" className="st-error">
                     <span>{sourceError}</span>
                     {unavailable ? <button onClick={() => void choose(mode || "display")}>Choose source</button> : <>
-                      {denied && <button onClick={() => void window.nami.call("openScreenSettings")}>Open System Settings</button>}
+                      {denied && <button onClick={() => void window.nami.call("openScreenSettings")}>Open {words.settings}</button>}
                       <button onClick={() => { retryCount.current = 0; setStoppedByUser(false); setDenied(false); setEpoch(v => v + 1); void refresh(); }}>{stoppedByUser ? "Resume preview" : "Retry"}</button>
                     </>}
                   </div>

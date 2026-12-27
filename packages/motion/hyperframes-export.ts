@@ -199,7 +199,7 @@ export async function renderHyperframesMotion(
       "argb",
       temp,
     ],
-    { stdio: ["pipe", "ignore", "pipe"] },
+    { windowsHide: true, stdio: ["pipe", "ignore", "pipe"] },
   );
   let err = "";
   encoder.stderr.on("data", (d) => (err = (err + String(d)).slice(-6000)));

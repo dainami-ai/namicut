@@ -1,9 +1,30 @@
 import React, { useRef, useState } from "react";
 import { ActionIcon, ProjectMenu, type MenuProject } from "./project-menu";
+import { shortcuts } from "./shortcuts";
 import "./topbar.css";
 
-/** The macOS window buttons sit inside this pill (main.ts moves them there); one icon button follows. */
+// Windows and Linux draw minimize, maximize and close over the top right corner. Sheets and the top bar keep clear of them.
+if (!shortcuts.mac) globalThis.document?.documentElement.classList.add("window-controls-right");
+
+/**
+ * Mac: the window buttons sit inside this pill (main.ts moves them there). Elsewhere it starts with the app menu.
+ * One icon button follows.
+ */
 export function WindowPill({ fullScreen, children }: { fullScreen: boolean; children: React.ReactNode }) {
+  if (!shortcuts.mac)
+    return (
+      <div className="window-pill has-menu">
+        <button className="pill-button" aria-label="Menu" aria-haspopup="menu" data-tip="Menu"
+          onClick={(e) => {
+            const box = e.currentTarget.getBoundingClientRect();
+            void window.nami.call("appMenu", { x: box.left, y: box.bottom + 6 });
+          }}>
+          <PillIcon name="menu" />
+        </button>
+        <i className="window-pill-divider" aria-hidden="true" />
+        {children}
+      </div>
+    );
   return (
     <div className={`window-pill ${fullScreen ? "full-screen" : ""}`}>
       {!fullScreen && <span className="window-lights" aria-hidden="true" />}
@@ -13,12 +34,14 @@ export function WindowPill({ fullScreen, children }: { fullScreen: boolean; chil
   );
 }
 
-export function PillIcon({ name }: { name: "sidebar" | "back" }) {
+export function PillIcon({ name }: { name: "sidebar" | "back" | "menu" }) {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
       strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {name === "sidebar" ? (
         <><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M9 4v16" /></>
+      ) : name === "menu" ? (
+        <path d="M4 7h16M4 12h16M4 17h16" />
       ) : (
         <path d="m14.5 6-6 6 6 6" />
       )}

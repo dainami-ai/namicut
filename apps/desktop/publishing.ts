@@ -4,6 +4,7 @@
  * keys live encrypted with the Mac keychain, a send only happens after a review was approved in the app,
  * and a send that may have arrived is never sent again by itself.
  */
+import { words } from "../../packages/project-core/platform-words";
 import { promises as fs, openAsBlob } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -50,7 +51,7 @@ export function checkUrl(raw: string) {
   let u: URL;
   try { u = new URL(raw); } catch { throw new Error("Send to must be a full web address, like https://example.com/publish"); }
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
-  if (u.protocol !== "https:" && !(u.protocol === "http:" && local)) throw new Error("Use an https:// address (plain http only works for this Mac, e.g. http://localhost:5678)");
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && local)) throw new Error(`Use an https:// address (plain http only works for this ${words.computer}, e.g. http://localhost:5678)`);
   if (u.username || u.password) throw new Error("Put the key in Sign in with, not in the address");
   return u.toString();
 }
@@ -256,7 +257,7 @@ export class SenderStore {
   }
   private decryptKey(enc?: string): string {
     if (!enc) return "";
-    if (!this.vault.available()) throw new Error("The Mac keychain isn't available, so the key can't be read.");
+    if (!this.vault.available()) throw new Error(`The ${words.keys} isn't available, so the key can't be read.`);
     return this.vault.decrypt(Buffer.from(enc, "base64"));
   }
   /** Bind a custom destination to the saved endpoint and credentials without putting either in the queue. */
@@ -298,7 +299,7 @@ export class SenderStore {
     if (changed && !(pass && Date.now() - pass.at < 10 * 60_000))
       throw new Error("Send a test first. Save works once a test passes with this address and key.");
     if (newKey !== undefined && s.authKind !== "none") {
-      if (!this.vault.available()) throw new Error("The Mac keychain isn't available, so NamiCut can't store the key safely.");
+      if (!this.vault.available()) throw new Error(`The ${words.keys} isn't available, so NamiCut can't store the key safely.`);
       secrets[s.id] = this.vault.encrypt(newKey).toString("base64");
     }
     if (s.authKind === "none") delete secrets[s.id];

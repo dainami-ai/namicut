@@ -1,3 +1,4 @@
+import { shortcuts } from "./shortcuts";
 import { stamp } from "./review-list";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -256,7 +257,7 @@ export function LiveDrawing({
         ))}
         <button
           aria-label="Undo mark"
-          title="Undo last mark (⌘/Ctrl Z)"
+          title={`Undo last mark (${shortcuts.label("Z")})`}
           disabled={!history.length}
           onClick={undo}
         >

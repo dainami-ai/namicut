@@ -6,7 +6,7 @@ import { buildChunk, tablePlan } from "../apps/desktop/renderer/engine/layer-tab
 import { CLOCK, LAYER, playbackAnchor, playbackTime } from "../apps/desktop/renderer/engine/contract";
 import { heavyAssets, needsPreviewCopy } from "../packages/project-core/preview-copies";
 import { LayerCadence, PlaybackCadence, scrubRestMs, pickFrame, lookahead, frameCap, canRunOn, RUN_ON_MAX, sameRuns } from "../apps/desktop/renderer/engine/scheduler";
-import { pairAlpha } from "../apps/desktop/renderer/engine/source-pool";
+import { chooseDecoder, pairAlpha } from "../apps/desktop/renderer/engine/source-pool";
 import { LinearResampler } from "../apps/desktop/renderer/engine/resample";
 import { mixGain, toSample } from "../apps/desktop/renderer/engine/audio-ring";
 
@@ -443,4 +443,16 @@ test("resuming on a scrub keyframe starts continuous decode and leaves idle sour
   reader.reset([]);
   assert.ok(resets > idle, "an in-flight frame still requires a reset");
   assert.equal(reader.lanes[0].tags.size, 0);
+});
+
+test("the preview falls back to software decoding when the video chip refuses a file", async () => {
+  for (const [accepts, choice, works] of [
+    [["prefer-hardware", "no-preference"], "prefer-hardware", true],
+    [["no-preference"], "no-preference", true],
+    [[], "no-preference", false],
+  ] as const) {
+    const config: VideoDecoderConfig = { codec: "avc1.64001f" };
+    assert.equal(await chooseDecoder(config, async c => (accepts as readonly string[]).includes(c.hardwareAcceleration!)), works);
+    assert.equal(config.hardwareAcceleration, choice);
+  }
 });

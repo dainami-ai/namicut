@@ -163,7 +163,7 @@ export class CutoutService {
         inMatrix: s.color_space && s.color_space !== "unknown" ? undefined : "bt709" }));
       const result = await new Promise<{ error?: string }>((resolve) => {
         const child = spawn(this.o.executable, [this.o.workerPath, "--namicut-cutout-worker", request],
-          { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, stdio: ["ignore", "pipe", "pipe"] });
+          { windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, stdio: ["ignore", "pipe", "pipe"] });
         let buffer = "", last: any = {}, err = "";
         child.stdout.on("data", (d) => {
           buffer += String(d);

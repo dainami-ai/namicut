@@ -37,7 +37,7 @@ async function decode(file: string, h: FileHandle): Promise<Index> {
     "-show_entries","stream=channels","-of","csv=p=0",file])) === 1 ? 1 : 2;
   const child = spawn(binary("ffmpeg"), ["-v","error","-i",file,"-map","0:a:0","-vn",
     "-af","asetpts=PTS-STARTPTS,aresample=48000:async=1:first_pts=0:min_hard_comp=0.001",
-    "-ac", String(channels), "-f","s16le","pipe:1"], {stdio:["ignore","pipe","pipe"]});
+    "-ac", String(channels), "-f","s16le","pipe:1"], { windowsHide: true, stdio:["ignore","pipe","pipe"]});
   let errors = "", samples = 0, maximum = 0, low = 0, high = 0, bytes = 0, pos = 0;
   const buffer = Buffer.alloc(65536);
   function emit() {

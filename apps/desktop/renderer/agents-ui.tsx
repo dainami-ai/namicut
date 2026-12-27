@@ -1,3 +1,4 @@
+import { words } from "../../../packages/project-core/platform-words";
 import { canCreate, projectRole, roles, type AgentRole, type AccessOptions } from "../../../packages/mcp/roles";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -939,7 +940,7 @@ export function ConnectAgents({ agents, enabled, workspace, send, chooseWorkspac
             <button className="primary" disabled={working || (!requestOnly && !all && !selected.length && !permission.rules?.length && !(role === "full" && allowCreate))} onClick={() => change("approve")}>{permission.role ? "Save" : requestOnly ? "Connect only" : "Allow access"}</button>
           </div>
         </> : action === "Add agent" ? <>
-          {availableCount > 0 ? <p>Found on this {/Mac/.test(navigator.platform) ? "Mac" : "computer"}</p> :
+          {availableCount > 0 ? <p>Found on this {words.computer}</p> :
             <p>No new agents found. Install your agent, then return here.</p>}
           {availableHosts.filter(h => h.installer || h.name === "Claude Desktop").map(installRow)}
           {installed.map(a => <div key={a.id} data-agent={a.id} className="agents-row">

@@ -82,10 +82,10 @@ export async function runCutoutPipes(
     })));
   }
   try {
-    const decoder = spawn(ffmpeg, decode, { stdio: ["ignore", "pipe", "pipe"] });
+    const decoder = spawn(ffmpeg, decode, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     watch(decoder);
     decoder.stdout.on("error", stop);
-    const encoder = spawn(ffmpeg, encode, { stdio: ["pipe", "ignore", "pipe"] });
+    const encoder = spawn(ffmpeg, encode, { windowsHide: true, stdio: ["pipe", "ignore", "pipe"] });
     watch(encoder);
     encoder.stdin.on("error", stop);
     encoder.stdin.on("close", () => {

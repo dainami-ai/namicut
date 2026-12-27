@@ -1,3 +1,4 @@
+import { words } from "../../../packages/project-core/platform-words";
 import React, { useEffect, useRef, useState } from "react";
 import type {
   Project,
@@ -372,7 +373,7 @@ export function BackgroundPicker({
           {!!installed.length && (
             <details className="layout-disclosure">
               <summary>
-                On this Mac <span>{installed.length}</span>
+                On this {words.computer} <span>{installed.length}</span>
               </summary>
               <p className="control-note">
                 Local still images, copied into your project.
@@ -383,7 +384,7 @@ export function BackgroundPicker({
                     key={w.id}
                     disabled={!!loading}
                     title={w.name}
-                    aria-label={"Mac wallpaper " + w.name}
+                    aria-label={words.computer + " wallpaper " + w.name}
                     onClick={() => importImage({ wallpaperId: w.id })}
                   >
                     {!failed[w.id] ? (

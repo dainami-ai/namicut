@@ -1,3 +1,4 @@
+import { words } from "../../packages/project-core/platform-words";
 import { checkOperation } from '../../packages/project-core/operation-scope';
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -589,7 +590,7 @@ export class MaterialsService {
     const view = await this.d.viewFor(projectId);
     const m = await readMaterials(view.directory);
     if (!m.film) throw new Error("Add the filmed video first");
-    const job: FilmJob = { state: "transcribing", message: "Transcribing on this Mac…" };
+    const job: FilmJob = { state: "transcribing", message: `Transcribing on this ${words.computer}…` };
     this.filmJobs.set(projectId, job);
     this.changed(projectId);
     let last = 0;

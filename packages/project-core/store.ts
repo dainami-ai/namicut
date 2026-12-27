@@ -1,3 +1,4 @@
+import { words } from "./platform-words";
 import { importBrowserTake, type BrowserTakeRequest } from "./browser-import";
 import { finishPlacement, type PartsFile } from "./parts";
 import { checkOperation, operationScope } from "./operation-scope";
@@ -88,7 +89,18 @@ export function saveDocument(file: string, data: unknown) {
 export function projectRelative(root: string, file: string) {
   return path.relative(root, file).split(path.sep).join("/");
 }
+/**
+ * Windows signs in to a server as soon as a \\server\share path is touched, so a project from someone else must not name
+ * one. Call this before any other use of the path: network paths pass only on a share the user already works on.
+ */
+export function refuseOtherServers(file: string, roots: string[], p: Pick<typeof path, "resolve" | "parse"> = path) {
+  const drive = (value: string) => p.parse(p.resolve(value)).root.toLowerCase();
+  const own = drive(file);
+  if (own.startsWith("\\\\") && !roots.some((root) => drive(root) === own))
+    throw new Error("Path is outside the selected workspace");
+}
 export async function confined(root: string, file: string) {
+  refuseOtherServers(file, [root]);
   const [r, f] = await Promise.all([fs.realpath(root), fs.realpath(file)]);
   if (f !== r && !f.startsWith(r + path.sep))
     throw new Error("Path is outside the selected workspace");
@@ -141,6 +153,7 @@ export function run(
       return;
     }
     const child = spawn(executable, args, {
+      windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let out = "",
@@ -454,7 +467,7 @@ export class ProjectSession {
       const r = byId.get(id);
       if (!r) throw new Error(`Unknown change ${id} on this video (or older than the last ${RECEIPT_LIMIT} changes).`);
       if (r.action) throw new Error(`${id} is itself an ${r.action}. Undo or redo the original change instead.`);
-      if (r.revision <= this.wall) throw new Error(`"${r.summary}" came before Clean up, which moved files to the Trash, so it can't be ${action === "undo" ? "undone" : "redone"}.`);
+      if (r.revision <= this.wall) throw new Error(`"${r.summary}" came before Clean up, which moved files to the ${words.trash}, so it can't be ${action === "undo" ? "undone" : "redone"}.`);
       const denied = undoRight(actor, this.ownerOf(r));
       if (denied) throw new UndoRefused(denied);
       if (action === "undo" && this.undoneBy.has(id)) throw new Error(`"${r.summary}" is already undone. Use redo to put it back.`);
@@ -1025,7 +1038,7 @@ export class ProjectStore {
           .then(data=>JSON.parse(data)).catch(()=>null);
         if (pending?.id===id && pending.relative===relative) {
           if (pending.confirmed===true && !directoryFound) return;
-          e=Error("Move interrupted. Reconnect the drive and check the original folder and system Trash.");
+          e=Error(`Move interrupted. Reconnect the drive and check the original folder and ${words.trash === "Trash" ? "system Trash" : words.trash}.`);
         }
         if (dismissed[id] === relative) return;
         const missingFolder = !directoryFound && (e as NodeJS.ErrnoException).code === "ENOENT";
@@ -1151,6 +1164,7 @@ export class ProjectStore {
         throw new Error("Project identity differs from its registry");
       const root = await fs.realpath(d);
       const check = async (file: string) => {
+        refuseOtherServers(file, [d, root]);
         const actual = await fs.realpath(file);
         if (actual !== root && !actual.startsWith(root + path.sep))
           throw new Error("Path is outside the selected workspace");

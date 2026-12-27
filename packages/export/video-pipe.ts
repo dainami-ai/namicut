@@ -25,6 +25,7 @@ export async function pipeVideo(
 async function compose(args: string[], destination: Writable, signal?: AbortSignal, onData?: () => void) {
   if (signal?.aborted) throw new Error("Export cancelled");
   const child = spawn(binary("ffmpeg"), args, {
+    windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
   });
   let error = "",

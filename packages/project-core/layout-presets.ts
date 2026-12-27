@@ -113,7 +113,8 @@ export function bladeTime(
   );
   return at > start && at < start + duration ? at : null;
 }
-/** Ctrl+A = Select, Ctrl+S = Split (blade), Esc = Select. They work anywhere in the editor; the caller skips text
+/** Mac: Ctrl+A = Select, Ctrl+S = Split (blade). Elsewhere V and B, because Ctrl+A and Ctrl+S mean Select all and Save.
+ * Esc = Select everywhere. They work anywhere in the editor; the caller skips text
  * fields. Cmd+A stays "select all" (transcript words). */
 export function timelineToolShortcut(e: {
   key: string;
@@ -121,10 +122,11 @@ export function timelineToolShortcut(e: {
   metaKey: boolean;
   altKey: boolean;
   shiftKey: boolean;
-}) {
+}, mac = true) {
   if (e.altKey || e.shiftKey) return null;
   if (e.key === "Escape" && !e.ctrlKey && !e.metaKey) return "select";
-  if (!e.ctrlKey || e.metaKey) return null;
+  if (e.metaKey || e.ctrlKey !== mac) return null;
+  if (!mac) return e.key.toLowerCase() === "v" ? "select" : e.key.toLowerCase() === "b" ? "blade" : null;
   if (e.key.toLowerCase() === "a") return "select";
   if (e.key.toLowerCase() === "s") return "blade";
   return null;

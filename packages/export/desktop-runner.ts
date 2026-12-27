@@ -43,6 +43,7 @@ export function desktopExportRunner(
           path.join(request.directory, "request.json"),
         ],
         {
+          windowsHide: true,
           env,
           detached: process.platform !== "win32",
           stdio: ["ignore", "pipe", "pipe"],

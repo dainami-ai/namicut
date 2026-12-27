@@ -158,7 +158,7 @@ export async function renderVideo(
         "-nostats",
         output,
       ],
-      { stdio: ["pipe", "pipe", "pipe"] },
+      { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] },
     );
     const composeAbort = new AbortController();
     let error = "",
