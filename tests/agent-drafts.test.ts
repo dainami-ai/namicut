@@ -1,6 +1,6 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, realpath, rm, writeFile, rename, symlink } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import sharp from "sharp";
@@ -109,4 +109,21 @@ test("only project video exports can supply frames and no private delivery data 
   };
   await writeLocalDraft(ctx,{version:0,ops:[{op:"video",exportId:"v1"},{op:"cover.add",time:0.3}]});
   assert.equal((await readLocalDraft(ctx)).covers.length,1);
+});
+
+test("a replaced cover parent cannot redirect an approved source during selection", async t => {
+  const {ctx, directory, image} = await fixture(t);
+  const media = path.dirname(image), original = media + "-old", outside = media + "-other";
+  await mkdir(outside);
+  await sharp({create:{width:16,height:16,channels:3,background:"red"}}).png().toFile(path.join(outside,"PRIVATE.png"));
+  ctx.pick = async () => {
+    await rename(media, original);
+    await symlink(outside, media, "junction");
+    return [path.join(original,"PRIVATE.png")];
+  };
+  await assert.rejects(writeLocalDraft(ctx,{version:0,ops:[
+    {op:"cover.add",source:"media/PRIVATE.png"}, {op:"cover.add",pick:true}
+  ]}), /project file|PNG/);
+  assert.equal((await readLocalDraft(ctx)).version,0);
+  assert.deepEqual(await readdir(path.join(directory,"publish-files")).catch(e => { if (e.code === "ENOENT") return []; throw e; }),[]);
 });

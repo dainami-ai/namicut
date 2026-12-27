@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { promises as fs } from "node:fs";
+import { promises as fs, constants } from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
 import { approvedFile, type AssetRoot } from "../../packages/project-core/asset-roots";
@@ -74,7 +74,8 @@ function contentOp(projectId: string, pack: Pack, op: any, extras: Map<string, P
     ...(op.extra !== undefined && {extra:extras.get(key)}) };
 }
 
-type Cover = { from: string } | { time: number };
+type ImageInput = { from: string; roots?: AssetRoot[] };
+type Cover = ImageInput | { time: number };
 async function coverInputs(ctx: Context, ops: any[], pack: Pack, check: () => void) {
   const inputs: Cover[] = [];
   let pick = false;
@@ -84,7 +85,7 @@ async function coverInputs(ctx: Context, ops: any[], pack: Pack, check: () => vo
       try {
         const roots = await ctx.roots(op.source.startsWith("source/") || path.isAbsolute(op.source));
         const from = await operationScope.run({check, inputs:roots}, () => approvedFile(roots, op.source));
-        inputs.push({from});
+        inputs.push({from, roots});
       } catch { check(); throw new AccessProblem("source"); }
     } else if (Number.isFinite(op.time) && op.time >= 0 && pack.videoExportId && only(op, ["op","time"]))
       inputs.push({time: op.time});
@@ -102,10 +103,24 @@ async function coverInputs(ctx: Context, ops: any[], pack: Pack, check: () => vo
   return inputs;
 }
 
-async function saveImage(directory: string, from: string) {
-  const info = await fs.lstat(from);
-  if (!info.isFile() || info.size > 50 * 1024 * 1024) throw new AccessProblem("image");
-  const bytes = await fs.readFile(from);
+async function readImage({from, roots}: ImageInput, check: () => void) {
+  // A picker or a concurrent draft edit can leave a long gap after approval.
+  // Validate the opened file against the current approved path, then read only that handle.
+  check();
+  const handle = await fs.open(from, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    const info = await handle.stat({bigint:true});
+    if (!info.isFile() || info.size > 50 * 1024 * 1024) throw new AccessProblem("image");
+    const current = roots ? await operationScope.run({check, inputs:roots}, () => approvedFile(roots, from)) : from;
+    const expected = await fs.lstat(current,{bigint:true});
+    if (!expected.isFile() || info.dev !== expected.dev || info.ino !== expected.ino) throw new AccessProblem("image");
+    check();
+    return await handle.readFile();
+  } finally { await handle.close(); }
+}
+
+async function saveImage(directory: string, input: ImageInput, check: () => void) {
+  const bytes = await readImage(input, check);
   const {format} = await sharp(bytes).metadata();
   if (!format || !["png","jpeg","webp"].includes(format)) throw new AccessProblem("image");
   return addPublishFile(directory, `cover-${randomUUID()}.${format}`, bytes);
@@ -148,8 +163,8 @@ export async function writeLocalDraft(ctx: Context, args: {version?: number; ops
         let next = apply(before);
         for (const input of inputs) {
           check();
-          const file = await ("from" in input ? saveImage(directory, input.from) :
-            ctx.frame(directory, next.videoExportId!, input.time)).catch(() => { throw new AccessProblem("image"); });
+          const file = await ("from" in input ? saveImage(directory, input, check) :
+            ctx.frame(directory, next.videoExportId!, input.time)).catch(() => { check(); throw new AccessProblem("image"); });
           added.push(file.path);
           next = addCover(next, file.path);
         }
