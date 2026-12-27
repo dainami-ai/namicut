@@ -300,6 +300,7 @@ export type EffectCommand =
   | { type: "maskAdd"; target: string; mask: Omit<Mask, "id"> & { id?: string } }
   | { type: "maskUpdate"; id: string; value: Partial<Omit<Mask, "id">> }
   | { type: "maskRemove"; id: string };
+const EFFECT_FIELDS = ["id", "gradeId", "type", "from", "to", "params", "keys", "masks", "code"];
 export const EFFECT_COMMANDS = ["adjustAdd", "effectAdd", "effectUpdate", "effectRemove", "maskAdd", "maskUpdate", "maskRemove"] as const;
 
 /**
@@ -340,6 +341,8 @@ export function applyEffectCommand(p: Project, command: EffectCommand, uid: () =
         fail("Effects go on picture clips (camera, screen, image)");
       const e = command.effect;
       if (!e || (!isBuiltIn(e.type) && e.type !== "custom")) fail(`Effect type is one of ${EFFECT_TYPES.join(", ")}, custom`);
+      const stray = Object.keys(e).filter((k) => !EFFECT_FIELDS.includes(k));
+      if (stray.length) fail(`${stray.join(", ")} ${stray.length > 1 ? "are not effect fields" : "is not an effect field"}. Settings such as rampIn, rampOut and easing go inside params`);
       const effect: ClipEffect = { id: e.id || uid(), type: e.type, from: e.from, to: e.to, params: copy(e.params ?? {}), ...(e.type === "custom" ? { code: e.code } : {}),
         ...(e.keys ? { keys: copy(e.keys) } : {}), ...(e.masks ? { masks: copy(e.masks).map((m) => ({ ...m, id: m.id || uid() })) } : {}) };
       if (p.clips.some((x) => x.effects?.some((y) => y.id === effect.id))) fail("An effect with this id exists");
