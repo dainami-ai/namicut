@@ -54,7 +54,11 @@ async function open(feed) {
   for (let i = 0; i < 300; i++, await delay(200)) {
     const file = path.join(profile, "DevToolsActivePort");
     if (!fs.existsSync(file)) continue;
-    const url = "http://127.0.0.1:" + Number(fs.readFileSync(file, "utf8").split("\n")[0]) + "/json/list";
+    // Windows can hold the file for a moment while it is written.
+    let port = 0;
+    try { port = Number(fs.readFileSync(file, "utf8").split("\n")[0]); } catch {}
+    if (!port) continue;
+    const url = "http://127.0.0.1:" + port + "/json/list";
     const page = (await fetch(url).then(r => r.json()).catch(() => [])).find(p => p.type === "page" && p.url.startsWith("file:"));
     if (!page) continue;
     const socket = new WebSocket(page.webSocketDebuggerUrl);
@@ -85,7 +89,13 @@ async function run() {
   const feed = "http://127.0.0.1:" + server.address().port + "/";
 
   let app = await open(feed);
-  await app.call("create", { name: "Kept project" });
+  // An empty project is cleared on quit, so give it a clip.
+  const clip = path.join(root, "clip.mp4");
+  execFileSync(path.join(target, "resources", "media-tools", "ffmpeg.exe"),
+    ["-v", "error", "-f", "lavfi", "-i", "color=red:s=320x180:r=30:d=1", "-c:v", "libx264", clip]);
+  const { project, projectDirectory } = await app.call("create", { name: "Kept project" });
+  const imported = await app.call("import", { revision: project.revision, files: [clip], mode: "copy" });
+  const media = path.join(projectDirectory, imported.project.assets.find(a => a.kind === "video").path);
   const before = (await app.call("updateState")).version;
   assert.notEqual(before, "99.0.0");
   let view = await app.call("updateCheck");
@@ -115,8 +125,10 @@ async function run() {
   assert.equal(view.version, "99.0.0");
   assert.equal(view.phase, "latest", JSON.stringify(view));
   app.socket.close();
-  assert.ok(fs.readdirSync(path.join(workspace, "NamiCut Projects")).some(name => name.startsWith("Kept project")), "The project is gone");
-  console.log("The project is still there and the app says it is up to date");
+  const saved = JSON.parse(fs.readFileSync(path.join(projectDirectory, "project.nami.json"), "utf8"));
+  assert.equal(saved.id, project.id);
+  assert.deepEqual(fs.readFileSync(media), fs.readFileSync(clip));
+  console.log("The project and its clip are still there and the app says it is up to date");
 }
 run().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {
   await stop();
