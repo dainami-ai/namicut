@@ -27,7 +27,7 @@
 @property --trim-lead { syntax: "<length>"; inherits: true; initial-value: 0px; }
 .timeline-viewport.trim-lead :is(.track, .ruler, .group-overview, .group-scenes) > :not(.track-label),
 .timeline-viewport.trim-lead .timeline-content > .timeline-range,
-.timeline-viewport.trim-lead .timeline-playhead { translate: var(--trim-lead); }
+.timeline-viewport.trim-lead .timeline-playhead:not(.on-footage) { translate: var(--trim-lead); }
 
 /* Match the icon and text columns of the lanes below. */
 .editor-theme .timeline .timeline-group-header button.timeline-group-toggle { justify-content: flex-start; padding-inline: 2px; }
@@ -63,3 +63,11 @@
 .lane-size-menu button[aria-checked="true"] { color: var(--white); background: var(--gray-12); }
 .lane-size-menu i { height: 1px; margin: 4px 2px; background: var(--gray-12); }
 .editor-theme .timeline .track[data-lane] .timeline-clip.has-word-strip > .clip-speed { top: calc(var(--words) + 3px); }
+
+/* Snap: a dashed line through every lane. Blade: the time of the cut, in the ruler. */
+.timeline-snap { position: absolute; z-index: 10; top: 30px; bottom: 0; left: -1px; width: 3px;
+  background: repeating-linear-gradient(to bottom, var(--white) 0 5px, transparent 5px 9px) center / 1px 100% no-repeat, var(--black-a53); }
+.blade-tag { position: absolute; z-index: 10; top: 5px; left: 0; height: 20px; padding: 0 7px 0 5px; display: flex; align-items: center; gap: 5px;
+  border-radius: 5px; background: var(--white); color: var(--gray-2); font: 600 11px/1 ui-monospace, Menlo, Consolas, monospace; white-space: nowrap; }
+.blade-tag svg { display: block; flex: none; }
+:is(.timeline-snap, .blade-tag)[hidden], .timeline:not(.tool-blade) .blade-tag { display: none; }

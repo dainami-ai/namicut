@@ -994,6 +994,7 @@ import "./transcript-gaps.test";
 import "./caption-export-timing.test";
 
 import "./layouts.test";
+import "./timeline-feel.test";
 import "./layout-kinds.test";
 import "./zooms.test";
 import "./export-zoom.test";

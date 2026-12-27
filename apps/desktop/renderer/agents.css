@@ -215,6 +215,8 @@
 .app.narrow .timeline-toolbar { position: relative; z-index: 30; flex-wrap: nowrap !important; overflow: visible !important; }
 .app.narrow .timeline-toolbar > div:first-child { flex-wrap: nowrap !important; min-width: 0; overflow: hidden; }
 .app.narrow .timeline-toolbar > div:first-child > * { flex: none; }
+/* The open tool menu hangs below this row. */
+.app.narrow .timeline-toolbar > div:first-child:has(.tool-menu) { overflow: visible; }
 .app.narrow .timeline-toolbar > div:first-child > .muted { display: none; }
 .timeline-more-button { margin-left: auto; flex: none; font-size: 16px; line-height: 1; }
 .timeline-toolbar-more.as-menu { display: none !important; }

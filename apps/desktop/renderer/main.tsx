@@ -5,6 +5,8 @@ import type { WallpaperDraft } from "./background-picker";
 import { canvasBackground } from "./canvas-background";
 import { ClipFilmstrip } from "./clip-filmstrip";
 import { forgetFilm, holdFilm } from "./film-tiles";
+import { isInstant, PendingEdits } from "./pending-edits";
+import { nearestSnap, snapDrag, snapTargets } from "./timeline-snap";
 import {motionSourceKey} from "../../../packages/project-core/index";
 import { sceneLengthIssue, type SceneLength, type SceneLengthPlan } from "../../../packages/project-core/scene-length";
 import { SceneLengthDialog } from "./scene-length-dialog";
@@ -207,6 +209,25 @@ function TimelinePlayhead({ clock, view, scrolled }: { clock: PlaybackClock; vie
   useLayoutEffect(() => clock.subscribe(() => write()), [clock]);
   useLayoutEffect(() => { const fn = () => write(); scrolled.add(fn); return () => { scrolled.delete(fn); }; }, [scrolled]);
   return <div ref={el} className="playhead timeline-playhead"><span /></div>;
+}
+type TimelineMarks = { snap: (at: number | null) => void; blade: (at: number | null) => void };
+const NO_MARKS: TimelineMarks = { snap: () => {}, blade: () => {} };
+/** The snap line and the blade's time tag: moved straight in the page, so a drag or a hover draws nothing else. */
+function TimelineMarkLayer({ marks, view, fps }: { marks: { current: TimelineMarks }; view: { current: { zoom: number; scrollLeft: number } }; fps: number }) {
+  const snap = useRef<HTMLElement>(null), blade = useRef<HTMLSpanElement>(null), text = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const put = (el: HTMLElement | null, at: number | null, centred = "") => {
+      if (!el) return;
+      el.hidden = at === null;
+      if (at !== null) el.style.transform = `translateX(${144 + seconds(at) * view.current.zoom - view.current.scrollLeft}px)${centred}`;
+    };
+    marks.current = {
+      snap: (at) => put(snap.current, at),
+      blade: (at) => { if (at !== null && text.current) text.current.textContent = timecode(at); put(blade.current, at, " translateX(-50%)"); },
+    };
+    return () => { marks.current = NO_MARKS; };
+  }, [marks, view, fps]);
+  return <><i ref={snap} className="timeline-snap" hidden /><span ref={blade} className="blade-tag" hidden><Icon name="cut" size={12} /><span ref={text} /></span></>;
 }
 /** One Back to playhead pill for the timeline and the transcript: shown while following is off. */
 function FollowPill({ clock, onBack }: { clock: PlaybackClock; onBack: () => void }) {
@@ -450,6 +471,7 @@ function App() {
   const pendingZoomScroll = useRef<number | null>(null);
   const manualTimelineUntil = useRef(0);
   const timelineRef = useRef<HTMLElement>(null);
+  const timelinePress = useRef<EventTarget | null>(null);
   const inspectorRef = useRef<HTMLElement>(null);
   const [timelineTool, setTimelineTool] = useState<"select" | "blade">(
     "select",
@@ -741,9 +763,52 @@ function App() {
     const last = trimNext.current;
     if (span && last && last.mode === mode && last.span.at === span.at && last.span.shift === span.shift) return;
     trimLanded.current = landed;
+    // The red line stays on its picture while the left edge moves under it (cut away: it waits at the edge).
+    const line = timelineViewport.current?.querySelector(".timeline-playhead"), follows = mode === "left" && now() > c.start;
+    line?.classList.toggle("on-footage", !!span && follows);
+    if (landed && last && follows) seek(Math.max(c.start, now() + last.span.shift));
     trimNext.current = span && p ? { ids: new Set(linkedClips(p, c).map((v) => v.id)), mode, span, lead: rippleLead(c, mode, span) } : null;
     if (!trimNext.current) { cancelAnimationFrame(trimFrame.current); trimFrame.current = 0; rippleUpdate.current(null); return; }
     if (!trimFrame.current) trimFrame.current = requestAnimationFrame(() => { trimFrame.current = 0; rippleUpdate.current(trimNext.current); });
+  }
+  const marks = useRef<TimelineMarks>(NO_MARKS);
+  const showBlade = (at: number | null) => marks.current.blade(at);
+  const snapOff = (e: MouseEvent | React.MouseEvent) => (shortcuts.mac ? e.metaKey : e.ctrlKey);
+  /** Starts a drag: gives back what turns the pointer's move into a snapped one (null = the drag is over). */
+  function startSnap(c: Clip, kind: string, ripple: boolean) {
+    const group = new Set(p ? [c.id, ...linkedClips(p, c).map((v) => v.id)] : [c.id]);
+    const zoomNow = timelineView.current.zoom, end = c.start + c.duration;
+    // A ripple trim slides everything after the edge: only what stays put (inside the clip) and the red line can be met.
+    const targets = !p ? [] : snapTargets(p, group, now()).filter((t) => !ripple || (t > c.start && t < end) || (kind === "right" && t === now()));
+    return (delta: number | null, e?: MouseEvent) => {
+      if (delta === null) { marks.current.snap(null); return 0; }
+      const hit = e && snapOff(e) ? { delta, at: null } : snapDrag(c, kind, delta, targets, zoomNow);
+      marks.current.snap(hit.at);
+      return hit.delta;
+    };
+  }
+  /** Press and drag in the ruler moves the red line; it snaps to clip edges on the way. */
+  function scrubRuler(e: React.MouseEvent<HTMLDivElement>) {
+    if (e.button !== 0 || !p || (e.target as HTMLElement).closest("button")) return;
+    e.preventDefault();
+    const ruler = e.currentTarget, from = e.clientX, targets = snapTargets(p, new Set());
+    const at = (x: number) => ticks((x - ruler.getBoundingClientRect().left - 144) / timelineView.current.zoom);
+    if (at(e.clientX) < 0) return;
+    let dragging = false;
+    seek(at(e.clientX), "pointer");
+    const move = (event: MouseEvent) => {
+      if (!dragging && Math.abs(event.clientX - from) < 3) return;
+      dragging = true;
+      const raw = Math.max(0, at(event.clientX)), hit = snapOff(event) ? null : nearestSnap(raw, targets, timelineView.current.zoom);
+      marks.current.snap(hit);
+      seekRef.current(hit ?? raw, "pointer");
+    };
+    const stop = () => {
+      window.removeEventListener("mousemove", move, true); window.removeEventListener("mouseup", stop, true); window.removeEventListener("blur", stop);
+      marks.current.snap(null);
+      finishScrub("pointer");
+    };
+    window.addEventListener("mousemove", move, true); window.addEventListener("mouseup", stop, true); window.addEventListener("blur", stop);
   }
   const leadPx = useRef(0), leadBack = useRef<Animation | null>(null);
   /** Move the timeline under a held left edge. On release the scroll takes over, so nothing jumps; what it cannot take
@@ -1033,13 +1098,13 @@ function App() {
       node?.scrollIntoView({block:"nearest", inline:"nearest"}); node?.focus({preventScroll:true});
     });
   }
-  function openLayout(l?: LayoutSegment, at = now()) {
+  function openLayout(l?: LayoutSegment, at = now(), jump = true) {
     setRight("layout");
     setSelected(l?.id || "");
     setMulti([]);
     setLayoutCursor(at);
     setPlaying(false);
-    if (l && (now() < l.start || now() >= l.start + l.duration)) seek(l.start);
+    if (l && jump && (now() < l.start || now() >= l.start + l.duration)) seek(l.start);
     else if (!l) seek(at);
     if (inspectorRef.current) inspectorRef.current.scrollTop = 0;
   }
@@ -1131,7 +1196,7 @@ function App() {
       wallpaperDraft.cancel();
     }
     setPlaying(false);
-    setShowExport(true);
+    void pending.idle().then(() => setShowExport(true));
   }
   useEffect(() => {
     let alive = true;
@@ -1204,6 +1269,27 @@ function App() {
   }
   const projectListRequest = useRef(0);
   const listed = useRef(false);
+  /** A cut shows at once and is saved behind (pending-edits.ts). */
+  type EditView = { selected: string; multi: string[]; time: number };
+  const pendingRef = useRef<PendingEdits<EditView> | null>(null);
+  const pending = pendingRef.current ??= new PendingEdits<EditView>({
+    call: (method, args) => window.nami.call(method, args),
+    current: () => stateRef.current,
+    show: (next) => { stateRef.current = next as State; setState(next as State); },
+    failed: (reason, view) => {
+      setSelected(view.selected); setMulti(view.multi); seekRef.current(view.time);
+      const why = /\bENOSPC\b/.test(reason) ? "The disk is full." : /\b(EACCES|EPERM|EROFS|ENOENT)\b/.test(reason) ? "The project folder can't be written to."
+        : reason.replace(/^(Error: )?Error invoking remote method 'nami:call': (Error: )?/, "");
+      setError("Couldn't save, so that edit was taken back. " + why);
+    },
+  });
+  /** Shows a state from the main process, keeping edits that are still being saved on screen. */
+  function accept(value: State) {
+    const next = pending.receive(value);
+    stateRef.current = next;
+    setState(next);
+  }
+  const editView = (): EditView => ({ selected, multi, time: now() });
   async function send(method: string, args: any = {}) {
     const listRoot = stateRef.current.workspace;
     const listRequest = method === "projects" ? ++projectListRequest.current : 0;
@@ -1211,12 +1297,10 @@ function App() {
       setError("");
       const value = await window.nami.call(method, args);
       if (value?.state?.project !== undefined) {
-        stateRef.current = value.state;
-        setState(value.state);
+        accept(value.state);
       }
       if (value?.project !== undefined) {
-        stateRef.current = value;
-        setState(value);
+        accept(value);
       }
       if (listRequest && listRequest === projectListRequest.current && listRoot === stateRef.current.workspace) {
         listed.current=true;
@@ -1250,8 +1334,28 @@ function App() {
       return null;
     }
   }
-  const edit = (command: Command) =>
-    send("edit", { command, revision: stateRef.current.project?.revision });
+  async function edit(command: Command) {
+    if (isInstant(command)) {
+      try {
+        const next = pending.edit(command, editView());
+        if (next) { setError(""); return next; }
+      } catch (e) {
+        setError(String((e as Error)?.message ?? e));
+        return null;
+      }
+    }
+    if (pending.waiting) await pending.idle();
+    const before = stateRef.current.project;
+    const value = await send("edit", { command, revision: before?.revision });
+    const after = stateRef.current.project;
+    if (value && before && after?.id === before.id && after.revision === before.revision + 1) pending.remember(before, after);
+    return value;
+  }
+  async function undoRedo(direction: "undo" | "redo") {
+    if (pending.history(direction, editView())) { setError(""); return; }
+    if (pending.waiting) await pending.idle();
+    await send("history", { direction, revision: stateRef.current.project?.revision });
+  }
   /** The lane and time a dragged Materials card lands on: the lane under the pointer when the file fits it,
    * at the pointer's time, moved to the first free spot so it never covers a clip. */
   const materialLanding = (e: React.DragEvent<HTMLElement>, track: Project["tracks"][number], row: number) => {
@@ -1401,8 +1505,7 @@ function App() {
             .call("delivery")
             .then(setDelivery)
             .catch((err) => setError(String(err)));
-        stateRef.current = e.state;
-        setState(e.state);
+        accept(e.state);
         setPreviewRows(e.state.previews);
       }
       // Stages, posts and waiting sends change Home's cards (stage dots, the Board's Approve).
@@ -1803,10 +1906,7 @@ function App() {
       }
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "z") {
         e.preventDefault();
-        void send("history", {
-          direction: e.shiftKey ? "redo" : "undo",
-          revision: stateRef.current.project?.revision,
-        });
+        void undoRedo(e.shiftKey ? "redo" : "undo");
       }
       if ((e.key === "Backspace" || e.key === "Delete") && !selected && words.length &&
           timelineRef.current?.contains(e.target as Node)) {
@@ -2013,7 +2113,7 @@ function App() {
       {showLibrary && <LiveTime clock={clock}>{time => <LibraryBrowser workspace={state.workspace} key={showLibrary.key || state.workspace}
         initialStyles={showLibrary.ids} initialContext={showLibrary.context}
         connectAgent={!state.mcpEnabled ? ()=>{setShowLibrary(null);setSettingsPanel("agents");} : undefined}
-        project={home || (showLibrary.key && showLibrary.projectId !== state.project?.id) ? null : state.project} start={time} trackId={overlayTrack} onAdded={value=>{setState(value);stateRef.current=value;setSelected(value.project.clips.at(-1).id);setRight("properties");setShowLibrary(null);}} onClose={()=>setShowLibrary(null)} onState={value=>{setState(value);stateRef.current=value;}} />}</LiveTime>}
+        project={home || (showLibrary.key && showLibrary.projectId !== state.project?.id) ? null : state.project} start={time} trackId={overlayTrack} onAdded={value=>{accept(value);setSelected(value.project.clips.at(-1).id);setRight("properties");setShowLibrary(null);}} onClose={()=>setShowLibrary(null)} onState={value=>{accept(value);}} />}</LiveTime>}
       {loaded && !state.workspace && <WorkspaceStep send={send} />}
       {showSettings && (
         <SettingsDialog
@@ -2157,13 +2257,13 @@ function App() {
           )}
           {!home && p && (
             <>
-              <button className="tb-icon" onClick={() => send("history", { direction: "undo", revision: p?.revision })}
+              <button className="tb-icon" onClick={() => undoRedo("undo")}
                 disabled={!state.canUndo || busy} aria-label="Undo"
                 data-tip={state.canUndo && state.undoStep ? `Undo ${state.undoStep.label}` : state.canUndo ? "Undo" : "Nothing to undo"}
                 data-keys={shortcuts.label("Z")} data-more={state.canUndo && state.undoStep?.agent ? `by ${state.undoStep.agent}` : undefined}>
                 <Icon name="undo" />
               </button>
-              <button className="tb-icon" onClick={() => send("history", { direction: "redo", revision: p?.revision })}
+              <button className="tb-icon" onClick={() => undoRedo("redo")}
                 disabled={!state.canRedo || busy} aria-label="Redo"
                 data-tip={state.canRedo && state.redoStep ? `Redo ${state.redoStep.label}` : state.canRedo ? "Redo" : "Nothing to redo"}
                 data-keys={shortcuts.label("Z", true)} data-more={state.canRedo && state.redoStep?.agent ? `by ${state.redoStep.agent}` : undefined}>
@@ -2262,7 +2362,7 @@ function App() {
           )}
           {home && libraryPage && <LibraryBrowser embedded suspended={!!showLibrary} connectAgent={!state.mcpEnabled ? ()=>setSettingsPanel("agents") : undefined} key={state.workspace} project={null} start={0} trackId={overlayTrack}
             workspace={state.workspace} onClose={()=>setHomeView("projects")} onAdded={enterProject}
-            onState={value=>{setState(value);stateRef.current=value;}} />}
+            onState={value=>{accept(value);}} />}
           {home && !postsPage && !libraryPage && (
             <WorkspaceHome
               key={state.workspace}
@@ -2958,7 +3058,7 @@ function App() {
                     setPlaying(false);
                     if (await send("open", { id })) setHome(false);
                   }}
-                  onUndo={() => send("history", { direction: "undo", revision: p?.revision })}
+                  onUndo={() => undoRedo("undo")}
                   onManage={() => setSettingsPanel("agents")}
                   besideSession={beside?.active ? beside.sessionId : ""}
                   onJump={(f) => {
@@ -2998,6 +3098,7 @@ function App() {
             ref={timelineRef}
             tabIndex={0}
             onMouseDownCapture={(e) => {
+              timelinePress.current = e.target;
               if (
                 !(e.target as HTMLElement).closest(
                   "input,select,textarea,button",
@@ -3123,16 +3224,7 @@ function App() {
               >
                 <div
                   className="ruler" data-review={review || undefined}
-                  onClick={(e) =>
-                    seek(
-                      ticks(
-                        (e.clientX -
-                          e.currentTarget.getBoundingClientRect().left -
-                          144) /
-                          zoom,
-                      ),
-                    )
-                  }
+                  onMouseDown={scrubRuler}
                 >
                   <span className="track-label">TRACKS</span>
                   {ticksShown.frames.map((t) => (
@@ -3182,7 +3274,7 @@ function App() {
                           setSelected(c.id);
                           setRight("properties");
                         }}
-                        onSeek={seek}
+                        onSeek={seek} onSnap={startSnap} onBlade={showBlade}
                         onPatch={(v) =>
                           edit({
                             type: "caption",
@@ -3293,7 +3385,8 @@ function App() {
                         });
                       }}
                       onClick={(e) => {
-                        if (e.target === e.currentTarget) {
+                        // A cut or a drag that began on a clip can end over the bare lane: that is not a click on it.
+                        if (e.target === e.currentTarget && timelinePress.current === e.currentTarget) {
                           setSelectedGap(null);
                           seek(
                             ticks(
@@ -3452,7 +3545,7 @@ function App() {
                               setSelected(c.id);
                               setRight("properties");
                             }}
-                            onSeek={seek}
+                            onSeek={seek} onSnap={startSnap} onBlade={showBlade}
                             onPatch={(value) =>
                               edit({ type: "patch", id: c.id, value })
                             }
@@ -3555,7 +3648,7 @@ function App() {
                       label={p.layoutStyle?.auto ? autoLabel(p, g.start) : "Default layout"}
                       cutMode={timelineTool === "blade"} disabled={busy}
                       selected={defaultLayoutSelected && layoutCursor >= g.start && layoutCursor < g.start + g.duration}
-                      cursor={now} onSelect={at => openLayout(undefined, at)}
+                      cursor={now} onBlade={showBlade} onSelect={at => openLayout(undefined, at)}
                       onCut={at => splitLayout(undefined, at)} />
                   ))}
                 {(p?.layouts || []).map((l) => (
@@ -3583,8 +3676,8 @@ function App() {
                     cutMode={timelineTool === "blade"}
                     fps={p?.canvas.fps}
                     onCut={(at) => splitLayout(l, at)}
-                    onSelect={() => openLayout(l)}
-                    onSeek={seek}
+                    onSelect={() => openLayout(l, now(), false)}
+                    onSeek={seek} onSnap={startSnap} onBlade={showBlade}
                     onPatch={(v) =>
                       edit({
                         type: "layoutUpdate",
@@ -3629,6 +3722,7 @@ function App() {
             </div>}
             <div className="timeline-playhead-layer" style={{clipPath: `inset(0 0 0 ${PLAYHEAD_CLIP_LEFT}px)`, width: timelineViewportWidth}} aria-hidden="true">
               <TimelinePlayhead clock={clock} view={timelineView} scrolled={timelineScrolled} />
+              <TimelineMarkLayer marks={marks} view={timelineView} fps={p?.canvas.fps || 30} />
               {context?.seam && <i className="timeline-seam-mark" style={{left: 144 + seconds(context.seam.at) * zoom - timelineView.current.scrollLeft - 1}} />}
             </div>
             <AgentLightTimeline project={p} zoom={zoom} rows={state.agents} />
@@ -4024,10 +4118,10 @@ function autoLabel(p: Project, at: number) {
   const s = layoutStateAt(p, at);
   return s ? "Auto · " + kindLabel(s.kind, isPortrait(p.canvas)) : "Default layout";
 }
-function DefaultLayoutClip({range, zoom, fps, cutMode, disabled, selected, cursor, onSelect, onCut, label = "Default layout", chips = ""}: {
+function DefaultLayoutClip({range, zoom, fps, cutMode, disabled, selected, cursor, onSelect, onCut, onBlade, label = "Default layout", chips = ""}: {
   range: {start: number; duration: number}; zoom: number; fps: number; label?: string; chips?: string;
   cutMode: boolean; disabled: boolean; selected: boolean; cursor: () => number;
-  onSelect: (at: number) => void; onCut: (at: number) => unknown;
+  onSelect: (at: number) => void; onCut: (at: number) => unknown; onBlade: (at: number | null) => void;
 }) {
   const [hoverCut, setHoverCut] = useState<number | null>(null);
   const atPointer = (e: React.MouseEvent<HTMLButtonElement>) =>
@@ -4036,7 +4130,7 @@ function DefaultLayoutClip({range, zoom, fps, cutMode, disabled, selected, curso
     style={{left: 144 + seconds(range.start) * zoom, width: Math.max(8, seconds(range.duration) * zoom)}}
     aria-label="Default layout" aria-pressed={selected} data-cuttable="true"
     title={cutMode ? "Cut default layout" : "Default layout · select to edit or split"}
-    onMouseMove={e => { if (cutMode) setHoverCut(atPointer(e)); }} onMouseLeave={() => setHoverCut(null)}
+    onMouseMove={e => { if (cutMode) { setHoverCut(atPointer(e)); onBlade(atPointer(e)); } }} onMouseLeave={() => { setHoverCut(null); onBlade(null); }}
     onClick={e => {
       if (cutMode && e.detail !== 0) { const at = atPointer(e); if (at !== null) onCut(at); }
       else { const at = cursor(); onSelect(e.detail !== 0 ? atPointer(e) ?? range.start
@@ -4049,8 +4143,8 @@ function DefaultLayoutClip({range, zoom, fps, cutMode, disabled, selected, curso
 
 type TimelineTool = "select" | "blade";
 const TOOLS: { id: TimelineTool; label: string; icon: string; keys: string; more: string }[] = [
-  { id: "select", label: "Select", icon: "pointer", keys: shortcuts.mac ? "Ctrl A" : "V", more: "Pick, move and trim clips" },
-  { id: "blade", label: "Split", icon: "cut", keys: shortcuts.mac ? "Ctrl S" : "B", more: "Click a clip to split it there" },
+  { id: "select", label: "Select", icon: "pointer", keys: "V", more: "Pick, move and trim clips" },
+  { id: "blade", label: "Split", icon: "cut", keys: "B", more: "Click a clip to split it there" },
 ];
 /** One pill shows the tool you're on; click it for the list (CapCut style). Its keys switch from anywhere. */
 function ToolPill({ tool, onTool }: { tool: TimelineTool; onTool: (t: TimelineTool) => void }) {
@@ -4093,7 +4187,6 @@ function ToolPill({ tool, onTool }: { tool: TimelineTool; onTool: (t: TimelineTo
           }}>
           {TOOLS.map((t) => (
             <button key={t.id} role="menuitemradio" aria-checked={t.id === tool} onClick={() => choose(t.id)} title={t.more}>
-              <span className="tool-tick" aria-hidden="true">{t.id === tool && <Icon name="check" size={14} />}</span>
               <Icon name={t.icon} size={16} />
               <span className="tool-name">{t.label}</span>
               <kbd className="keybox">{t.keys}</kbd>
@@ -4116,6 +4209,8 @@ function TimelineClip(props: Parameters<typeof TimelineClipBody>[0]) {
     onSeek:(t:number)=>latest.current.onSeek(t),
     onPatch:(v:Partial<Clip>)=>latest.current.onPatch(v),
     onTrimDrag:(mode:string,d:number|null,landed?:boolean)=>latest.current.onTrimDrag?.(mode,d,landed),
+    onSnap:(c:Clip,kind:string,ripple:boolean)=>latest.current.onSnap?.(c,kind,ripple) ?? ((d:number|null)=>d ?? 0),
+    onBlade:(t:number|null)=>latest.current.onBlade?.(t),
   }),[]);
   return <StableTimelineClip {...props} {...handlers}/>;
 }
@@ -4141,6 +4236,8 @@ function TimelineClipBody({
   chips = "",
   ripple = false,
   onTrimDrag,
+  onSnap,
+  onBlade,
   shift = 0,
   rippleEdit,
   disabled,
@@ -4156,6 +4253,10 @@ function TimelineClipBody({
   /** Main footage (or linked to it): trimming an edge ripples, and the app shows later items sliding while dragging. */
   ripple?: boolean;
   onTrimDrag?: (mode: string, delta: number | null, landed?: boolean) => void;
+  /** Called when a drag starts: turns the pointer's move into one that snaps, and draws the line (null ends it). */
+  onSnap?: (clip: Clip, kind: string, ripple: boolean) => (delta: number | null, e?: MouseEvent) => number;
+  /** Where the blade would cut, for the time tag. */
+  onBlade?: (at: number | null) => void;
   /** Ripple drag in progress elsewhere: this item slides by `shift`, or (dragged group, layouts) takes `rippleEdit`. */
   shift?: number;
   rippleEdit?: Partial<Clip>;
@@ -4207,7 +4308,8 @@ function TimelineClipBody({
       if (at !== null) onCut?.(at);
       return;
     }
-    onSelect(e.shiftKey || e.metaKey || e.ctrlKey);
+    const adding = e.shiftKey || e.metaKey || e.ctrlKey;
+    onSelect(adding);
     const origin = e.clientX;
     const element = (e.currentTarget as HTMLElement).closest(".timeline-clip")!;
     const clickTime =
@@ -4221,14 +4323,20 @@ function TimelineClipBody({
     const laneUnder = (event: MouseEvent) => document.elementFromPoint(event.clientX, event.clientY)
       ?.closest<HTMLElement>("[data-track-id]")?.dataset.trackId;
     const releaseFilm = holdFilm();
+    const snap = onSnap?.(clip, kind, rippling) ?? ((d: number | null) => d ?? 0);
+    const travel = (event: MouseEvent) => snap(ticks((event.clientX - origin) / zoom), event);
     const blocked = (target?: string) => kind === "move" && !!target && target !== clip.trackId && !laneMoveAllowed(clip.trackId, target);
+    let moved = false;
     function move(event: MouseEvent) {
-      if (rippling) onTrimDrag?.(kind, ticks((event.clientX - origin) / zoom));
-      else setDelta(ticks((event.clientX - origin) / zoom));
+      if (Math.abs(event.clientX - origin) < 3 && !moved) return;
+      moved = true;
+      if (rippling) onTrimDrag?.(kind, travel(event));
+      else setDelta(travel(event));
       document.documentElement.classList.toggle("lane-blocked", blocked(laneUnder(event)));
     }
     function clear() {
       releaseFilm();
+      snap(null);
       document.documentElement.classList.remove("lane-blocked");
       window.removeEventListener("mousemove", move, true);
       window.removeEventListener("mouseup", finish, true);
@@ -4245,13 +4353,17 @@ function TimelineClipBody({
       if (event.key === "Escape") cancel();
     }
     function finish(event: MouseEvent) {
+      const by = travel(event);
       clear();
       setDelta(0);
       if (
+        !moved &&
         Math.abs(event.clientX - origin) < 3 &&
         Math.abs(event.clientY - e.clientY) < 3
       ) {
         if (rippling) onTrimDrag?.(kind, null);
+        // A plain click also brings the red line here, so S cuts on this spot.
+        if (kind === "move" && !adding) onSeek(bladeTime(clip.start, clip.duration, seconds(clickTime - clip.start) * zoom, zoom, fps) ?? clip.start);
         return;
       }
       const target = laneUnder(event);
@@ -4260,7 +4372,7 @@ function TimelineClipBody({
         ...trimGesture(
           clip,
           kind,
-          ticks((event.clientX - origin) / zoom),
+          by,
           sourceDuration,
           rippling,
         ),
@@ -4322,18 +4434,12 @@ function TimelineClipBody({
         }
       }}
       onMouseMove={(e) => {
-        if (cutMode && onCut)
-          setHoverCut(
-            bladeTime(
-              clip.start,
-              clip.duration,
-              e.clientX - e.currentTarget.getBoundingClientRect().left,
-              zoom,
-              fps,
-            ),
-          );
+        if (!cutMode || !onCut) return;
+        const at = bladeTime(clip.start, clip.duration, e.clientX - e.currentTarget.getBoundingClientRect().left, zoom, fps);
+        setHoverCut(at);
+        onBlade?.(at);
       }}
-      onMouseLeave={() => setHoverCut(null)}
+      onMouseLeave={() => { setHoverCut(null); onBlade?.(null); }}
       data-cuttable={!!onCut}
       onContextMenu={onContextMenu}
       onMouseDown={(e) => start(e, "move")}

@@ -1,5 +1,6 @@
 import { replacementVoices } from "./replace-media";
 import { retime, type Ramp } from "./retime";
+import { newId } from "./ids";
 
 import { applyGraphicStyle, type GraphicStyle } from "./graphic-matches";
 import { changeRecordingLayout, placeRecordingLayout, type RecordingStyle, type RecordingTemplate, type RecordingCommand } from "./recording-layout";
@@ -537,7 +538,7 @@ const BATCHABLE_COMMANDS = new Set<string>([
   "zoomRemove",
   ...EFFECT_COMMANDS,
 ]);
-export const uid = () => globalThis.crypto.randomUUID();
+export const uid = newId;
 const copy = <T>(v: T): T => structuredClone(v);
 export const duration = (p: Project) =>
   p.clips.reduce((n, c) => Math.max(n, c.start + c.duration), 0);
@@ -706,6 +707,20 @@ function audioTrack(p: Project, a: Asset, role?: LaneRole) {
     });
   return id;
 }
+/** Finds the words that touch a source range, in transcript order. A long edit asks once per clip. */
+function wordsWithin(words: Word[]) {
+  const rows = words.map((w, i) => ({ w, i })).sort((a, b) => a.w.start - b.w.start);
+  // The latest end so far: every row before the first one that ends after `from` is over by then.
+  const ends: number[] = [];
+  for (const { w } of rows) ends.push(Math.max(w.end, ends.at(-1) ?? -Infinity));
+  return (from: number, to: number) => {
+    let low = 0, high = ends.length;
+    while (low < high) { const mid = (low + high) >> 1; if (ends[mid] <= from) low = mid + 1; else high = mid; }
+    const found: typeof rows = [];
+    for (let n = low; n < rows.length && rows[n].w.start < to; n++) if (rows[n].w.end > from) found.push(rows[n]);
+    return found.sort((a, b) => a.i - b.i).map((row) => row.w);
+  };
+}
 export function timelineWords(p: Project, assetId: string, bindings = transcriptBindings(p)) {
   const words = p.transcript.filter(w => w.assetId === assetId);
   if (!words.length) return [];
@@ -720,10 +735,11 @@ export function timelineWords(p: Project, assetId: string, bindings = transcript
       }
     }
   }
+  const spoken = wordsWithin(words);
   return p.clips
     .filter((c) => c.sourceStream !== "picture" && c.assetId && (bindings.get(c.assetId) ?? c.assetId) === assetId)
     .flatMap((c) =>
-      words.flatMap((w) => {
+      spoken(c.in, c.in + c.duration * (c.speed ?? 1)).flatMap((w) => {
           const rate = c.speed ?? 1,
             start = Math.max(w.start, c.in),
             end = Math.min(w.end, c.in + c.duration * rate);
@@ -1134,11 +1150,12 @@ function remapSourceCaptions(
   lineage: Map<string, string[]>,
 ) {
   const bindings = transcriptBindings(p);
+  const was = new Map(before.map((c) => [c.id, c])), now = new Map(p.clips.map((c) => [c.id, c]));
   p.captions = (p.captions || []).flatMap((caption) => {
-    const old = before.find((c) => c.id === caption.clipId);
+    const old = caption.clipId ? was.get(caption.clipId) : undefined;
     if (!old?.assetId || (bindings.get(old.assetId) ?? old.assetId) !== caption.assetId) return [caption];
     const ids = lineage.get(old.id) || [old.id];
-    const next = ids.flatMap((id) => p.clips.filter((c) => c.id === id));
+    const next = ids.flatMap((id) => now.get(id) ?? []);
     if (
       next.length === 1 &&
       next[0].id === old.id &&

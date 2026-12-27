@@ -1,3 +1,4 @@
+import { withIds } from "./ids";
 import { inside, moveFile, moveFileChecked, samePath } from "./files";
 import { words } from "./platform-words";
 import { importBrowserTake, type BrowserTakeRequest } from "./browser-import";
@@ -285,6 +286,9 @@ export type SessionChange = {
   action?: "undo" | "redo";
   targets?: string[];
 };
+/** An edit the editor window already shows: its id (seeds the new clips' ids) and the unsaved edits it was made after. */
+export type WindowEdit = { id: string; after: string[] };
+type CommitContext = { projectId: string; directory: string; placement?: PartsFile; edit?: WindowEdit };
 /** One open project: its own file, undo history, queue and long-running label. */
 export class ProjectSession {
   past: Project[] = [];
@@ -299,6 +303,8 @@ export class ProjectSession {
   takeovers: Takeover[] = [];
   /** Changes the plain history undid, newest last, so its redo marks the right one. */
   private redoTargets: string[] = [];
+  /** Edits the editor window showed before they were saved: its id for each, and the revision it landed on. */
+  private windowEdits = new Map<string, number>();
   /** What each past/future entry undoes, kept beside it (the change log is never read for this). */
   pastSteps: UndoStep[] = [];
   futureSteps: UndoStep[] = [];
@@ -362,15 +368,29 @@ export class ProjectSession {
     })());
     return change;
   }
-  async commit(command: Command, revision: number, context?: { projectId: string; directory: string; placement?: PartsFile }, meta?: ChangeMeta, beforeCommit?: () => void) {
+  /** The revisions of the window edits this one was made on top of. Refuses if one of them was not saved. */
+  private windowBase(edit: WindowEdit) {
+    return new Set(edit.after.map((id) => {
+      const revision = this.windowEdits.get(id);
+      if (revision === undefined) throw new Error("The edit before this one was not saved.");
+      return revision;
+    }));
+  }
+  private landed(edit: WindowEdit | undefined, revision: number) {
+    if (!edit) return;
+    this.windowEdits.set(edit.id, revision);
+    if (this.windowEdits.size > 500) this.windowEdits.delete(this.windowEdits.keys().next().value!);
+  }
+  async commit(command: Command, revision: number, context?: CommitContext, meta?: ChangeMeta, beforeCommit?: () => void) {
     return this.exclusive(async () => {
       if (context && (this.project.id !== context.projectId || this.directory !== context.directory))
         throw new Error("Project changed during the operation. Reopen the intended project and retry.");
       const before = this.project;
-      revision = rebase(before, this.receipts, command, revision);
-      const next = apply(before, command, revision);
+      const edit = context?.edit;
+      const base = rebase(before, this.receipts, command, revision, Date.now(), edit && this.windowBase(edit));
+      const next = edit ? withIds(edit.id, () => apply(before, command, base)) : apply(before, command, base);
       // A command that changes nothing (a scene sync with no news) leaves no revision or undo step.
-      if (next === before) return this.snapshot();
+      if (next === before) { this.landed(edit, -1); return this.snapshot(); }
       beforeCommit?.();
       const change = await this.save(next, { kind: "commit", command: command.type, revision: next.revision, meta }, context?.placement);
       this.past.push(before);
@@ -380,6 +400,7 @@ export class ProjectSession {
       this.redoTargets = [];
       this.futureSteps = [];
       this.project = next;
+      this.landed(edit, next.revision);
       this.workspace.changed(this, change);
       // Clean up moved files to the Trash: the plain history can't step back past it either (after its receipt).
       if (command.type === FINAL_COMMAND) { this.past = []; this.pastSteps = []; }
@@ -504,8 +525,9 @@ export class ProjectSession {
    * Undo or redo exact changes by receipt, even with newer changes on top. The result is a new change
    * ("Undo: …") in the log, and a normal step in the plain history, so the top bar's Undo stays valid.
    */
-  async undoChanges(ids: string[] | undefined, action: "undo" | "redo", actor: UndoActor, meta?: ChangeMeta, isMe?: (o: ChangeOwner) => boolean, beforeCommit?: () => void) {
+  async undoChanges(ids: string[] | undefined, action: "undo" | "redo", actor: UndoActor, meta?: ChangeMeta, isMe?: (o: ChangeOwner) => boolean, beforeCommit?: () => void, edit?: WindowEdit) {
     return this.exclusive(async () => {
+      if (edit) this.windowBase(edit);
       const list = ids?.length ? ids : [this.defaultTarget(actor, action)?.id].filter((x): x is string => !!x);
       const plan = await this.planUndo(list, action, actor, isMe);
       const before = this.project;
@@ -522,6 +544,7 @@ export class ProjectSession {
       this.futureSteps = [];
       this.redoTargets = [];
       this.project = next;
+      this.landed(edit, next.revision);
       this.workspace.changed(this, change);
       return { project: this.snapshot(), changeId: this.receipts.at(-1)?.id, targets: plan.targets, summary: plan.summary };
     });
@@ -1209,7 +1232,7 @@ export class ProjectStore {
     if (!s) throw new Error("Open a project first");
     return s;
   }
-  async commit(command: Command, revision: number, context?: { projectId: string; directory: string }) {
+  async commit(command: Command, revision: number, context?: CommitContext) {
     return this.target().commit(command, revision, context, this.meta);
   }
   async history(direction: "undo" | "redo", revision: number) {

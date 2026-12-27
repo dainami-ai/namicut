@@ -103,6 +103,8 @@ declare const __NAMI_VERSION__: string;
 import { readChanges, savedTakeovers } from "../../packages/project-core/change-log";
 import { ChangedError, ago as changeAgo, type ChangeOwner } from "../../packages/project-core/change-touch";
 import { UndoBlocked, ownerAfter, type UndoActor } from "../../packages/project-core/selective-undo";
+import type { WindowEdit } from "../../packages/project-core/store";
+import { isEditId } from "../../packages/project-core/ids";
 import { UndoRefused } from "../../packages/project-core/store";
 /** The user in the app: may undo any change; ⌘Z undoes their own newest. */
 const USER: UndoActor = { kind: "user" };
@@ -1875,6 +1877,18 @@ async function prepareEdit(view: ProjectStore, revision: number, request: EditRe
   }
   current();
   return command;
+}
+
+/** An edit the editor window already shows (its id and the unsaved edits before it). Agents never send one. */
+function windowEdit(a: any, agent: boolean): WindowEdit | undefined {
+  if (agent || a?.edit === undefined) return undefined;
+  const { id, after } = a.edit ?? {};
+  if (!isEditId(id) || !Array.isArray(after) || after.length > 200 || !after.every(isEditId)) throw new Error("Invalid edit");
+  return { id, after };
+}
+function openView(projectId: string) {
+  if (!store.sessions.some((s) => s.id === projectId)) throw new Error("That project is closed");
+  return store.view(projectId);
 }
 
 async function dispatch(
@@ -3798,8 +3812,11 @@ async function dispatch(
       await dropEmptyDraft(String(a.id || ""));
       return state(store);
     case "edit": {
+      const edit = windowEdit(a, agent);
+      // The window sends its cuts while it already shows them; one may arrive just after another project opened.
+      if (edit && a.projectId !== store.project?.id) return dispatch("edit", a, agent, { ...ctx, store: openView(a.projectId) });
       ensureIdle(store, agent);
-      const context={projectId:store.project?.id || "",directory:store.directory};
+      const context={projectId:store.project?.id || "",directory:store.directory,edit};
       if(!store.session?.canRebase(a.revision)) throw new Error("Project changed. Read the current revision before editing.");
       if (["reviewSave", "reviewBatch"].includes(a.command?.type))
         throw new Error("Use Save note so evidence files are validated before saving");
@@ -3851,14 +3868,17 @@ async function dispatch(
         return { changeId: session.receipts.find(r => r.revision === saved.revision)?.id };
       return state(store);
     }
-    case "history":
+    case "history": {
+      const edit = windowEdit(a, agent);
+      if (edit && a.projectId !== store.project?.id) return dispatch("history", a, agent, { ...ctx, store: openView(a.projectId) });
       ensureIdle(store, agent);
       if (!["undo", "redo"].includes(a.direction))
         throw new Error("Invalid history direction");
       // Your own newest change, by receipt: works while agents write in between (no "Project changed").
       if (!store.session) throw new Error("Open a project first");
-      await store.session.undoChanges(undefined, a.direction, USER, store.meta, isUser);
+      await store.session.undoChanges(undefined, a.direction, USER, store.meta, isUser, undefined, edit);
       return state(store);
+    }
     case "import": {
       ensureIdle(store, agent);
       if (agent && a.browser !== undefined) return importDemo(store, a);
@@ -6256,7 +6276,9 @@ app.whenReady().then(async () => {
       event.sender.startDrag({ file: drags.take(ui.root, args.token), icon: path.join(app.getAppPath(), "build/icon.png") });
       return true;
     }
-    return dispatch(method, args);
+    const work = dispatch(method, args);
+    // The window already shows this edit: quitting waits until it is saved, even while it is still in the queue.
+    return args?.edit ? historyWrites.track(work) : work;
   });
   const testIndex = process.argv.indexOf("--workspace");
   if (testIndex >= 0) {
