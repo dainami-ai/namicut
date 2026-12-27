@@ -77,6 +77,6 @@ test("speech finds its files when the user's name has letters outside English", 
 });
 
 test("A tool's answer is read to the end, even when it arrives after the tool stops", async () => {
-  const late = `require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => console.log('late answer'), 300)"], { stdio: "inherit" }).unref()`;
+  const late = `require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => console.log('late answer'), 300)"], { stdio: "inherit", detached: true, windowsHide: true }).unref()`; // Windows ends children that are not detached.
   assert.equal((await run(process.execPath, ["-e", late])).trim(), "late answer");
 });
