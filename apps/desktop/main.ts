@@ -771,7 +771,8 @@ const syncPreviews = () => previews.sync(store.project, store.directory, (id) =>
 store.onChange = () => { syncPreviews(); emit({ type: "state", state: state() }); };
 agents.onChange = () => emit({ type: "agents", rows: agentRows() });
 /** "Show me in NamiCut": NamiCut sits beside the window an agent's chat is in. */
-const NORMAL_MINIMUM = { w: 720, h: 600 };
+// Outside the Mac the system's three window buttons share the header, so it needs their width too.
+const NORMAL_MINIMUM = { w: process.platform === "darwin" ? 720 : 860, h: 600 };
 const besideFile = () => path.join(app.getPath("userData"), "beside.json");
 /** The camera box while recording: shown, size and spot, remembered for next time. */
 const cameraBoxFile = () => path.join(app.getPath("userData"), "camera-box.json");

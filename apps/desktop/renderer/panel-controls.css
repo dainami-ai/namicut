@@ -301,6 +301,8 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-theme .transcript-collapsed-rail button { box-sizing: border-box; width: 28px; height: 28px !important; min-height: 0; padding: 0 !important; margin: 0; border: 1px solid var(--white-a16) !important; border-radius: 6px; background: transparent !important; color: var(--gray-25) !important; display: flex; align-items: center; justify-content: center; }
 .editor-theme .transcript-collapsed-rail button:hover { border-color: var(--white-a33) !important; color: var(--white) !important; }
 .transcript-collapsed-rail .transcript-strip-label kbd { font: inherit; text-combine-upright: all; letter-spacing: 0; }
+/* "Ctrl+T" is too long to stand upright in the strip. */
+.window-controls-right .transcript-collapsed-rail .transcript-strip-label kbd { text-combine-upright: none; }
 /* M12 — a word keeps its trailing space, so wrapped lines start flush with the paragraph. */
 .transcript-library .transcript .transcript-pair { white-space: nowrap; }
 /* Fix round 1 strip: first button level with the 44 px video toolbar. */

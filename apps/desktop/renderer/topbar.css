@@ -41,7 +41,7 @@
   --window-controls: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
   --window-top: env(titlebar-area-height, 0px);
 }
-.window-controls-right #root .app .topbar { padding-right: calc(12px + var(--window-controls)); }
+.window-controls-right #root .app:is(.app, .tight) .topbar { padding-right: calc(12px + var(--window-controls)); }
 .window-controls-right :is(.modal-backdrop, .library-backdrop, .studio-backdrop) { padding-top: max(24px, calc(var(--window-top) + 6px)) !important; }
 #root .app .window-pill-divider { width: 1px; height: 18px; margin-right: 3px; background: var(--white-a12); flex: none; }
 #root .app .window-pill .pill-button {
