@@ -30,6 +30,7 @@ import { useCursorTracks, cursorFolder } from "../project-core/cursor-file";
 import {
   evaluatedClip,
   evaluatedCanvas,
+  canvasFade,
   layoutBoundaries,
   layoutPieces,
 } from "../project-core/layouts";
@@ -381,11 +382,15 @@ export async function exportProject(
     }, options.signal);
     const shaded = await shadeCustomClips(p, root, cache, { start: rangeStart, end: rangeEnd }, options.signal);
     const boundaries = layoutBoundaries(p, rangeStart, rangeEnd);
-    for (let i = 0; i < boundaries.length - 1; i++) {
-      const start = boundaries[i],
-        end = boundaries[i + 1],
-        canvas = evaluatedCanvas(p, start),
-        v = input++;
+    // A background that glides in: the old one, the new one fading over it (as the preview does), then the new one alone.
+    const backgrounds = boundaries.slice(0, -1).flatMap((start, i) => {
+      const end = boundaries[i + 1], canvas = evaluatedCanvas(p, start), fade = canvasFade(p, start);
+      if (!fade) return [{ start, end, canvas }];
+      const stop = Math.min(end, fade.end);
+      return [{ start, end: stop, canvas: fade.from }, { start, end: stop, canvas, fade }, ...(stop < end ? [{ start: stop, end, canvas }] : [])];
+    }) as { start: number; end: number; canvas: Project["canvas"]; fade?: { start: number; end: number } }[];
+    for (const { start, end, canvas, fade } of backgrounds) {
+      const v = input++;
       let file: string | null = null;
       if (backgroundAsset(canvas)) {
         const asset = p.assets.find(
@@ -399,7 +404,7 @@ export async function exportProject(
       // A constant backdrop can be blended with the solid canvas just once.
       // Repeat the flattened picture, preserving alpha, colour conversion and
       // the canvas clock even when the wallpaper itself has another frame rate.
-      if (file && options.videoStream && options.losslessVideoOnly && boundaries.length === 2) {
+      if (file && options.videoStream && options.losslessVideoOnly && backgrounds.length === 1) {
         args.push("-i",file);
         filters.push(
           `[${v}:v]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1,setpts=PTS-STARTPTS[bg${v}]`,
@@ -416,8 +421,11 @@ export async function exportProject(
           "-i",
           `color=c=${canvas.background.replace("#", "0x")}:s=${w}x${h}:r=${fps}:d=${seconds(end - start)}`,
         );
+      // The fade's frames sit on the output's own frame times, so each has exactly the preview's mix.
+      const first = fade ? offset + Math.round(Math.ceil(((start - offset) * fps) / 1e6 - 1e-6) * 1e6 / fps) : start;
+      const fading = fade ? `,format=rgba,settb=1/1000000,setpts=PTS-STARTPTS+${first - fade.start},fade=t=in:st=0:d=${seconds(fade.end - fade.start)}:alpha=1,settb=1/${fps}` : "";
       filters.push(
-        `[${v}:v]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1${file ? repeat(seconds(end - start)) : ""},tpad=stop_mode=clone:stop=2,setpts=PTS-STARTPTS+${seconds(start-offset)}/TB[bg${v}]`,
+        `[${v}:v]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1${file ? repeat(seconds(end - start)) : ""},tpad=stop_mode=clone:stop=2${fading},setpts=PTS-STARTPTS+${seconds(first-offset)}/TB[bg${v}]`,
       );
       overlay(`bg${v}`, start, end);
     }

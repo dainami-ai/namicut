@@ -1,7 +1,7 @@
-import { backgroundFields, validateBackground } from "./backgrounds";
+import { backgroundFields, sameBackground, validateBackground } from "./backgrounds";
 import { WALLPAPERS } from "./wallpapers";
 import type { Clip, Project, LayoutSegment, LayoutSource } from "./index";
-import { layoutKinds, layoutStateAt, placeClip, glideWindows, SIZE_RANGE, SPLIT_RANGE, PADDING_RANGE } from "./layout-kinds";
+import { layoutKinds, layoutStateAt, placeClip, glideWindows, GLIDE_SECONDS, SIZE_RANGE, SPLIT_RANGE, PADDING_RANGE } from "./layout-kinds";
 import { zoomStateAt, zoomedCrop } from "./zooms";
 const clone = <T>(v: T): T => structuredClone(v);
 export function layoutGaps(p: Project, end: number) {
@@ -39,6 +39,16 @@ export function evaluatedCanvas(p: Project, time: number): Project["canvas"] {
   for (const k of backgroundFields)
     if (layout[k] !== undefined) (canvas as any)[k] = layout[k];
   return canvas;
+}
+/** A section that glides in fades its background in over the same time: `from` is the background before it, `progress`
+ * (0..1) how much of the new one shows. Null when nothing fades (a cut, the same background, or the glide is over). */
+export function canvasFade(p: Project, time: number): { from: Project["canvas"]; start: number; end: number; progress: number } | null {
+  const state = layoutStateAt(p, time, 0, false);
+  if (!state?.gliding) return null;
+  const from = evaluatedCanvas(p, state.start - 1);
+  if (sameBackground(from, evaluatedCanvas(p, time))) return null;
+  const length = Math.round(GLIDE_SECONDS * 1e6);
+  return { from, start: state.start, end: state.start + length, progress: (time - state.start) / length };
 }
 /**
  * With `zoom` (default), a screen clip shows the zoomed part of its picture at `time`; with

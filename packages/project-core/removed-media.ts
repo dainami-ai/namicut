@@ -1,5 +1,6 @@
 import type { Project, Clip, Caption, LayoutSegment, Comment } from "./index";
 import { untagNeedsSync, type PinnedChange } from "./pinned";
+import { layoutJoint, rippleSection } from "./gestures";
 
 /** Only the removed fragments are retained, never a snapshot of the whole project. */
 export type RemovedMedia = {
@@ -148,6 +149,8 @@ export function restoreMedia(p: Project, cutId: string) {
     p.layouts = (p.layouts || []).flatMap(l => {
       if (l.start >= at) return [{ ...l, start: l.start + length }];
       if (l.start + l.duration <= at || back.has(l.id)) return [l];
+      // The part that comes back brings no layout of its own: the section around it grows instead of leaving a hole.
+      if (!r.layouts.length) return [{ ...l, duration: l.duration + length }];
       return [{ ...l, duration: at - l.start }, {
         ...clone(l), id: id(), start: at + length, duration: l.start + l.duration - at,
       }];
@@ -255,11 +258,16 @@ export function validateRemovedMedia(p: Project) {
   }
 }
 
+/** Layout sections once a clip edge at `at` opened `length` of time. */
+export function openLayouts(p: Project, layouts: LayoutSegment[] | undefined, at: number, length: number, edge: "start" | "end") {
+  const joint = layoutJoint(layouts, at, p.canvas.fps);
+  return (layouts || []).map(l => rippleSection({ at, shift: length }, edge === "start" ? "left" : "right", joint, l));
+}
 /** Open `length` of time at `at` (a main-footage clip edge growing). Later items slide right; graphics and overlays
- * crossing `at` stay whole, layout sections crossing it grow, other footage crossing it splits. `skip` clips are the
- * growing clip and its linked sources (the caller sizes them). Cut records at the joint move with it when
- * `recordsAtJoint` (right edge); a left edge keeps the joint before the clip where it is. */
-export function rippleInsert(p: Project, at: number, length: number, skip: Set<string>, recordsAtJoint: boolean) {
+ * crossing `at` stay whole, the layout section on the growing clip's side grows, other footage crossing it splits.
+ * `skip` clips are the growing clip and its linked sources (the caller sizes them). Cut records at the joint move with
+ * it for a right edge ("end"); a left edge keeps the joint before the clip where it is. */
+export function rippleInsert(p: Project, at: number, length: number, skip: Set<string>, edge: "start" | "end") {
   const lineage = new Map<string, string[]>(), links = new Map<string, string>();
   const graphicLane = (c: Clip) => p.tracks.find(t => t.id === c.trackId)?.kind === "motion";
   p.clips = p.clips.flatMap(c => {
@@ -274,10 +282,9 @@ export function rippleInsert(p: Project, at: number, length: number, skip: Set<s
     return [{ ...c, duration: at - c.start }, right];
   });
   p.captions = (p.captions || []).map(c => c.start >= at ? { ...c, start: c.start + length } : c);
-  p.layouts = (p.layouts || []).map(l => l.start >= at ? { ...l, start: l.start + length }
-    : l.start + l.duration > at ? { ...l, duration: l.duration + length } : l);
+  p.layouts = openLayouts(p, p.layouts, at, length, edge);
   p.comments = p.comments.map(c => c.time >= at ? { ...c, time: c.time + length } : c);
   for (const r of p.removedMedia || [])
-    if (!r.parentId && (r.at > at || (recordsAtJoint && r.at === at))) r.at += length;
+    if (!r.parentId && (r.at > at || (edge === "end" && r.at === at))) r.at += length;
   bindCaptions(p, lineage);
 }

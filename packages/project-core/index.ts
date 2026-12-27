@@ -24,9 +24,10 @@ import type { ScreenLookValue, ScreenLookSource } from "./screen-look";
 import { validateGradient } from "./backgrounds";
 export type { Zoom, ZoomStyle } from "./zooms";
 export type { CursorStyle } from "./cursor-data";
-import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, rippleInsert, validateRemovedMedia, type RemovedMedia, type PinnedRestore } from "./removed-media";
+import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, rippleInsert, openLayouts, validateRemovedMedia, type RemovedMedia, type PinnedRestore } from "./removed-media";
 import { pinnedClip, cutPinnedClip, cutPinnedLayout, followFootage, trimPinnedTails, tagNeedsSync, mainFootageTrack } from "./pinned";
 import { joinPairs } from "./seams";
+import { layoutJoint } from "./gestures";
 import { editGrade, validateGrades, type GradeCommand, type Grade } from "./grade";
 import { applyBackground, lookApply, lookSave, type BackgroundStyle, type Look } from "./looks";
 import { applyEffectCommand, checkEffects, EFFECT_COMMANDS, type ClipEffect, type EffectCommand } from "./effects";
@@ -1234,6 +1235,7 @@ function rippleTrim(p: Project, c: Clip, group: Clip[], edge: "start" | "end", d
       : s.start + s.duration === r.duration && Math.abs(s.in + Math.round(s.duration * rate(s)) - c.in) <= 2)));
   if (record) {
     const length = record.duration, before = new Set(p.clips.map((x) => x.id));
+    const layouts = copy(p.layouts), records = new Set((p.removedMedia || []).map((r) => r.id));
     restoreMedia(p, record.id);
     const back = p.clips.find((x) => !before.has(x.id) && x.assetId === c.assetId && !x.motionId && x.trackId === c.trackId);
     // Keep only `grow` of what came back, next to the clip (the rest stays a cut at the new joint).
@@ -1243,12 +1245,32 @@ function rippleTrim(p: Project, c: Clip, group: Clip[], edge: "start" | "end", d
     }
     // The clip and what came back are one recording again: merge them.
     const first = p.clips.find((x) => x.id === (edge === "end" ? c.id : back?.id));
-    if (first && joinPairs(p, first)) joinClips(p, first);
-    const now = p.clips.find((x) => x.id === (edge === "start" && first ? first.id : c.id)) ?? first;
+    const pairs = first && joinPairs(p, first);
+    if (first && pairs) {
+      // The dragged clip (and its linked clips) keep their IDs: selection, captions and thumbnails stay with them.
+      const ids = pairs.map(([l, r]) => [l, l.id, r.id, r.linkId] as const);
+      joinClips(p, first);
+      if (edge === "start") for (const [l, old, id, linkId] of ids) {
+        l.id = id; l.linkId = linkId;
+        for (const cue of p.captions || []) if (cue.clipId === old) cue.clipId = id;
+      }
+    }
+    // What came back takes the dragged clip's layout, and so does the rest if it is brought back later.
+    p.layouts = openLayouts(p, layouts, at, Math.min(grow, length), edge);
+    const rest = p.removedMedia?.find((r) => !r.parentId && !records.has(r.id));
+    if (rest) {
+      const edgeAt = layoutJoint(p.layouts, rest.at, p.canvas.fps);
+      const own = p.layouts.find((l) => edge === "start" ? l.start <= edgeAt && l.start + l.duration > edgeAt : l.start < edgeAt && l.start + l.duration >= edgeAt);
+      rest.layouts = [];
+      rest.pinned = [...(rest.pinned || []).filter((o) => o.kind !== "layout"), ...(own ? [{ kind: "layout" as const, id: own.id,
+        start: own.start - rest.at, duration: own.duration + rest.duration, after: { start: own.start - rest.at, duration: own.duration } }] : [])];
+      if (!rest.pinned.length) delete rest.pinned;
+    }
+    const now = p.clips.find((x) => x.id === c.id) ?? first;
     if (grow > length && now) rippleTrim(p, now, linkedClips(p, now), edge, edge === "end" ? grow - length : length - grow);
     return;
   }
-  rippleInsert(p, at, grow, new Set(group.map((v) => v.id)), edge === "end");
+  rippleInsert(p, at, grow, new Set(group.map((v) => v.id)), edge);
   for (const v of group) {
     if (edge === "start") v.in -= Math.round(grow * rate(v));
     v.duration += grow;
