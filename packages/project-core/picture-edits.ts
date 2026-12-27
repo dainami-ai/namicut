@@ -87,8 +87,12 @@ export function slowZoom(p: Project, r: SlowZoom): Command {
   if (!Number.isFinite(level) || level < low || level > high) problem(`Zoom level is ${low} to ${high} here`);
   if (!screen) return { type: "batch", commands: pushIn(p, parts, level, checkFocus(r.focus ?? p.layoutStyle?.cameraFocus ?? { x: 0.5, y: 0.4 })) };
   const assetId = parts[0].clip.assetId!, from = source(parts[0].clip, r.start), to = source(parts.at(-1)!.clip, r.end);
-  if (parts.some((v, i) => v.clip.assetId !== assetId || (i > 0 && v.clip.in < parts[i - 1].clip.in)))
+  if (parts.some(v => v.clip.assetId !== assetId))
     problem("This range joins different screen recordings. Zoom each one on its own");
+  // A zoom is stored in source time. Even partially reused frames would
+  // replay the push, including frames outside a selected clip's trimmed part.
+  if (parts.some((v, i) => i > 0 && v.clip.in < source(parts[i - 1].clip, parts[i - 1].end)))
+    problem("These screen cuts repeat source frames. Choose a range used once");
   if (to - from < MIN_ZOOM) problem(`Screen zooms need at least ${MIN_ZOOM} microseconds of the recording`);
   const repeat = screenClips(p).find(c => c.assetId === assetId && !parts.some(v => v.clip === c) && c.in < to && source(c, c.start + c.duration) > from);
   if (repeat) problem(`This part of the recording also plays at ${timeLabel(repeat.start)}, where the zoom would repeat. Choose a range used once`);
@@ -104,14 +108,16 @@ export function zoomRepair(p: Project): Command {
   if (!dead.length) problem("Every zoom is on the Screen lane. Nothing to repair");
   const commands: BatchableCommand[] = [];
   for (const z of dead) {
-    for (const clip of p.clips.filter(c => c.assetId === z.assetId && isFootage(p, c))) {
+    const before = commands.length;
+    for (const clip of p.clips.filter(c => c.trackId !== "video" && c.assetId === z.assetId && isFootage(p, c))) {
       const time = (s: number) => clip.start + Math.round((s - clip.in) / (clip.speed ?? 1));
       const start = Math.max(clip.start, time(z.start)), end = Math.min(clip.start + clip.duration, time(z.end));
       if (end - start < 100_000) continue;
       commands.push(...pushIn(p, [{ clip, start, end }], z.level, z.focus.kind === "point" ? { x: z.focus.x, y: z.focus.y } : { x: 0.5, y: 0.4 }));
     }
-    commands.push({ type: "zoomRemove", id: z.id });
+    if (commands.length > before) commands.push({ type: "zoomRemove", id: z.id });
   }
+  if (!commands.length) problem("No eligible footage remains in these zoom ranges. Check the trim before repairing");
   return { type: "batch", commands };
 }
 

@@ -124,3 +124,39 @@ test("an overlay dissolves to the picture under it without touching sound or tim
   alone.clips = alone.clips.filter(c => c.id === "b1");
   assert.throws(() => layerBlend(alone, { type: "layerBlend", clipId: "b1", edge: "in" }), /Nothing is under/);
 });
+
+test("repair preserves a trimmed-away zoom even when another zoom can be fixed", () => {
+  const p = film();
+  const z = {assetId:"cam",start:s(4),end:s(5),level:1.2,focus:{kind:"cursor" as const},animation:"smooth" as const,origin:"manual" as const};
+  p.zooms = [{...z,id:"gap"}];
+  assert.throws(() => zoomRepair(p), /trim|eligible/);
+  p.zooms.push({...z,id:"live",start:s(1),end:s(2)});
+  assert.deepEqual(edit(p,zoomRepair(p)).zooms,[p.zooms[0]]);
+});
+
+test("screen zoom rejects repeated source time across adjacent cuts", () => {
+  const p=film(), c=p.clips[0];
+  c.duration=s(14);
+  p.clips.push({...c,id:"repeat",start:s(14),in:s(13),duration:s(6)});
+  assert.throws(()=>slowZoom(p,{type:"slowZoom",start:s(11),end:s(18)}), /repeat|overlap/);
+});
+
+test("view splits the hidden interval at both edges of a dissolve", () => {
+  const p=film(), q=edit(p,layerBlend(p,{type:"layerBlend",clipId:"b1",edge:"both",duration:s(.5)}));
+  const view=describeView(q,{start:s(6),end:s(9)});
+  assert.ok("clips" in view);
+  const camera=view.clips.find(c=>c.id==="c2")!;
+  assert.equal(camera.visible,"part");
+  assert.deepEqual(camera.hidden?.map(h=>[h.start,h.end]),[[s(6.5),s(8.5)]]);
+});
+
+test("an unrelated screen slice cannot authorize a camera zoom", () => {
+  const p=film(), c=p.clips[0];
+  c.assetId="cam"; c.in=s(30);
+  const zoom={assetId:"cam",start:s(1),end:s(3),level:1.2,focus:{kind:"cursor" as const},animation:"smooth" as const};
+  assert.throws(()=>edit(p,{type:"zoomAdd",zoom}),/never show/);
+  p.zooms=[{...zoom,id:"wrong",origin:"manual"}];
+  const repaired=edit(p,zoomRepair(p));
+  assert.ok(zoomAt(repaired,"c1",2)>1);
+  assert.deepEqual(repaired.zooms,[]);
+});

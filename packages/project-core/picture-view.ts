@@ -5,7 +5,7 @@ import { problem } from "./edit-problem";
 import { evaluateEffects, sourceAt } from "./effects";
 import { evaluatedClip, layoutBoundaries } from "./layouts";
 import { layoutStateAt } from "./layout-kinds";
-import { screenClips, zoomPieces, zoomStateAt } from "./zooms";
+import { zoomPieces, zoomStateAt } from "./zooms";
 import { transitionProgress } from "./visuals";
 
 export type LaneRole = "screen" | "camera" | "overlay" | "sound";
@@ -48,8 +48,8 @@ export function pictureStack(p: Project, time: number): Layer[] {
 }
 /** Zoom blocks saved on footage that is not on the Screen lane. They are never drawn. */
 export function ineffectiveZooms(p: Project) {
-  const screens = new Set(screenClips(p).map(c => c.assetId));
-  return (p.zooms ?? []).filter(z => !screens.has(z.assetId) && p.clips.some(c => c.assetId === z.assetId && isFootage(p, c)));
+  const screens = new Set(zoomPieces(p).map(piece => piece.zoom.id));
+  return (p.zooms ?? []).filter(z => !screens.has(z.id) && p.clips.some(c => c.assetId === z.assetId && isFootage(p, c)));
 }
 
 export type ViewQuery = { at?: number; start?: number; end?: number };
@@ -73,8 +73,19 @@ export function describeView(p: Project, query: ViewQuery) {
   if (clips.length > 150 || cuts.length > 150) problem("Choose a shorter range. This one holds " + clips.length + " clips");
   const timeline = (c: Clip, s: number) => Math.min(c.start + c.duration, Math.max(c.start, c.start + Math.round((s - c.in) / (c.speed ?? 1))));
   const dead = ineffectiveZooms(p);
-  // One look per stretch where nothing starts, ends or changes layout.
-  const edges = [...new Set([...cuts, ...clips.flatMap(c => [c.start, c.start + c.duration])])].filter(t => t >= start && t <= end).sort((a, b) => a - b);
+  // Include both sides of a dissolve. The middle alone can be fully opaque.
+  const fades = clips.flatMap(c => {
+    const times = c.transition ? [c.start + c.transition.duration] : [];
+    for (const e of c.effects ?? []) {
+      if (e.type !== "fade") continue;
+      times.push(timeline(c,e.from), timeline(c,e.to));
+      if (typeof e.params.rampIn === "number") times.push(timeline(c,e.from + e.params.rampIn));
+      if (typeof e.params.rampOut === "number") times.push(timeline(c,e.to - e.params.rampOut));
+      for (const key of e.keys ?? []) times.push(timeline(c,key.at));
+    }
+    return times;
+  });
+  const edges = [...new Set([...cuts, ...fades, ...clips.flatMap(c => [c.start, c.start + c.duration])])].filter(t => t >= start && t <= end).sort((a, b) => a - b);
   const hidden = new Map<string, { start: number; end: number; why: string }[]>(), shown = new Set<string>();
   for (let i = 1; i < edges.length; i++)
     for (const l of pictureStack(p, Math.floor((edges[i - 1] + edges[i]) / 2))) {

@@ -18,7 +18,7 @@ import { validateTakeCapture, type TakeCapture } from "./capture-take";
 import type { LayoutKind, LayoutOptions, LayoutStyle } from "./layout-kinds";
 import { EditProblem } from "./edit-problem";
 export { EditProblem };
-import { type Zoom, type ZoomStyle, type AutoCandidate, validateZooms, migratePunches, applyAutoZooms, checkZoomChange, ZOOM_LEVEL_RANGE } from "./zooms";
+import { type Zoom, type ZoomStyle, type AutoCandidate, validateZooms, migratePunches, applyAutoZooms, checkZoomChange, zoomPieces, ZOOM_LEVEL_RANGE } from "./zooms";
 import type { CursorStyle } from "./cursor-data";
 import type { ScreenLookValue, ScreenLookSource } from "./screen-look";
 import { validateGradient } from "./backgrounds";
@@ -1585,11 +1585,11 @@ export function apply(
     case "zoomAdd": {
       const z = command.zoom, a = p.assets.find((a) => a.id === z.assetId);
       assert(a?.kind === "video", "Add zooms to a screen recording");
-      // Zoom blocks are drawn on the Screen lane only. Anywhere else they would save and never show.
-      assert(!p.clips.some((c) => c.assetId === z.assetId) || p.clips.some((c) => c.assetId === z.assetId && c.trackId === "video"),
-        "This footage is not on the Screen lane, so a zoom block would never show. Use slowZoom {start,end,level} in timeline time, or effectAdd with type zoom on the clip");
       const zoom: Zoom = { id: z.id || uid(), assetId: z.assetId, start: z.start, end: z.end, level: z.level,
         focus: copy(z.focus), animation: z.animation || "smooth", origin: "manual" };
+      // Zoom blocks are drawn on the Screen lane only. Anywhere else they would save and never show.
+      assert(!p.clips.some((c) => c.assetId === z.assetId) || zoomPieces({ ...p, zooms: [zoom] }).length > 0,
+        "This footage is not on the Screen lane, so a zoom block would never show. Use slowZoom {start,end,level} in timeline time, or effectAdd with type zoom on the clip");
       checkZoomChange(p, zoom);
       (p.zooms ||= []).push(zoom);
       p.zooms.sort((a, b) => a.start - b.start);
