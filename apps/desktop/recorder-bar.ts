@@ -20,7 +20,7 @@ export function barDocument(scene:string, views:RecorderViews) {
   return `<style>
 body{height:100vh;display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden}
 #warn{margin-bottom:4px;padding:6px 10px;border-radius:10px;background:#5a3b12;border:1px solid #a8742a;color:#ffe2b0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.hud{position:relative}.bar{height:54px;padding:8px;gap:8px;font:500 13px/18px -apple-system,sans-serif}
+.hud{position:relative}.bar{height:54px;padding:8px;gap:8px;font:500 13px/18px -apple-system,Segoe UI,sans-serif}
 #scene{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#ddd}
 .drag{padding:4px;white-space:nowrap;display:flex;gap:7px;align-items:center}
 .grip{width:8px;height:12px;background:radial-gradient(circle,#aaa 1px,transparent 1.3px) 0 0/4px 4px}
@@ -34,7 +34,7 @@ label i{display:block;width:100%;height:100%;transform:scaleX(0);transform-origi
 #system i{background:#5ca8f0}label .lost{background:#c68a36}
 .pop{position:absolute;bottom:calc(100% + 10px);width:min(300px,100%);padding:8px 14px;border-radius:12px;background:#2a2a2a;border:1px solid #555;box-shadow:0 8px 16px #0009}
 .pop::after{content:"";position:absolute;bottom:-6px;left:calc(var(--caret) - 6px);width:10px;height:10px;background:#2a2a2a;border-right:1px solid #555;border-bottom:1px solid #555;transform:rotate(45deg)}
-.row{display:grid;grid-template-columns:1fr auto 32px;align-items:center;gap:12px;height:38px;color:#eee;font:500 13px/18px -apple-system,sans-serif}
+.row{display:grid;grid-template-columns:1fr auto 32px;align-items:center;gap:12px;height:38px;color:#eee;font:500 13px/18px -apple-system,Segoe UI,sans-serif}
 .row .sw{grid-column:3;justify-self:end}
 .seg{display:flex;margin-left:auto;padding:2px;background:#191919;border-radius:7px}
 .seg button{width:28px;height:24px;font-size:12px;border:0;padding:0;background:transparent;border-radius:5px;color:#ccc}

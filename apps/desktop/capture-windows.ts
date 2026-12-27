@@ -17,7 +17,7 @@ let hudBase: Electron.Rectangle | null = null;
 const warnings = new Map<string, string>();
 const WARNING_HEIGHT = 34;
 const overlays = new Set<BrowserWindow>();
-const styles = `*{box-sizing:border-box}body{margin:0;font:13px -apple-system,sans-serif;color:#eee}button{color:inherit;background:#353535;border:1px solid #555;border-radius:8px;padding:10px 14px;cursor:pointer}button:hover{background:#494949}.coral{background:#d95452;border-color:#d95452}.bar{display:flex;gap:10px;align-items:center;padding:10px;background:#242424;border:1px solid #555;border-radius:15px}.drag{-webkit-app-region:drag;padding:8px;color:#bbb}button{-webkit-app-region:no-drag}
+const styles = `*{box-sizing:border-box}body{margin:0;font:13px -apple-system,Segoe UI,sans-serif;color:#eee}button{color:inherit;background:#353535;border:1px solid #555;border-radius:8px;padding:10px 14px;cursor:pointer}button:hover{background:#494949}.coral{background:#d95452;border-color:#d95452}.bar{display:flex;gap:10px;align-items:center;padding:10px;background:#242424;border:1px solid #555;border-radius:15px}.drag{-webkit-app-region:drag;padding:8px;color:#bbb}button{-webkit-app-region:no-drag}
 .bar button,.bar input,.pop button{appearance:none;font:inherit;line-height:18px;box-sizing:border-box;margin:0}
 .bar button,.bar input{height:36px;padding:0 12px;border-radius:8px}
 .bar button,.pop button{display:inline-flex;align-items:center;justify-content:center}
@@ -161,7 +161,7 @@ export function showCountdown(display: Electron.Rectangle, seconds: number, onSh
     onShown?.(counterShownAt);
   });
   void w.loadURL(page(
-    `<title>Countdown</title><style>body{height:100vh;display:grid;place-items:center;overflow:hidden;pointer-events:none}.c{width:220px;height:220px;border-radius:50%;background:#141414d9;border:1px solid #ffffff24;box-shadow:0 12px 40px #0008;display:grid;place-items:center}#n{font:600 120px/1 -apple-system,sans-serif;color:#fff;font-variant-numeric:tabular-nums;animation:pop .32s ease-out}@keyframes pop{from{transform:scale(.72);opacity:.2}to{transform:scale(1);opacity:1}}</style><div class="c"><span id="n">${Math.max(1, Math.round(seconds))}</span></div>`,
+    `<title>Countdown</title><style>body{height:100vh;display:grid;place-items:center;overflow:hidden;pointer-events:none}.c{width:220px;height:220px;border-radius:50%;background:#141414d9;border:1px solid #ffffff24;box-shadow:0 12px 40px #0008;display:grid;place-items:center}#n{font:600 120px/1 -apple-system,Segoe UI,sans-serif;color:#fff;font-variant-numeric:tabular-nums;animation:pop .32s ease-out}@keyframes pop{from{transform:scale(.72);opacity:.2}to{transform:scale(1);opacity:1}}</style><div class="c"><span id="n">${Math.max(1, Math.round(seconds))}</span></div>`,
     `window.captureUI.status(e=>{if(e.event==='countdown'&&e.remaining>0){const n=document.getElementById('n');if(n.textContent!==String(e.remaining)){const m=n.cloneNode();m.textContent=e.remaining;n.replaceWith(m)}}});`,
   ));
 }

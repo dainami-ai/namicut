@@ -5,7 +5,7 @@ export function pickerDocument(
   cursor: { x: number; y: number },
   sizes: AreaSize[] = [],
 ) {
-  const body = `<style>html,body{overflow:clip}body{width:100vw;height:100vh;background:rgba(0,0,0,.08);cursor:crosshair;user-select:none}#box{position:absolute;border:3px solid #ef6461;box-shadow:0 0 0 9999px #0005;display:none;pointer-events:none}#box.adjust{pointer-events:auto;cursor:move}#grip{display:none;position:absolute;right:-3px;bottom:-3px;width:14px;height:14px;border:2px solid #fff;background:#ef6461;cursor:nwse-resize}#box.adjust #grip{display:block}#tools{max-width:calc(100vw - 24px);width:max-content;flex-wrap:wrap;justify-content:center;cursor:default;position:absolute;top:20px;left:50%;transform:translateX(-50%);z-index:2;white-space:nowrap}#hint{padding:0 10px}#size{position:absolute;bottom:20px;left:50%;transform:translateX(-50%);padding:10px 16px;background:#242424;border-radius:8px;pointer-events:none}#dimensions{display:none;align-items:center;gap:6px}#tools{font:500 13px/18px -apple-system,sans-serif;gap:8px;padding:8px}
+  const body = `<style>html,body{overflow:clip}body{width:100vw;height:100vh;background:rgba(0,0,0,.08);cursor:crosshair;user-select:none}#box{position:absolute;border:3px solid #ef6461;box-shadow:0 0 0 9999px #0005;display:none;pointer-events:none}#box.adjust{pointer-events:auto;cursor:move}#grip{display:none;position:absolute;right:-3px;bottom:-3px;width:14px;height:14px;border:2px solid #fff;background:#ef6461;cursor:nwse-resize}#box.adjust #grip{display:block}#tools{max-width:calc(100vw - 24px);width:max-content;flex-wrap:wrap;justify-content:center;cursor:default;position:absolute;top:20px;left:50%;transform:translateX(-50%);z-index:2;white-space:nowrap}#hint{padding:0 10px}#size{position:absolute;bottom:20px;left:50%;transform:translateX(-50%);padding:10px 16px;background:#242424;border-radius:8px;pointer-events:none}#dimensions{display:none;align-items:center;gap:6px}#tools{font:500 13px/18px -apple-system,Segoe UI,sans-serif;gap:8px;padding:8px}
 #tools [hidden]{display:none}
 #tools input{background:#181818;color:white;border:1px solid #575757}
 #dimensions input{width:68px;padding:0 6px;text-align:center;font-variant-numeric:tabular-nums}
@@ -15,7 +15,7 @@ export function pickerDocument(
 #tools button:focus-visible,#tools input:focus-visible{outline:2px solid #ff8885;outline-offset:1px}
 #sizes{position:relative}
 #save,#confirm,#cancel{width:94px}
-#cancel kbd{font:11px/16px -apple-system,sans-serif;color:#ccc;margin-left:8px}
+#cancel kbd{font:11px/16px -apple-system,Segoe UI,sans-serif;color:#ccc;margin-left:8px}
 .panel{position:absolute;top:calc(100% + 9px);padding:6px;border-radius:12px;background:#252527;border:1px solid #505053;box-shadow:0 10px 24px #0006}
 #list{left:0;top:calc(100% + 17px);width:max-content;min-width:100%;max-width:min(220px,100vw - 48px);overflow:auto;max-height:min(318px,55vh);scrollbar-width:thin;scrollbar-color:#606064 transparent}
 #list button{display:grid;grid-template-columns:minmax(0,1fr) 14px;column-gap:12px;text-align:left;width:100%;height:auto;min-height:34px;background:transparent;border:0;padding:7px 9px}

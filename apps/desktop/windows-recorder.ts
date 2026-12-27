@@ -29,8 +29,8 @@ async function desktop() {
     return [{ id, pid, name: source.name, x: bounds.x, y: bounds.y, width, height,
       logicalWidth: bounds.width, logicalHeight: bounds.height, pixelScale: width / bounds.width }];
   });
-  const displays = screen.getAllDisplays().map(({ id, label, bounds, scaleFactor }) => ({
-    id, name: label || "Display " + id, x: bounds.x, y: bounds.y,
+  const displays = screen.getAllDisplays().map(({ id, label, bounds, scaleFactor }, i) => ({
+    id, name: label || "Display " + (i + 1), x: bounds.x, y: bounds.y,
     logicalWidth: bounds.width, logicalHeight: bounds.height, pixelScale: scaleFactor,
     width: Math.round(bounds.width * scaleFactor), height: Math.round(bounds.height * scaleFactor),
   }));
