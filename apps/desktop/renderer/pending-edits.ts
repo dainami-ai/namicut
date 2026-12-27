@@ -38,6 +38,12 @@ export class PendingEdits<View = unknown> {
   get waiting() { return !!this.batch || !!this.recovering; }
   /** Resolves once everything on screen is saved (or taken back). */
   idle(): Promise<void> { return this.waiting ? new Promise((done) => this.idlers.push(done)) : Promise.resolve(); }
+  /** Only use a selection after its edit was saved, and only in the same project. */
+  async confirmed(projectId: string, revision: number) {
+    if (this.waiting) await this.idle();
+    const saved = this.io.current().project;
+    return !this.waiting && saved?.id === projectId && saved.revision === revision;
+  }
   private origin(p: Project) { return this.copies.get(p) ?? p; }
 
   /** Shows `command` now and saves it behind. Null: not possible right now, so wait for the main process. Throws if refused. */

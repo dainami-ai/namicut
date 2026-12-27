@@ -75,7 +75,10 @@ test("a cut is on screen before it is saved, and the saved project is the one sh
     assert.equal(camera(s.session.project).length, 1, "not saved yet");
     const shown = s.state.project;
     assert(s.edits.waiting);
-    open(); await s.edits.idle();
+    const confirmed = s.edits.confirmed(shown.id, shown.revision);
+    assert.equal(await Promise.race([confirmed, Promise.resolve("waiting")]), "waiting");
+    open();
+    assert.equal(await confirmed, true);
     assert.equal(s.state.project, shown, "saving draws nothing again");
     assert.deepEqual(plain(s.session.project), plain(shown));
   } finally { await s.done(); }
@@ -86,9 +89,12 @@ test("cuts still saving do not bring their project back after another one was op
   const s = await setup(() => new Promise((r) => { open = r as () => void; }));
   try {
     s.edits.edit({ type: "split", id: camera(s.state.project)[0].id, at: ticks(10) }, "");
-    const other = createProject("Other");
+    const cut = s.state.project;
+    const confirmed = s.edits.confirmed(cut.id, cut.revision);
+    const other = { ...createProject("Other"), revision: cut.revision };
     s.state = s.edits.receive({ project: other });
     open(); await s.edits.idle();
+    assert.equal(await confirmed, false);
     assert.equal(s.state.project.id, other.id);
     assert.equal(camera(s.session.project).length, 2, "the cut is still saved in its own project");
   } finally { await s.done(); }
@@ -122,7 +128,7 @@ test("a save that fails takes the edit and the ones after it off the screen and 
     s.edits.edit({ type: "split", id: one, at: ticks(30) }, "first");
     s.edits.edit({ type: "split", id: one, at: ticks(20) }, "second");
     s.edits.edit({ type: "cutRange", start: ticks(5), end: ticks(8), ripple: true }, "third");
-    await s.edits.idle();
+    assert.equal(await s.edits.confirmed(s.state.project.id, s.state.project.revision), false);
     assert.deepEqual(s.failed, ["Disk full"]);
     assert.equal(camera(s.session.project).length, 2, "only the first cut was saved");
     assert.deepEqual(plain(s.state.project), plain(s.session.project));

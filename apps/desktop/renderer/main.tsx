@@ -1368,7 +1368,7 @@ function App() {
     if (pending.waiting) await pending.idle();
     await send("history", { direction, revision: stateRef.current.project?.revision });
   }
-  const soundJob = useSoundJob(p?.id, send);
+  const soundJob = useSoundJob(p?.id, send, (id, revision) => pending.confirmed(id, revision));
   const soundOpen = clipPane === "sound" && clipHasSound && right === "properties" &&
     (narrow ? drawer : layout.side) && expanded !== "viewer" && expanded !== "transcript";
   const captionsOn = !!p?.captions?.length && p.captionsEnabled !== false;

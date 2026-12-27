@@ -109,6 +109,15 @@ test("split and retime keep sound settings, adjacent equal settings group, silen
   assert.equal(soundParts(p).length, 2);
 });
 
+test("denoise across a recording keeps the volume and mute state of each cut", () => {
+  let p = speech();
+  p = edit(p, { type: "split", id: p.clips[0].id, at: ticks(2) });
+  const clipIds = p.clips.map(c => c.id);
+  p = edit(p, { type: "patch", id: clipIds[1], value: { volume: 0.72, muted: true } });
+  p = edit(p, { type: "sound", clipIds, denoise: 60, voiceId: voice.id, voice });
+  assert.deepEqual(soundParts(p).map(r => [r.denoise, r.volume, r.muted]), [[60, 1, false], [60, 0.72, true]]);
+});
+
 test("reject stale, missing or invalid mixes before starting a job", async () => {
   const project = speech(), service = new AudioProcessing(), store = { project } as ProjectStore;
   const clipIds = [project.clips[0].id], revision = project.revision;

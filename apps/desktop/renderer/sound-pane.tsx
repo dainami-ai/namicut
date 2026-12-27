@@ -39,7 +39,8 @@ function clock(t: number, precise: boolean) {
 }
 
 /** Poll outside the panel so a tab or selection change cannot lose a running job. */
-export function useSoundJob(projectId: string | undefined, send: (method: string, args?: unknown) => Promise<any>) {
+export function useSoundJob(projectId: string | undefined, send: (method: string, args?: unknown) => Promise<any>,
+  confirmed: (id: string, revision: number) => Promise<boolean>) {
   const [active, setActive] = useState<{ id?: string; stage: string }>();
   const [error, setError] = useState("");
   const sequence = useRef(0);
@@ -50,7 +51,14 @@ export function useSoundJob(projectId: string | undefined, send: (method: string
   async function start(revision: number, change: SoundChange) {
     const token = ++sequence.current;
     setError(""); setActive({ stage: "Checking audio" });
-    let job = await send("processAudio", { action: "mix", revision, ...change });
+    const ready = projectId && await confirmed(projectId, revision);
+    if (token !== sequence.current) return;
+    if (!ready) {
+      setActive(undefined);
+      setError("The edit changed. Check the selected clips and try again.");
+      return;
+    }
+    let job = await send("processAudio", { action: "mix", projectId, revision, ...change });
     while (token === sequence.current && (job?.state === "running" || job?.state === "queued")) {
       setActive({ id: job.id, stage: job.stage });
       await new Promise(resolve => setTimeout(resolve, 250));
@@ -75,13 +83,13 @@ export function SoundPane({ project: p, clip, picked, edit, job, onGo }: {
   const clips = clip.assetId ? all.filter(c => selected.has(c.id)) : [clip];
   const parts = useMemo(() => soundParts(p), [p]);
   const multipleLanes = new Set(parts.map(r => r.trackId)).size > 1;
-  const differs = all.some(c => denoisePercent(c) !== amount || c.volume !== clip.volume);
+  const differs = all.some(c => denoisePercent(c) !== amount);
   const patch = (value: { volume?: number; muted?: boolean }) => {
     const commands = clips.map(c => ({ type: "patch" as const, id: c.id, value }));
     return edit(commands.length === 1 ? commands[0] : { type: "batch", commands });
   };
-  const mix = (list: Clip[], denoise: number, volume?: number) =>
-    job.start(p.revision, { clipIds: list.map(c => c.id), denoise, volume });
+  const mix = (list: Clip[], denoise: number) =>
+    job.start(p.revision, { clipIds: list.map(c => c.id), denoise });
   const busy = !!job.active;
   return (
     <div className="sd">
@@ -108,8 +116,8 @@ export function SoundPane({ project: p, clip, picked, edit, job, onGo }: {
       </div>}
       {job.error && <div role="alert" className="sd-error">{job.error}</div>}
       {clip.assetId && differs && !busy && !clip.muted &&
-        <button type="button" className="sd-all" data-tip="Copy volume and denoise to this recording"
-          onClick={() => void mix(all, amount, clip.volume)}>Apply to all clips</button>}
+        <button type="button" className="sd-all" data-tip="Apply denoise to this recording and keep each clip’s volume"
+          onClick={() => void mix(all, amount)}>Apply to all clips</button>}
       {!!parts.length && <div className="sd-parts" aria-label="Whole video">
         <div className="sd-part head"><b>Whole video</b><Speaker off={false} /><NoiseIcon size={15} /></div>
         {parts.map(r => {

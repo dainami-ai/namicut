@@ -2251,6 +2251,7 @@ async function dispatch(
     case "processAudio": {
       if (a.action !== "status" && a.action !== "cancel") {
         ensureIdle(store, agent);
+        if (!agent && a.action === "mix" && a.projectId !== store.project?.id) throw Error("Project changed");
         if (a.action === "mix") return audioProcessing.mix(store, a, ctx.approvalId, agent ? ctx.client || "Agent" : undefined);
         if (!agent) throw Error("Use the connected agent tool");
       }
