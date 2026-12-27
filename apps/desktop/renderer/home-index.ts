@@ -10,7 +10,7 @@ function summary(row: ProjectRow): ProjectRow {
   if (typeof id !== "string" || !/^[a-zA-Z0-9-]+$/.test(id) || typeof name !== "string" ||
       typeof updatedAt !== "string" || typeof stage !== "string") throw Error("Invalid Home card");
   return {
-    id, name, updatedAt, stage, hasPreview: !!hasPreview,
+    id, name, updatedAt, stage, ...(Number.isSafeInteger(row.revision) ? {revision:row.revision} : {}), hasPreview: !!hasPreview,
     kind: kind === "import" || kind === "page" ? kind : "record",
     ...(stageSetBy === "user" || stageSetBy === "agent" ? { stageSetBy } : {}),
     ...(typeof scheduledAt === "string" ? { scheduledAt } : {}),

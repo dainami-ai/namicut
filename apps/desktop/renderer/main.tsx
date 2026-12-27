@@ -1167,6 +1167,7 @@ function App() {
     setSceneChoice(result?.needsChoice ? { id, name, plan: result } : null);
   }
   const projectListRequest = useRef(0);
+  const listed = useRef(false);
   async function send(method: string, args: any = {}) {
     const listRoot = stateRef.current.workspace;
     const listRequest = method === "projects" ? ++projectListRequest.current : 0;
@@ -1182,6 +1183,7 @@ function App() {
         setState(value);
       }
       if (listRequest && listRequest === projectListRequest.current && listRoot === stateRef.current.workspace) {
+        listed.current=true;
         setProjects(value || []);
         if (listRoot && value) rememberHome(listRoot, value);
       }
@@ -1191,6 +1193,7 @@ function App() {
     } catch (e) {
       if (listRequest) {
         if (listRequest !== projectListRequest.current || listRoot !== stateRef.current.workspace) return null;
+        listed.current=true;
         setProjects([]);
         if (listRoot) rememberHome(listRoot, []);
       }
@@ -1837,14 +1840,15 @@ function App() {
     markRange?.end,
   ]);
   // Project actions (menus on cards, sidebar rows and the top-bar name) refresh the lists after.
-  const [trashing, setTrashing] = useState<{ id: string; name: string } | null>(null);
-  async function trashProject(id: string) {
-    // The open project closes first: go Home, then its folder goes to the Trash.
-    if (stateRef.current.project?.id === id) {
-      setHome(true);
-      setPlaying(false);
-    }
-    await send("projectAction", { type: "trash", id });
+  const [trashing, setTrashing] = useState<{ id: string; name: string; revision?: number; workspace:string } | null>(null);
+  async function trashProject(id: string, bin: boolean) {
+    await window.namiFlushDocuments?.();
+    const shown = stateRef.current.project?.id === id;
+    const value = await window.nami.call("projectAction", { type: bin ? "bin" : "trash", id, workspace:trashing?.workspace, revision:trashing?.revision });
+    stateRef.current = value;
+    setState(value);
+    if (shown) { setPlaying(false); setHome(true); }
+    await send("projects");
   }
   // Home shortcuts: ⌘N New video, ⌘K search projects, ⌘\ hide or show the sidebar.
   useEffect(() => {
@@ -1865,7 +1869,14 @@ function App() {
   }, [home]);
   useEffect(() => {
     if (!state.workspace) return;
-    if (!projectListRequest.current && home) setProjects(previousHome(state.workspace));
+    if (!projectListRequest.current && home) {
+      const root=state.workspace;
+      const cached=previousHome(root);
+      if (cached.length) void window.nami.call("workspaceBin",{}).then((bin:{id:string}[])=>{
+        if (stateRef.current.workspace===root && !listed.current)
+          setProjects(cached.filter(row=>!bin.some(item=>item.id===row.id)));
+      }).catch(()=>{});
+    }
     const refresh = () => { void send("projects"); };
     refresh();
     if (home) {
@@ -1937,8 +1948,8 @@ function App() {
         <TrashDialog
           name={trashing.name}
           onCancel={() => setTrashing(null)}
-          onConfirm={async () => {
-            await trashProject(trashing.id);
+          onConfirm={async bin => {
+            await trashProject(trashing.id,bin);
             setTrashing(null);
           }}
         />
@@ -2044,7 +2055,7 @@ function App() {
             <TopbarName key={p.id} busy={busy} send={send}
               project={{ id: p.id, name: p.name, stage: projects.find((row) => row.id === p.id)?.stage, blocked: projects.find((row) => row.id === p.id)?.blocked }}
               onRename={(name) => void send("projectAction", { type: "rename", id: p.id, name })}
-              onTrash={() => setTrashing({ id: p.id, name: p.name })} />
+              onTrash={() => setTrashing({ id: p.id, name: p.name, revision: p.revision, workspace: state.workspace })} />
           )}
         </div>
         <div className="tb-center">
@@ -2146,7 +2157,7 @@ function App() {
             archivedCount={projects.filter((row) => row.stage === "Archived").length}
             archived={home && !libraryPage && homeStage === "Archived"}
             onArchived={() => { setPostsPage(false); setHomeStage(homeStage === "Archived" ? "All stages" : "Archived"); setHomeFolder(null); if (!home) { setHome(true); setPlaying(false); } }}
-            onTrash={(row) => setTrashing({ id: row.id, name: row.name })}
+            onTrash={(row) => setTrashing({ id: row.id, name: row.name, revision:row.revision, workspace:state.workspace })}
             newMenu={newMenu}
             setNewMenu={setNewMenu}
             searching={sidebarSearch}
@@ -2219,7 +2230,7 @@ function App() {
               }}
               rename={(id, name) => send("projectAction", { type: "rename", id, name })}
               send={send}
-              onTrash={(row) => setTrashing({ id: row.id, name: row.name })}
+              onTrash={(row) => setTrashing({ id: row.id, name: row.name, revision:row.revision, workspace:state.workspace })}
               stage={homeStage}
               setStage={setHomeStage}
               folder={homeFolder}

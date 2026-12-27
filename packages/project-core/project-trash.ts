@@ -122,3 +122,61 @@ export async function noteTrashed(root: string, id: string, relative: string) {
   projects[id] = relative;
   await atomic(path.join(root, ".nami-editor", TRASHED), { schemaVersion: 1, projects });
 }
+
+// A reversible Bin on volumes without a native Trash. Keep files in place. Never
+// interpret an unreadable index as permission to open or overwrite its projects.
+type BinItem = { id: string; name: string; relative: string; revision: number; removedAt: string };
+const binFile = (root:string) => path.join(root, ".nami-editor", "bin.json");
+export async function readBin(root:string): Promise<BinItem[]> {
+  try {
+    const file = await confined(root,binFile(root));
+    const items = JSON.parse(await fs.readFile(file,"utf8"));
+    if (!Array.isArray(items) || items.some(row => !row || typeof row.id !== "string" ||
+        typeof row.name !== "string" || typeof row.relative !== "string" || !Number.isSafeInteger(row.revision)))
+      throw Error("Cannot read the NamiCut Bin.");
+    return items;
+  } catch(e:any) {
+    if(e.code==="ENOENT") {
+      await fs.access(path.join(root,".nami-editor","workspace.json"));
+      return [];
+    }
+    throw e;
+  }
+}
+export async function changeBin(root:string,id:string,locations:Record<string,string>,restore:boolean) {
+  const rows=await readBin(root);
+  const old=rows.find(item=>item.id===id);
+  if (!!old !== restore || !Object.hasOwn(locations,id)) throw Error("The project list changed. Refresh and retry.");
+  const relative=locations[id];
+  const dir=await trashableFolder(root,path.join(root,relative),id,locations);
+  const p=JSON.parse(await fs.readFile(await confined(dir,path.join(dir,"project.nami.json")),"utf8"));
+  if (p.id!==id || typeof p.name!=="string" || !Number.isSafeInteger(p.revision) ||
+      (old && (old.relative!==relative || old.revision!==p.revision)))
+    throw Error("The project changed. Check the original before restoring.");
+  const next=restore ? rows.filter(row=>row.id!==id) :
+    [...rows,{id,name:p.name,relative,revision:p.revision,removedAt:new Date().toISOString()}];
+  await confined(root,path.dirname(binFile(root)));
+  await atomic(binFile(root),next);
+  if (JSON.stringify(await readBin(root))!==JSON.stringify(next)) throw Error("Could not verify the Bin. Refresh the workspace.");
+}
+
+export async function moveToSystemTrash(root:string,id:string,folder:string,move:(folder:string)=>Promise<void>) {
+  if(!/^[a-zA-Z0-9-]+$/.test(id)) throw Error("Invalid project ID");
+  const relative=path.relative(root,folder).split(path.sep).join("/");
+  const pending=path.join(root,".nami-editor","trash-pending-"+id+".json");
+  await confined(root,path.dirname(pending));
+  await atomic(pending,{id,relative});
+  try { await move(folder); }
+  catch (e) {
+    const p=await fs.readFile(path.join(folder,"project.nami.json"),"utf8").then(s=>JSON.parse(s)).catch(()=>null);
+    if (p?.id!==id) throw Error("Move interrupted. Reconnect the drive and check the project before retrying.");
+    await fs.rm(pending,{force:true});
+    throw Error("Trash unavailable. The original project is still in place.");
+  }
+  // The OS has committed the move. A bookkeeping error cannot undo it.
+  try {
+    await atomic(pending,{id,relative,confirmed:true});
+    await noteTrashed(root,id,relative);
+    await fs.rm(pending,{force:true});
+  } catch (e) { console.warn("Trash moved, pending workspace refresh",e); }
+}

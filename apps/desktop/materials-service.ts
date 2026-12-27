@@ -70,6 +70,10 @@ export class MaterialsService {
   private filmJobs = new Map<string, FilmJob>();
   constructor(private readonly d: Deps) {}
 
+  pending(projectId:string) {
+    return !!this.copies.get(projectId)?.some(copy=>!copy.error) || this.filmJobs.get(projectId)?.state==="transcribing";
+  }
+
   private changed(projectId: string, extra: Record<string, unknown> = {}) {
     this.d.emit({ type: "materials", projectId, ...extra });
   }

@@ -26,7 +26,7 @@ export function ActionIcon({ name, size = 15 }: { name: string; size?: number })
   );
 }
 
-export type MenuProject = { id: string; name: string; stage?: string; blocked?: string; unavailable?: string; missingFolder?: boolean };
+export type MenuProject = { id: string; revision?: number; name: string; stage?: string; blocked?: string; unavailable?: string; missingFolder?: boolean };
 export type MenuAnchor = { rect: DOMRect; align: "left" | "right" } | { x: number; y: number };
 
 /**
@@ -144,23 +144,31 @@ export function ProjectMenu({
 }
 
 /** "Move to Trash?" Never deletes for good: the folder goes to the Mac's Trash. */
-export function TrashDialog({ name, onCancel, onConfirm }: { name: string; onCancel: () => void; onConfirm: () => Promise<void> | void }) {
+export function TrashDialog({ name, onCancel, onConfirm }: { name: string; onCancel: () => void; onConfirm: (bin:boolean) => Promise<void> }) {
   const dialog = useRef<HTMLElement>(null);
   const [working, setWorking] = useState(false);
+  const [failure, setFailure] = useState("");
+  const bin = failure.startsWith("Trash unavailable.");
+  const retry = !!failure && !bin;
   useDialogFocus(dialog, true);
   return (
     <div className="modal-backdrop trash-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget && !working) onCancel(); }}>
       <section ref={dialog} className="modal trash-dialog" role="alertdialog" aria-modal="true" aria-labelledby="trash-title"
         onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape" && !working) onCancel(); }}>
-        <h2 id="trash-title">Move “{name}” to Trash?</h2>
-        <p>The project folder, its recordings and exports go to your Mac’s Trash.</p>
-        <p>You can put it back from the Trash in Finder until you empty it.</p>
+        <h2 id="trash-title">Move “{name}” to {bin ? "NamiCut Bin" : "Trash"}?</h2>
+        {retry && <p role="alert">{failure}</p>}
+        {bin ? <>
+          <p role="alert">{failure}</p>
+          <p>NamiCut Bin hides this project from your workspace. Files stay on the drive and still use storage. Restore from Bin on Home.</p>
+        </> : !retry && <p>Move the project folder, recordings and exports to the system Trash.</p>}
         <div className="trash-actions">
           <button disabled={working} onClick={onCancel}>Cancel</button>
           <button className="danger" disabled={working} onClick={async () => {
             setWorking(true);
-            try { await onConfirm(); } finally { setWorking(false); }
-          }}>Move to Trash</button>
+            try { await onConfirm(bin); }
+            catch (e) { setFailure(String((e as Error).message || e).replace(/^Error invoking remote method .*?: Error: /,"")); }
+            finally { setWorking(false); }
+          }}>{bin ? "Move to NamiCut Bin" : "Move to Trash"}</button>
         </div>
       </section>
     </div>

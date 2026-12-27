@@ -12,7 +12,8 @@ import { dedupeAssets, repointAssets } from "./dedupe-assets";
 import { readDelivery } from "./delivery";
 import { type LocationCache, readProjectBatches, discoverLocations, readLocations, registerLocation } from "./project-locations";
 import { readDraft } from "./project-home";
-import { isEmptyDraft, readTrashed } from "./project-trash";
+import { workspaceParent } from "./workspace-root";
+import { isEmptyDraft, readTrashed, readBin } from "./project-trash";
 import { shortStep, undoStep, type UndoStep } from "./undo-steps";
 import { readPosts } from "./project-home";
 import { deriveStage, shownStage } from "./home-types";
@@ -853,7 +854,14 @@ export class ProjectStore {
   set busy(label: string) {
     if (this.session) this.session.busy = label;
   }
-  /** Closes a project's session (after its folder went to the Trash). */
+  /** Serialize Bin changes with project opens, creation and workspace switches. */
+  async changeProjectList<T>(root: string, work: () => Promise<T>) {
+    return this.ws.exclusive(async () => {
+      if (!root || this.ws.root !== root) throw Error("Workspace changed. Refresh and try again.");
+      return work();
+    });
+  }
+  /** Closes a project's session after successful removal. */
   forget(projectId: string) {
     this.ws.sessions.delete(projectId);
     if (this.ws.displayedId === projectId) this.ws.displayedId = "";
@@ -908,21 +916,27 @@ export class ProjectStore {
   async setWorkspace(root: string, options: { deferListing?: boolean } = {}) {
     return this.ws.exclusive(async () => {
       const real = await fs.realpath(root);
-      if (real !== this.ws.root) this.ws.sessions.clear();
-      this.ws.root = real;
-      this.ws.displayedId = "";
-      await fs.mkdir(path.join(root, ".nami-editor"), { recursive: true });
-      await confined(this.ws.root, path.join(root, ".nami-editor"));
-      const config = path.join(root, ".nami-editor", "workspace.json");
+      const parent = await workspaceParent(real);
+      if (parent) throw Error("Choose the workspace above the projects folder: " + parent);
+      await fs.mkdir(path.join(real, ".nami-editor")).catch((e: any) => { if (e.code !== "EEXIST") throw e; });
+      await confined(real, path.join(real, ".nami-editor"));
+      const config = path.join(real, ".nami-editor", "workspace.json");
       try {
         await fs.access(config);
-      } catch {
+      } catch (error: any) {
+        if (error.code !== "ENOENT") throw error;
         await atomic(config, {
           schemaVersion: 1,
           libraryFolders: [],
           projectsFolder: "NamiCut Projects",
         });
       }
+      if (real !== this.ws.root) {
+        this.ws.sessions.clear();
+        this.ws.locations.clear();
+      }
+      this.ws.root = real;
+      this.ws.displayedId = "";
       this.ws.onChange();
       return options.deferListing ? [] : this.list();
     });
@@ -932,12 +946,14 @@ export class ProjectStore {
     if (!root) return [];
     const listing = new Map<string, unknown>();
     const scan = this.ws.scanning = { root, done: discoverLocations(root, this.ws.locations, listing) };
-    const [locations, trashed, dismissed] = await Promise.all([
+    const [locations, trashed, dismissed, bin] = await Promise.all([
       scan.done.finally(() => { if (this.ws.scanning === scan) this.ws.scanning = undefined; }),
       readTrashed(root),
       readLocations(root, "dismissed.json"),
+      readBin(root),
     ]);
-    const entries = Object.entries(locations);
+    const hidden = new Set(bin.map(item=>item.id));
+    const entries = Object.entries(locations).filter(([id])=>!hidden.has(id));
     const rows = await readProjectBatches(entries, async ([id, relative]) => {
       // A project moved to the Trash stays hidden until its folder is put back.
       if (trashed[id] !== undefined) {
@@ -982,6 +998,7 @@ export class ProjectStore {
           hasFinal: !!delivery.finalExportId,
           id,
           name: p.name,
+          revision: p.revision,
           updatedAt: p.updatedAt,
           picture,
           directory: dir,
@@ -1002,6 +1019,13 @@ export class ProjectStore {
           draft: await isEmptyDraft(dir, p),
         };
       } catch (e) {
+        // If the OS finished but the registry write failed, honor only a confirmed move.
+        const pending=await fs.readFile(path.join(root,".nami-editor","trash-pending-"+id+".json"),"utf8")
+          .then(data=>JSON.parse(data)).catch(()=>null);
+        if (pending?.id===id && pending.relative===relative) {
+          if (pending.confirmed===true && !directoryFound) return;
+          e=Error("Move interrupted. Reconnect the drive and check the original folder and system Trash.");
+        }
         if (dismissed[id] === relative) return;
         const missingFolder = !directoryFound && (e as NodeJS.ErrnoException).code === "ENOENT";
         return {
@@ -1045,7 +1069,7 @@ export class ProjectStore {
     if (scanning?.root === root) await scanning.done;
     const locations = await discoverLocations(root, this.ws.locations);
     if (root !== this.ws.root) throw new Error("The workspace has changed");
-    if (!locations[id]) throw new Error("Project not found");
+    if (!Object.hasOwn(locations,id) || (await readBin(root)).some(item=>item.id===id)) throw new Error("Project not found");
     return confined(root, path.join(root, locations[id]));
   }
   /** Shows a session on screen (the plain store only; bound views never move the screen). */
@@ -1059,8 +1083,9 @@ export class ProjectStore {
     const session = await this.ws.exclusive(async () => {
       const root = this.ws.root;
       if (!root) throw new Error("Choose a workspace folder first");
-      await fs.mkdir(path.join(root, "NamiCut Projects"), {
-        recursive: true,
+      await fs.access(path.join(root, ".nami-editor", "workspace.json"));
+      await fs.mkdir(path.join(root, "NamiCut Projects")).catch((e: any) => {
+        if (e.code !== "EEXIST") throw e;
       });
       await confined(root, path.join(root, "NamiCut Projects"));
       const p = createProject(name);
