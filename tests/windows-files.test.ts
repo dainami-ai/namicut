@@ -7,6 +7,7 @@ import { copyWithProgress, inside, retryBusy } from "../packages/project-core/fi
 import { fileHash } from "../packages/project-core/linked-media";
 import { plainNames } from "../apps/desktop/speech-audio";
 import { pointTo } from "../packages/export/snapshot";
+import { run } from "../packages/project-core/store";
 const busy = (code: string) => Object.assign(new Error(code), { code });
 
 test("a whole drive can be a workspace, and its neighbours stay outside", () => {
@@ -73,4 +74,9 @@ test("speech finds its files when the user's name has letters outside English", 
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test("A tool's answer is read to the end, even when it arrives after the tool stops", async () => {
+  const late = `require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => console.log('late answer'), 300)"], { stdio: "inherit" }).unref()`;
+  assert.equal((await run(process.execPath, ["-e", late])).trim(), "late answer");
 });

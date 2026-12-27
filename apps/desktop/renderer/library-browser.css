@@ -315,7 +315,7 @@
   .lib-top { padding-top:14px; }
 }
 .library-item-page:focus { outline:none; }
-.library-browser .instruction-reading pre { font:14px/1.65 -apple-system,BlinkMacSystemFont,sans-serif; }
+.library-browser .instruction-reading pre { font:14px/1.65 -apple-system,BlinkMacSystemFont,"NamiCut UI",sans-serif; }
 .editor-theme .library-browser .lib-nav button,
 .editor-theme .library-browser .lib-open,
 .editor-theme .library-browser .lib-star,

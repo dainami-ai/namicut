@@ -191,7 +191,8 @@ export function run(
       options.signal?.removeEventListener("abort", abort);
       reject(e);
     });
-    child.on("exit", (code) => {
+    // Not "exit": the last of the output can still be on its way then, and a slow first start loses all of it.
+    child.on("close", (code) => {
       clearTimeout(timer);
       clearTimeout(escalation);
       options.signal?.removeEventListener("abort", abort);

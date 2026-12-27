@@ -209,6 +209,7 @@ import {
   systemPreferences,
   safeStorage,
   Menu,
+  nativeTheme,
 } from "electron";
 import { exportDockStatus, exportNotices } from "../../packages/export/dock-status";
 import { promises as fs, rmSync } from "node:fs";
@@ -271,6 +272,8 @@ app.setPath("userData", process.env.NAMI_USER_DATA
   ? path.resolve(process.env.NAMI_USER_DATA)
   : path.join(app.getPath("appData"), "Nami Editor"));
 app.setName("NamiCut");
+// The ☰ menu and file windows are drawn by the system there; keep them as dark as the app.
+if (process.platform !== "darwin") nativeTheme.themeSource = "dark";
 if (process.platform === "win32") {
   app.setAppUserModelId("ai.nami.editor"); // Notifications need the installed shortcut's name.
   // Windows starts a second copy on every double-click. Two copies must never write to one profile.

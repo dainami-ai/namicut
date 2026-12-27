@@ -18,7 +18,8 @@ module.exports = {
   ],
   win: {
     target: [{ target: "nsis", arch: ["x64"] }],
-    signAndEditExecutable: false,
+    icon: "build/icon.png",
+    signExecutable: false,
     artifactName: "NamiCut-${version}-windows-${arch}-setup.${ext}",
   },
   nsis: { perMachine: false, runAfterFinish: false },
