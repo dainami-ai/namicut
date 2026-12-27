@@ -4,6 +4,7 @@ import { AgentLogo, roleLabels, useConnections, type Permission } from "./agents
 import { setupReference } from "../agent-formats";
 import { ActionIcon } from "./project-menu";
 import "./project-sharing.css";
+import { onApp } from "./app-events";
 
 function editorDetails(row: Permission) {
   return [row.folder && "Source folder", row.library && "Library", row.posting && "Publishing requests"].filter(Boolean).join(" · ");
@@ -143,7 +144,7 @@ function useRequests(workspace:string) {
       if(sequence===n)set(pending);
     };
     void load();
-    const off=window.nami.subscribe(e=>{if(e.type==="agentConnection")void load()});
+    const off=onApp(e=>{if(e.type==="agentConnection")void load()});
     const timer=setInterval(load,30000);
     return ()=>{sequence++;off();clearInterval(timer)};
   },[workspace]);
@@ -200,7 +201,7 @@ function useHandoff(workspace:string, projectId:string, active:boolean) {
         if(id===sequence)setError("Couldn’t load the shared note.");
       }
     }
-    const off=window.nami.subscribe(e=>{
+    const off=onApp(e=>{
       if(e.projectId===projectId && (e.type==="handoff" || e.type==="changes"))void load();
     });
     void load();

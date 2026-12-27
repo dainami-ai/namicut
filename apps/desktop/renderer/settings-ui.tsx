@@ -7,6 +7,7 @@ import type { WallpaperUsage } from "../wallpaper-storage";
 import { AgentLightSetting } from "./agent-light";
 import { tidyPath, useHomeDir } from "./workspace-step";
 import { PostingSettings } from "./publishing-settings";
+import { onApp } from "./app-events";
 const PROFILE_KEY = "namiProfileName";
 const PROFILE_EVENT = "nami-local-profile-changed";
 export function useLocalProfile() {
@@ -321,7 +322,7 @@ function watchUpdates() {
   if (updateWatch || !window.nami) return;
   updateWatch = true;
   const set = (v: UpdateView) => { updateView = v; updateListeners.forEach((l) => l(v)); };
-  window.nami.subscribe((e: any) => { if (e?.type === "updates" && e.view) set(e.view); });
+  onApp((e: any) => { if (e?.type === "updates" && e.view) set(e.view); });
   void window.nami.call("updateState", {}).then((v: any) => v && set(v)).catch(() => {});
 }
 /** The shared update state; every Settings entry point shows a dot when an update is ready. */

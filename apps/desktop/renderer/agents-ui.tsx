@@ -8,6 +8,7 @@ import type { SetupHint } from "../agent-setup";
 import type { AgentHost } from "../agent-directory";
 import type { Connector } from "../agent-access";
 import { manualSetup, projectScopeLabel, setupReference } from "../agent-formats";
+import { onApp } from "./app-events";
 
 /** One agent session as reported by the app. */
 export type AgentRow = {
@@ -456,7 +457,7 @@ export function useConnections(listen: boolean, workspace = "") {
     };
     void refresh();
     let update: ReturnType<typeof setTimeout> | undefined;
-    const off = window.nami.subscribe(e => {
+    const off = onApp(e => {
       if (e.type === "agentConnection" && !update)
         update = setTimeout(() => { update = undefined; void refresh(); }, 150);
     });
@@ -1186,7 +1187,7 @@ function PreviewsSection({ projectId, send }: { projectId: string; send: Send })
     let live = true;
     const read = () => void send("agentPreviews", { projectId }).then((v) => live && setRows(Array.isArray(v) ? v : []));
     read();
-    const off = window.nami.subscribe((e: any) => { if (e?.type === "agentPreviews" && e.projectId === projectId) read(); });
+    const off = onApp((e: any) => { if (e?.type === "agentPreviews" && e.projectId === projectId) read(); });
     return () => { live = false; off(); };
   }, [projectId]);
   useEffect(() => setPlaying(null), [projectId]);

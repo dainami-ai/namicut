@@ -140,10 +140,11 @@ import "./timeline-look.css";
 import { PagePanel } from "./page-blocks";
 import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, ToggleRow, ChoiceRow, TimecodeBox } from "./panel-controls";
 import { units, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, layerChoices, clipSettings, type InKind, type InDir } from "./panel-values";
-import { AgentGroupBar, AgentLightRuler, AgentLightTimeline, agentsOnVideo, useAgentLightItems } from "./agent-light";
+import { AgentGroupBar, AgentLightTimeline, agentsOnVideo, edited, hearEdits } from "./agent-light";
 import { ProjectSharing, RequestNotice } from "./project-sharing";
 import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, TakeoverNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent, type TakeoverNoticeEvent } from "./agents-ui";
 import { DEFAULT_PARTS } from "../pointer";
+import { onApp } from "./app-events";
 declare global {
   interface Window {
     nami: {
@@ -743,7 +744,6 @@ function App() {
   // Ripple trim drag (main footage or its linked audio): later clips, graphics, captions and layouts slide live while the
   // edge moves; the edit itself runs once on release (one undo step).
   const rippleUpdate = useRef<(v: RippleDrag) => void>(() => {});
-  const agentItems = useAgentLightItems(p?.id);
   const rippleIds = useMemo(() => {
     if (!p) return new Set<string>();
     const main = mainFootageTrack(p);
@@ -1275,7 +1275,7 @@ function App() {
   const pending = pendingRef.current ??= new PendingEdits<EditView>({
     call: (method, args) => window.nami.call(method, args),
     current: () => stateRef.current,
-    show: (next) => { stateRef.current = next as State; setState(next as State); },
+    show: (next) => { edited(stateRef.current.project, next.project); stateRef.current = next as State; setState(next as State); },
     failed: (reason, view) => {
       setSelected(view.selected); setMulti(view.multi); seekRef.current(view.time);
       const why = /\bENOSPC\b/.test(reason) ? "The disk is full." : /\b(EACCES|EPERM|EROFS|ENOENT)\b/.test(reason) ? "The project folder can't be written to."
@@ -1286,6 +1286,7 @@ function App() {
   /** Shows a state from the main process, keeping edits that are still being saved on screen. */
   function accept(value: State) {
     const next = pending.receive(value);
+    edited(stateRef.current.project, next.project);
     stateRef.current = next;
     setState(next);
   }
@@ -1472,14 +1473,14 @@ function App() {
     if (!id) return;
     const read = () => void window.nami.call("pageRead", { projectId: id }).then((page) => { if (projectIdRef.current === id) setEditorPage(page); }).catch(() => {});
     read();
-    const off = window.nami.subscribe((e: any) => { if (e.type === "page" && e.projectId === id) read(); });
+    const off = onApp((e: any) => { if (e.type === "page" && e.projectId === id) read(); });
     window.addEventListener("focus", read);
     return () => { off(); window.removeEventListener("focus", read); };
   }, [p?.id]);
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     void send("state").then(() => setLoaded(true));
-    return window.nami.subscribe((e) => {
+    return onApp((e) => {
       if (e.type === "projectsChanged") void send("projects");
       if (e.type === "previews") setPreviewRows(e.previews, e.paused);
       if (e.type === "agents") setState((old: any) => { const next = { ...old, agents: e.rows }; stateRef.current = next; return next; });
@@ -1505,6 +1506,7 @@ function App() {
             .call("delivery")
             .then(setDelivery)
             .catch((err) => setError(String(err)));
+        hearEdits(e.made);
         accept(e.state);
         setPreviewRows(e.state.previews);
       }
@@ -3203,10 +3205,9 @@ function App() {
                 rippleDrag && !rippleDrag.ids.has(c.id) ? rippleStart(rippleDrag.span, c.start) - c.start : 0;
               const joint = rippleDrag ? layoutJoint(p?.layouts, rippleDrag.span.at, p?.canvas.fps) : 0;
               const rippleRange = <T extends { start: number; duration: number }>(r: T): T => rippleDrag ? rippleSection(rippleDrag.span, rippleDrag.mode, joint, r) : r;
-              // Only blocks near the view are drawn. The selected and dragged ones stay (a drag must not lose its clip),
-              // and so do the ones an agent is working on (its cursor sits on them).
+              // Only blocks near the view are drawn. The selected and dragged ones stay (a drag must not lose its clip).
               const drawn = (c: { id: string; start: number; duration: number; motionId?: string }) => {
-                if (c.id === selected || rippleDrag?.ids.has(c.id) || agentItems.has(c.id) || (c.motionId && agentItems.has(c.motionId))) return true;
+                if (c.id === selected || rippleDrag?.ids.has(c.id)) return true;
                 const x = seconds(c.start + rippleShift(c)) * zoom;
                 return x < drawnFrom + drawnWidth + SCROLL_RENDER_STEP && x + Math.max(8, seconds(c.duration) * zoom) > drawnFrom - SCROLL_RENDER_STEP;
               };
@@ -3238,7 +3239,6 @@ function App() {
                       {t.label}
                     </span>
                   ))}
-                  <AgentLightRuler projectId={p?.id} zoom={zoom} rows={state.agents} />
                   {markRange && <i className="ruler-range" aria-hidden="true" style={{left:144+seconds(markRange.start)*zoom,width:seconds(markRange.end-markRange.start)*zoom}}/>}
                   {review && p && <ReviewMarkers drafts={reviewDrafts} notes={p.reviews ?? []} zoom={zoom} onJump={reviewJump} />}
                 </div>
@@ -3463,7 +3463,7 @@ function App() {
                           )}
                         </div>
                       </div>
-                      {row.filter(c => drawn(c) || agentItems.has(attachedAudio.byPicture.get(c.id)?.id ?? "")).map((c) => {
+                      {row.filter(drawn).map((c) => {
                         const asset = p?.assets.find(a => a.id === c.assetId);
                         const soundClip = attachedAudio.byPicture.get(c.id) ?? (asset?.hasAudio && c.sourceStream !== "picture" ? c : undefined);
                         const soundAsset = soundClip === c ? asset : p?.assets.find(a => a.id === soundClip?.assetId);
@@ -3725,7 +3725,7 @@ function App() {
               <TimelineMarkLayer marks={marks} view={timelineView} fps={p?.canvas.fps || 30} />
               {context?.seam && <i className="timeline-seam-mark" style={{left: 144 + seconds(context.seam.at) * zoom - timelineView.current.scrollLeft - 1}} />}
             </div>
-            <AgentLightTimeline project={p} zoom={zoom} rows={state.agents} />
+            <AgentLightTimeline project={p} zoom={zoom} onJump={(start) => handScrollTimeline(scrollForTime(start, timelineView.current.zoom))} />
             {p && <FollowPill clock={clock} onBack={backToPlayhead} />}
             </div>
             }}</TrimPreview>

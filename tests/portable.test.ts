@@ -57,6 +57,7 @@ import "./lane-order.test";
 import "./shortcuts.test";
 import "./compositor-alpha.test";
 import "./timeline-look.test";
+import "./agent-moves.test";
 import "./effects.test";
 import "./looks.test";
 

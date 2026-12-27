@@ -109,7 +109,7 @@ import { UndoRefused } from "../../packages/project-core/store";
 /** The user in the app: may undo any change; ⌘Z undoes their own newest. */
 const USER: UndoActor = { kind: "user" };
 const isUser = (o: ChangeOwner) => o.kind === "user";
-import { changedTargets, readingTargets, jumpFocus, type ActivityTarget } from "./agent-activity";
+import { changedTargets, jumpFocus } from "./agent-activity";
 import { saveReviewBatch, saveReview, prepareReviewPacket, checkReviewBrief, readPacket, packetBrief, evidenceImage, importReviewReference, reviewDirectory, writeCapture } from "../../packages/project-core/review-files";
 import {
   backgroundPresets,
@@ -775,7 +775,19 @@ previews.onChange = () => {
   previewEmit = setTimeout(() => { previewEmit = undefined; emit({ type: "previews", previews: previewRows(), paused: previews.isPaused }); }, 250);
 };
 const syncPreviews = () => previews.sync(store.project, store.directory, (id) => store.assetPath(id));
-store.onChange = () => { syncPreviews(); emit({ type: "state", state: state() }); };
+// Send the saved edit with its state. An agent can have more calls in flight by the time a tool returns.
+store.onChange = (receipt) => {
+  const current = state(), owner = receipt?.owner;
+  const made = receipt && current.project ? {
+    projectId: current.project.id, revision: receipt.revision,
+    items: receipt.touches.objects.map((x) => x.id),
+    by: owner?.kind === "agent" ? {
+      id: owner.sessionId ?? owner.client, client: owner.client, name: owner.helper || owner.label || owner.client,
+      color: owner.color ?? 0, named: !!owner.helper || agents.projectSessions(current.project.id).length > 1,
+    } : null,
+  } : undefined;
+  emit({ type: "state", state: current, made });
+};
 agents.onChange = () => emit({ type: "agents", rows: agentRows() });
 /** "Show me in NamiCut": NamiCut sits beside the window an agent's chat is in. */
 // Outside the Mac the system's three window buttons share the header, so it needs their width too.
@@ -5276,11 +5288,7 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     agents.noteWrite(session, projectId);
     agents.activity(session, "editing", typeof summary === "string" && summary ? summary : "Editing");
   } else if (checking) agents.activity(session, "checking", "Checking frames");
-  // Agent light: what this call reads now, and (after it lands) what its own receipts changed.
-  const lightBefore = writing ? view.project : undefined;
-  const light = (phase: "reading" | "changed", targets: ActivityTarget[], changeIds?: string[]) =>
-    targets.length && emit({ type: "agentActivity", projectId, sessionId: session.id, ...agents.identity(session, projectId), phase, targets, ...(changeIds ? { changeIds } : {}) });
-  light("reading", readingTargets(method, rest, view.project));
+  const projectBefore = writing ? view.project : undefined;
   const run = async () => {
     const result = method === "history"
       ? await agentHistory(view, session, rest)
@@ -5304,8 +5312,7 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     const result = await (request ? agentRequests.remember(request.key, run(), request.signature) : run());
     if (writing && view.project) {
       const ids = new Set(view.session?.changesFor(callId) ?? []);
-      const targets = changedTargets((view.session?.receipts ?? []).filter((r) => ids.has(r.id)), lightBefore, view.project);
-      light("changed", targets, [...ids]);
+      const targets = changedTargets((view.session?.receipts ?? []).filter((r) => ids.has(r.id)), projectBefore, view.project);
       const t = jumpFocus(targets);
       if (t.clipIds.length || t.start >= 0) {
         touched.set(`${projectId}:${view.project.revision}`, t);
@@ -5577,19 +5584,14 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
     };
     verify();
     const method = TOOL_METHODS[name];
-    const light = (phase: "reading" | "changed", targets: ActivityTarget[], changeIds?: string[]) => {
-      if (targets.length) emit({ type: "agentActivity", projectId, sessionId, ...identity, phase, targets, changeIds });
-    };
     if (method === "team") {
       agents.makeTeam(session, a.name, grant.id);
       return { team: agents.teamOf(session), guide: teamGuide };
     }
     if (method === "focus") {
       const focus = agents.focus(session, a, grant.id);
-      light("reading", readingTargets(method, a, s.project));
       return { ...focus, label: identity.label };
     }
-    light("reading", readingTargets(method, a, s.project));
     if (method === "pageRead") {
       const page = await readPage(view.directory);
       return { projectId, version: page.version,
@@ -5861,7 +5863,6 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
       const ids = s.changesFor(callId);
       const made = s.receipts.filter(r => ids.includes(r.id));
       const targets = changedTargets(made, before, s.project);
-      light("changed", targets, ids);
       const jump = jumpFocus(targets);
       if (jump.clipIds.length || jump.start >= 0) {
         touched.set(`${projectId}:${s.project.revision}`, jump);

@@ -798,11 +798,11 @@ class Workspace {
   sessions = new Map<string, ProjectSession>();
   displayedId = "";
   tail: Promise<unknown> = Promise.resolve();
-  onChange = () => {};
+  onChange: (receipt?: Receipt) => void = () => {};
   onSessionChange: (session: ProjectSession, change?: SessionChange) => void = () => {};
   changed(session: ProjectSession, change?: SessionChange) {
     if (change) receipt(session, change);
-    if (session.id === this.displayedId) this.onChange();
+    if (session.id === this.displayedId) this.onChange(change?.receipt);
     this.onSessionChange(session, change);
   }
   exclusive<T>(fn: () => Promise<T>): Promise<T> {
@@ -850,7 +850,7 @@ export class ProjectStore {
   get onChange() {
     return this.ws.onChange;
   }
-  set onChange(fn: () => void) {
+  set onChange(fn: (receipt?: Receipt) => void) {
     this.ws.onChange = fn;
   }
   set onSessionChange(fn: (session: ProjectSession, change?: SessionChange) => void) {

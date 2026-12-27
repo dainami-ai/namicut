@@ -11,6 +11,7 @@ import {
   type PartPiece,
 } from "../../../packages/project-core/parts-timeline";
 import "./parts-editor.css";
+import { onApp } from "./app-events";
 
 const EMPTY_PARTS: PartsFile = { schemaVersion: 1, version: 0, updatedAt: "", film: null, parts: [] };
 
@@ -45,7 +46,7 @@ export function useParts(projectId: string): PartsFile {
         .catch(() => {});
     };
     refresh();
-    const off = window.nami.subscribe((e: any) => {
+    const off = onApp((e: any) => {
       if (e.type === "parts" && e.projectId === projectId) refresh();
     });
     const onFocus = () => refresh();

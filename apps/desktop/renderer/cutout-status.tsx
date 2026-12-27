@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from "react";
 import type { CutoutJob } from "../../../packages/project-core/cutout";
+import { onApp } from "./app-events";
 
 /** Status bar label while a cut-out is being made: "Making cut-out 42%". A failed job shows "Cut-out failed" briefly. */
 export function CutoutStatus({ projectId, initial }: { projectId?: string; initial?: CutoutJob[] }) {
   const [jobs, setJobs] = useState<CutoutJob[]>(initial ?? []);
   const [failed, setFailed] = useState<CutoutJob | null>(null);
   useEffect(() => setJobs(initial ?? []), [projectId]);
-  useEffect(() => window.nami.subscribe((e: any) => {
+  useEffect(() => onApp((e: any) => {
     if (e?.type !== "cutouts") return;
     const mine = (e.jobs as CutoutJob[]).filter((j) => j.projectId === projectId);
     setJobs((old) => {

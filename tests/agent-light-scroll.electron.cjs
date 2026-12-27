@@ -19,8 +19,12 @@ async function check() {
     await win.loadFile(page);
     const { before, after, scroll } = await win.webContents.executeJavaScript("window.checkScroll()");
     assert.deepEqual(scroll, [65, 17]);
-    assert.ok(Math.abs(before[0] - before[2]) <= 3 && before[1] >= 0 && before[1] <= 8, "arrow tip rides the clip's right edge");
+    assert.ok(Math.abs(before[0] - before[2]) <= 3 && Math.abs(before[1] - 14) <= 2, "arrow tip rides the clip's right edge");
     assert.deepEqual(after, before, "the clip edge and visible arrow tip move together in the scroll frame");
+    const { jumped, disabled, calls, delivered, removed } = await win.webContents.executeJavaScript("window.checkLight()");
+    assert.equal(jumped, 16000000, "the off-screen marker jumps to the edited span");
+    assert.equal(disabled, true, "turning off Agent light removes pointers and suppresses new effects");
+    assert.deepEqual([calls, delivered, removed], [1, 3, 1], "one subscription serves the window until the final listener leaves");
     console.log("Passed: the agent cursor rides the clip edge and follows scrolling in the same frame.");
   } finally { win.destroy(); }
 }

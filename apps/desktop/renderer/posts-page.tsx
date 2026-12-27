@@ -10,6 +10,7 @@ import { Player } from "./post-player";
 import { whenText, type ReviewView } from "./publish-review";
 import { UnscheduleDialog, editScheduled } from "./post-manage-ui";
 import "./posts-page.css";
+import { onApp } from "./app-events";
 
 type View = "list" | "week" | "month";
 const VIEWS: { id: View; label: string }[] = [{ id: "list", label: "List" }, { id: "week", label: "Week" }, { id: "month", label: "Month" }];
@@ -18,7 +19,7 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 /** Week view rows: 8:00 to 21:00, 44 px an hour. Posts outside show at the top or bottom edge. */
 const H0 = 8, H1 = 21, RH = 44;
 const clean = (e: unknown) => String(e).replace(/^Error: (Error invoking remote method '[^']+': )?(Error: )?/, "");
-const live = (on: (e: any) => void) => window.nami.subscribe((e: any) => { if (e.type === "review" || e.type === "posts" || e.type === "stage" || e.type === "picture") on(e); });
+const live = (on: (e: any) => void) => onApp((e: any) => { if (e.type === "review" || e.type === "posts" || e.type === "stage" || e.type === "picture") on(e); });
 
 /** Posts waiting for approval, for the sidebar count. */
 export function usePostsWaiting() {
