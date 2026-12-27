@@ -2010,10 +2010,10 @@ function App() {
       {beside?.ask && <BesideAsk beside={beside} send={send} />}
       {besideNotice && !settingsPanel && !showSettings && <BesideNotice notice={besideNotice} send={send} onClose={() => setBesideNotice(null)} />}
       {takeoverNotice && <TakeoverNotice notice={takeoverNotice} send={send} onClose={() => setTakeoverNotice(null)} />}
-      {showLibrary && <LiveTime clock={clock}>{time => <LibraryBrowser workspace={state.workspace} key={showLibrary.key || state.workspace}
+      {showLibrary && <LiveTime clock={clock}>{time => <LibraryBrowser projects={projects} workspace={state.workspace} key={showLibrary.key || state.workspace}
         initialStyles={showLibrary.ids} initialContext={showLibrary.context}
         connectAgent={!state.mcpEnabled ? ()=>{setShowLibrary(null);setSettingsPanel("agents");} : undefined}
-        project={home || (showLibrary.key && showLibrary.projectId !== state.project?.id) ? null : state.project} start={time} trackId={overlayTrack} onAdded={value=>{setState(value);stateRef.current=value;setSelected(value.project.clips.at(-1).id);setRight("properties");setShowLibrary(null);}} onClose={()=>setShowLibrary(null)} onState={value=>{setState(value);stateRef.current=value;}} />}</LiveTime>}
+        project={home || (showLibrary.key && showLibrary.projectId !== state.project?.id) ? null : state.project} start={time} trackId={overlayTrack} onAdded={value=>{setState(value);stateRef.current=value;if(home)enterProject(value);else if(value.project.clips.length){setSelected(value.project.clips.at(-1).id);setRight("properties");}setShowLibrary(null);}} onClose={()=>setShowLibrary(null)} onState={value=>{setState(value);stateRef.current=value;}} />}</LiveTime>}
       {loaded && !state.workspace && <WorkspaceStep send={send} />}
       {showSettings && (
         <SettingsDialog
@@ -2260,7 +2260,7 @@ function App() {
             <PostsPage key={state.workspace} busy={busy} shown={postShown} setShown={setPostShown}
               edit={async (id) => { const v = await send("open", { id }); if (v?.project) { enterProject(v); showTab("publish", v.project.id); } }} />
           )}
-          {home && libraryPage && <LibraryBrowser embedded suspended={!!showLibrary} connectAgent={!state.mcpEnabled ? ()=>setSettingsPanel("agents") : undefined} key={state.workspace} project={null} start={0} trackId={overlayTrack}
+          {home && libraryPage && <LibraryBrowser embedded projects={projects} suspended={!!showLibrary} connectAgent={!state.mcpEnabled ? ()=>setSettingsPanel("agents") : undefined} key={state.workspace} project={null} start={0} trackId={overlayTrack}
             workspace={state.workspace} onClose={()=>setHomeView("projects")} onAdded={enterProject}
             onState={value=>{setState(value);stateRef.current=value;}} />}
           {home && !postsPage && !libraryPage && (

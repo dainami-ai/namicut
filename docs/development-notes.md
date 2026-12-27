@@ -918,6 +918,24 @@ Supported controls are `accent` colour, private walkthrough `size`, `style_size`
 
 Use `editor_style_prefs.graphics` separately for an explicit future choice. Read with a clip ID to get the signature and preference digest. Remember only approved keys from the current revision. Remember and forget require the client to quote the user’s instruction in `userSaid`. The editor cannot authenticate chat intent. The preference file omits the quote. Forget a signature or specific keys. Settings live under the workspace's `.nami-editor` directory. They are scoped to the selected style identity, version and digest, then matched to the graphic's template and dependencies. The workspace stores signatures and control values, with no footage, review text or project paths. Style selection copies defaults into project data. Explicit placement values take precedence. Later changes leave existing snapshots and installed pack files intact. Existing writable-pack notes remain separate.
 
+## Browsing the Library
+
+Styles opens first. Add a category to the style manifest or its tags to support the
+Founder tutorial, SaaS launch, Product walkthrough, Story with numbers or Short form
+filters. The entry skill's external requirements tell the user what footage to bring.
+Use the same collection for the style and its entry skill to show these labels.
+
+Set an optional `poster` filename on a style or graphic in `collection.json`.
+Use a JPEG, PNG or WebP next to the collection index. A style can declare a
+`preview` MP4 next to its own manifest, up to 24 MB. Neither is pinned as project
+media. **Make a copy** saves a separate private collection for self-contained
+styles. Linked collections and walkthrough scenes need their original libraries.
+
+Assets separates music from sound effects using the music group in the sound list.
+Use **Filters → Include style parts** to find individual graphics and skills from
+packs. Adding an asset copies it into the chosen project. Applying a style saves
+guidance for the edit and leaves existing clips intact.
+
 ## Selecting a complete style pack
 
 A style can declare one starting skill with `entryInstruction`. Include its ID in `instructions`. Use short IDs within the collection or `collection:item` for reusable components in the same library root. A private walkthrough saved by NamiCut already has a verified entry. Other styles without an entry retain their previous behaviour.

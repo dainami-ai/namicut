@@ -54,6 +54,7 @@ import {parameterKey} from "../../packages/motion/preview-session";
 import { prepareCompositionMedia } from "../../packages/motion/prepare-media";
 import { configureMediaRuntime, configureMotionRuntime } from "../../packages/motion/index";
 import { assetRoots, grantAssetRoot, approvedFile, type AssetRoot } from "../../packages/project-core/asset-roots";
+import { copyStyle } from "../../packages/motion/copy-style";
 import { bundledSkills, resolveLibraryGraphicId, listLibrary, readLibraryFile, resolveLibraryItem, connectRoot, updateRoot } from "../../packages/motion/catalogue";
 import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, pinVariableAssets, pinProjectImages } from "../../packages/motion/source-package";
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
@@ -3995,6 +3996,27 @@ async function dispatch(
         clipId: saved.clips.find(c => c.motionId === command.motion.id)!.id,
         motionId: command.motion.id, libraryId: command.motion.templateId, version: command.motion.templateVersion, digest: request.digest,
       };
+      return state(store);
+    }
+    case "libraryCopyStyle": {
+      if(agent || a.workspace!==store.root)throw new Error("Make a copy from the current Library.");
+      const id=await copyStyle(store.root,a.id,a.digest,a.name);
+      return {id};
+    }
+    case "libraryAddMedia": {
+      if(agent)throw new Error("Add media from the Library in the app.");
+      ensureIdle(store,agent);
+      const project=store.project;
+      if(!project || project.id!==a.projectId || project.revision!==a.revision || !Number.isSafeInteger(a.start) || a.start<0)
+        throw new Error("Project changed. Reopen the Library.");
+      const {item,file}=await resolveLibraryItem(store.root,a.id);
+      if(item.kind!=="material" || !/\.(mp3|wav|m4a|png|webp|jpe?g|mp4)$/i.test(file))throw new Error("Choose a picture, sound or video.");
+      if(store.project!==project)throw new Error("Project changed. Reopen the Library.");
+      await job(store,"Adding media…",()=>store.importFiles([file],a.revision,{trusted:true,mode:"copy",start:a.start}));
+      if(store.project?.id===project.id){
+        const added=store.project.assets.filter(v=>!project.assets.some(old=>old.id===v.id));
+        await materials.addImported(store,added.map(v=>v.id),"user").catch(e=>console.warn("[materials] library import",e));
+      }
       return state(store);
     }
     case "libraryStyle": {
