@@ -54,6 +54,7 @@ const productionSingle = new Set<string>([
   "background", "lookSave", "lookApply", "layoutBackgroundReset", "layoutStyle", "layoutApplyAll",
   "zoomApplyAll", "screenLook", "separateAudio", "link", "overlayTrack", "comment", "resolve",
   "scene", "moveScene", "sceneRemove", "useTake", "takeRename", "takeArchive", "moveTake", "takeEditReset",
+  "motionUpdate",
 ] satisfies Command["type"][]);
 // Resolved in the editor into the timeline commands above or picture effects. No files, sources or sound.
 const pictureEdit = new Set<string>(["slowZoom", "layerBlend", "zoomRepair"]);
@@ -70,6 +71,9 @@ function checkCommand(value: unknown, full: boolean, nested = false): void {
     return;
   }
   if (type === "gradeSave" && "cubePath" in value) denied();
+  // Declared controls of a placed graphic only. Its source, files and length have their own tools.
+  if (full && type === "motionUpdate" && Object.keys(value).some(k => !["type", "id", "clipId", "parameters"].includes(k)))
+    throw new ToolFailure("invalid_input", "motionUpdate takes id (the clip's motionId), clipId and parameters only. Use editor_update_motion_source to change the graphic's source.");
   if (!nested && (pictureEdit.has(type) || (full && preparedEdit.has(type))) && !("commands" in value)) return;
   const allowed = batch.has(type) || (!nested && single.has(type)) ||
     (full && (productionBatch.has(type) || (!nested && productionSingle.has(type))));

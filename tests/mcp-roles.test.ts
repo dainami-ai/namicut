@@ -71,6 +71,12 @@ test("every MCP method has a role, a valid example, and a current reference", as
     assert.throws(() => editor.call("editor_edit", args));
     assert.throws(() => full.call("editor_edit", batch(effect, { type })));
   }
+  // Words on a placed graphic: its declared controls, never its source, files or length.
+  const words = { type: "motionUpdate", id: "m", clipId: "g", parameters: { title: "New" } };
+  assert.doesNotThrow(() => full.call("editor_edit", { revision: 1, command: words }));
+  assert.throws(() => editor.call("editor_edit", { revision: 1, command: words }));
+  for (const extra of [{ source: "<p/>" }, { package: {} }, { media: [] }, { duration: 1 }])
+    assert.throws(() => full.call("editor_edit", { revision: 1, command: { ...words, ...extra } }));
   assert.doesNotThrow(() => full.call("editor_edit", batch({ type: "caption" })));
   assert.throws(() => editor.call("editor_edit", batch({ type: "caption" })));
   for (const command of [{ type: "gradeCopy" }, { type: "gradeSave", cubePath: "x" },

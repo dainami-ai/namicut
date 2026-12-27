@@ -174,6 +174,18 @@ test("a 24 fps file matte keeps the subject on the last canvas frame", () => wit
   assert.ok(out.at(-1)![W*25+50]>200);
 }));
 
+test("a see-through clip shows in every still, also between its own frames", () => within("alpha-stills", async root => {
+  // 25 fps over 30 fps: most stills land between two frames of the see-through file.
+  ff("-f","lavfi","-i","color=c=white:s=96x54:r=25:d=2,format=yuva420p","-c:v","libvpx-vp9","-auto-alt-ref","0",path.join(root,"alpha.webm"));
+  const p=scene(root,"alpha.webm");
+  for(const n of [0,1,2,3,5,7,14]){
+    const start=Math.round(n*1e6/FPS),out:Buffer[]=[];
+    const stream=new Writable({write(c,_e,next){out.push(Buffer.from(c));next();}});
+    await exportProject(p,root,()=>{}, {output:path.join(root,"unused"),losslessVideoOnly:true,videoStream:stream,range:{start,end:start+Math.round(1e6/FPS)}});
+    assert.ok(Buffer.concat(out)[W*25+50]>200,`still ${n}`);
+  }
+}));
+
 test("speech trial samples include a short silent audio tail up to the video endpoint", () => within("audio-tail", async root => {
   const {audition,autoOptions}=await import("../apps/desktop/speech-trial");
   const src=path.join(root,"tone.wav");

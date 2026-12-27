@@ -288,15 +288,37 @@ function baseLayoutStateAt(p: Project, time: number, depth = 0): LayoutState | u
   return { ...s, frame, gliding: false };
 }
 
+const ownRects = (l?: LayoutSegment) => !!l && !l.kind && !!(l.screen || l.camera);
+/**
+ * A section asked to glide where it, or the section before it, places its pictures by its own
+ * rectangles. Only an explicit "glide" counts: Custom sections saved without one keep cutting.
+ */
+export function rectGlideAt(p: Project, time: number): { start: number; progress: number } | undefined {
+  const at = (t: number) => p.layouts?.find((l) => t >= l.start && t < l.start + l.duration);
+  const l = at(time);
+  if (!l || l.transitionIn !== "glide" || l.start <= 0 || time - l.start >= GLIDE) return undefined;
+  const before = at(l.start - 1);
+  if (!ownRects(l) && !ownRects(before)) return undefined;
+  // As for computed layouts: a picture that was showing must carry on through the change.
+  const state = ownRects(before) ? undefined : baseLayoutStateAt(p, l.start - 1);
+  const carries = (["screen", "camera"] as const).some((role) =>
+    trackClip(p, role, l.start - 1) && trackClip(p, role, l.start) &&
+    (state ? state.frame[role].o > 0 : before?.[role]?.visible !== false));
+  return carries ? { start: l.start, progress: glideProgress(time - l.start) } : undefined;
+}
+
+const glidesFrom = (p: Project, t: number) => {
+  if (rectGlideAt(p, t)?.start === t) return true;
+  const s = layoutStateAt(p, t);
+  return !!s?.gliding && s.start === t;
+};
+
 /** Times where a glide starts, for timeline markers. */
 export function glideStarts(p: Project, end: number) {
   const starts = new Set<number>();
   for (const l of p.layouts || []) {
     for (const t of [l.start, l.start + l.duration])
-      if (t > 0 && t < end) {
-        const s = layoutStateAt(p, t);
-        if (s?.gliding && s.start === t) starts.add(t);
-      }
+      if (t > 0 && t < end && glidesFrom(p, t)) starts.add(t);
   }
   return [...starts].sort((a, b) => a - b);
 }
@@ -307,9 +329,7 @@ export function glideWindows(p: Project, from: number, to: number) {
   const candidates = new Set<number>();
   for (const l of p.layouts || []) candidates.add(l.start), candidates.add(l.start + l.duration);
   for (const t of candidates) {
-    if (t <= 0 || t + GLIDE <= from || t >= to) continue;
-    const s = layoutStateAt(p, t);
-    if (!s?.gliding || s.start !== t) continue;
+    if (t <= 0 || t + GLIDE <= from || t >= to || !glidesFrom(p, t)) continue;
     const next = [...candidates].filter((v) => v > t).reduce((n, v) => Math.min(n, v), Infinity);
     windows.push({ start: t, end: Math.min(t + GLIDE, next) });
   }

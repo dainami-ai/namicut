@@ -3812,6 +3812,7 @@ async function dispatch(
         throw new Error("Use the dedicated import, motion or editor_part_place tool");
       if (a.command?.media !== undefined || a.command?.package !== undefined || a.command?.type === "motionSourceUpdate") throw new Error("Use the source-update action to replace pinned dependencies");
       if (a.command?.type === "motionUpdate") {
+        a.command.id ??= store.project?.clips.find(c=>c.id===a.command.clipId)?.motionId;
         const m=store.project?.motions.find(m=>m.id===a.command.id);
         if(m?.package && a.command.parameters) {
           const images=await pinProjectImages(m,a.command.parameters,context.directory,async id=>{const asset=store.project?.assets.find(x=>x.id===id);if(!asset)throw new Error("Image asset not found");return {file:await store.assetPath(id),kind:asset.kind};});

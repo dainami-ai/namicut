@@ -77,7 +77,8 @@ async function sourceFrameStarts(file: string, from: number, to: number, signal?
   const read = (interval?: string) =>
     run(binary("ffprobe"), ["-v", "error", "-select_streams", "v:0", ...(interval ? ["-read_intervals", interval] : []),
       "-show_entries", "packet=pts_time", "-of", "csv=p=0", file], { signal, maxBytes: 256 * 1024 ** 2 })
-      .then((out) => out.split("\n").filter((l) => l.trim()).map((l) => Number(l) - origin / 1e6).filter(Number.isFinite).sort((a, b) => a - b));
+      // A frame with side data (the see-through part of a cut-out) prints a comma after its time.
+      .then((out) => out.split("\n").filter((l) => l.trim()).map((l) => Number(l.split(",")[0]) - origin / 1e6).filter(Number.isFinite).sort((a, b) => a - b));
   if (index) {
     const windows = index.get(file) ?? [];
     index.set(file, windows);

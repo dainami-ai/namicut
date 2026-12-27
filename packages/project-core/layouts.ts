@@ -1,7 +1,7 @@
 import { backgroundFields, validateBackground } from "./backgrounds";
 import { WALLPAPERS } from "./wallpapers";
 import type { Clip, Project, LayoutSegment, LayoutSource } from "./index";
-import { layoutKinds, layoutStateAt, placeClip, glideWindows, SIZE_RANGE, SPLIT_RANGE, PADDING_RANGE } from "./layout-kinds";
+import { layoutKinds, layoutStateAt, placeClip, glideWindows, rectGlideAt, coverCrop, clipAspect, SIZE_RANGE, SPLIT_RANGE, PADDING_RANGE } from "./layout-kinds";
 import { zoomStateAt, zoomedCrop } from "./zooms";
 const clone = <T>(v: T): T => structuredClone(v);
 export function layoutGaps(p: Project, end: number) {
@@ -50,22 +50,72 @@ export function evaluatedClip(
   clip: Clip,
   time: number,
   options: { zoom?: boolean; effects?: boolean } = {},
-): Clip & { layoutVisible?: boolean; layoutOpacity?: number } {
+): EvaluatedClip {
   const role = clip.trackId === "camera" ? "camera" : clip.trackId === "video" ? "screen" : undefined;
-  const zoom = role === "screen" && options.zoom !== false && !!p.zooms?.length;
-  const full = { x: 0, y: 0, width: 1, height: 1 };
-  if (role && !clip.freePlacement) {
-    const state = layoutStateAt(p, time, 0, options.effects !== false);
-    if (state) {
-      const placed = placeClip(p, clip, state.frame[role], role);
-      return zoom && state.kind !== "camera" ? { ...placed, crop: zoomedCrop(placed.crop || full, zoomStateAt(p, time)) } : placed;
-    }
-  }
-  if (zoom) {
-    const evaluated = legacyClip(p, clip, time);
-    return { ...evaluated, crop: zoomedCrop(evaluated.crop || full, zoomStateAt(p, time)) };
-  }
-  return legacyClip(p, clip, time);
+  if (!role || clip.freePlacement) return legacyClip(p, clip, time);
+  const placed = placedClip(p, clip, time, role, options.effects !== false);
+  if (role !== "screen" || options.zoom === false || !p.zooms?.length || layoutStateAt(p, time, 0, false)?.kind === "camera") return placed;
+  return { ...placed, crop: zoomedCrop(placed.crop || FULL, zoomStateAt(p, time)) };
+}
+type EvaluatedClip = Clip & { layoutVisible?: boolean; layoutOpacity?: number };
+const FULL = { x: 0, y: 0, width: 1, height: 1 };
+/** Where the layout puts a screen or camera clip at `time`, before screen zooms. */
+function placedClip(p: Project, clip: Clip, time: number, role: "screen" | "camera", effects: boolean, depth = 0): EvaluatedClip {
+  const state = layoutStateAt(p, time, 0, effects);
+  const to: EvaluatedClip = state ? placeClip(p, clip, state.frame[role], role) : legacyClip(p, clip, time);
+  const glide = depth < 8 ? rectGlideAt(p, time) : undefined;
+  if (!glide) return to;
+  const lane = p.clips.find((c) => c.trackId === clip.trackId && glide.start > c.start && glide.start - 1 < c.start + c.duration);
+  // A picture that was not there before has nowhere to come from: it fades in beside the one that moves.
+  const from = lane ? placedClip(p, clip, glide.start - 1, role, effects, depth + 1) : { ...to, layoutVisible: false };
+  return mixPlacement(p, clip, from, to, glide.progress);
+}
+/** The placement as a covered box: a contained picture becomes the box it really fills. */
+function filledBox(p: Project, clip: Clip, c: EvaluatedClip) {
+  const W = p.canvas.width, H = p.canvas.height, crop = c.crop || FULL, a = c.appearance;
+  const aspect = clipAspect(p, { ...clip, crop });
+  const plain = !a?.padding && (!a?.frame || a.frame === "none");
+  let { x, y, width, height } = c.rect;
+  if (!aspect || !plain) return { rect: c.rect, crop };
+  const box = (width * W) / (height * H);
+  if (c.fit === "cover") return { rect: c.rect, crop: coverCrop(crop, aspect, box, { x: 0.5, y: 0.5 }) };
+  if (box > aspect) { const w = (height * H * aspect) / W; x += (width - w) / 2; width = w; }
+  else { const h = (width * W) / aspect / H; y += (height - h) / 2; height = h; }
+  return { rect: { x, y, width, height }, crop };
+}
+/** Between two placements of one clip: box, crop, corners, shadow and opacity move together. */
+function mixPlacement(p: Project, clip: Clip, from: EvaluatedClip, to: EvaluatedClip, k: number): EvaluatedClip {
+  const opacity = (c: EvaluatedClip) => c.layoutVisible === false ? 0 : c.layoutOpacity ?? 1;
+  const oa = opacity(from), ob = opacity(to), mix = (a: number, b: number) => a + (b - a) * k;
+  // A picture that appears or leaves fades where it stands.
+  if (oa <= 0.002) from = to;
+  else if (ob <= 0.002) to = from;
+  const a = filledBox(p, clip, from), b = filledBox(p, clip, to);
+  const between = (u: typeof a.rect, v: typeof a.rect) =>
+    ({ x: mix(u.x, v.x), y: mix(u.y, v.y), width: mix(u.width, v.width), height: mix(u.height, v.height) });
+  const rect = between(a.rect, b.rect), W = p.canvas.width, H = p.canvas.height;
+  const side = (r: typeof rect) => Math.min(r.width * W, r.height * H);
+  const radius = (c: EvaluatedClip, r: typeof rect) =>
+    side(r) * (c.appearance?.shape === "circle" ? 0.5 : c.appearance?.cornerRadius ?? (c.appearance?.shape === "rounded" ? 0.08 : 0));
+  const number = (key: "shadow" | "elevation" | "padding") => mix(from.appearance?.[key] ?? 0, to.appearance?.[key] ?? 0);
+  const circle = from.appearance?.shape === "circle" && to.appearance?.shape === "circle";
+  const elevation = number("elevation"), o = mix(oa, ob);
+  return {
+    ...to,
+    rect,
+    crop: between(a.crop, b.crop),
+    fit: "cover",
+    appearance: {
+      ...to.appearance,
+      shape: circle ? "circle" : "rounded",
+      cornerRadius: Math.min(0.5, mix(radius(from, a.rect), radius(to, b.rect)) / Math.max(1e-6, side(rect))),
+      shadow: number("shadow"),
+      padding: number("padding"),
+      ...(elevation > 0 ? { elevation } : { elevation: undefined }),
+    },
+    layoutVisible: o > 0.002,
+    layoutOpacity: Math.min(1, Math.max(0, o)),
+  };
 }
 function legacyClip(p: Project, clip: Clip, time: number): Clip & { layoutVisible?: boolean } {
   if (clip.freePlacement) return clip;
