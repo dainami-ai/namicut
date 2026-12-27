@@ -92,3 +92,19 @@ test("an interrupted move stays unconfirmed and the restored original reopens",a
   await fs.rename(moved,dir);
   assert.equal((await editor.open(id)).id,id);
 });
+
+test("projects copied without a workspace marker cannot become nested workspaces", async t=>{
+  const {root,editor}=await setup(t);
+  for (const name of ["NamiCut Projects","Nami Editor Projects"]) {
+    const video=path.join(root,"copy",name,"Interview");
+    await fs.mkdir(video,{recursive:true});
+    await fs.writeFile(path.join(video,"project.nami.json"),"{}");
+    await fs.mkdir(path.join(video,"media"));
+    await assert.rejects(workspaceParent(path.join(video,"new")),/workspace/);
+    for (const folder of [video,path.join(video,"media")]) {
+      await assert.rejects(editor.setWorkspace(folder),/workspace/);
+      assert.equal(editor.root,root);
+      await assert.rejects(fs.access(path.join(folder,".nami-editor")));
+    }
+  }
+});

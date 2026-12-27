@@ -21,7 +21,8 @@ export async function workspaceParent(folder: string) {
       && await exists(path.join(parent, ".nami-editor", "workspace.json"))) return parent;
     if (await exists(path.join(here,"project.nami.json"))) {
       if (await exists(path.join(parent,"project.nami.json"))) throw Error("Choose a workspace outside the project.");
-      if (!["namicut projects","nami editor projects"].includes(path.basename(parent).toLowerCase()))
+      if (!["namicut projects","nami editor projects"].includes(path.basename(parent).toLowerCase()) ||
+          !await exists(path.join(path.dirname(parent), ".nami-editor", "workspace.json")))
         throw Error("Choose the workspace containing this project.");
     }
     here = parent;
