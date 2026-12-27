@@ -1,3 +1,5 @@
+import { sameParts } from "../packages/project-core/same-parts";
+import { planMoves } from "../apps/desktop/renderer/agent-moves";
 import { timelineWordIndex } from "../apps/desktop/renderer/timeline-view";
 import { editDetails } from "../apps/desktop/agent-production";
 import { promises as fs } from "node:fs";
@@ -107,6 +109,14 @@ test("split and retime keep sound settings, adjacent equal settings group, silen
   assert.equal(soundParts(p).length, 1);
   p.clips.find(c => c.id === right.id)!.start++;
   assert.equal(soundParts(p).length, 2);
+});
+
+test("an agent changing camera audio labels the cursor Sound", () => {
+  const p = speech(), id = p.clips[0].id;
+  const mixed = edit(p, { type: "sound", clipIds: [id], denoise: 60, voiceId: voice.id, voice });
+  const adjusted = edit(mixed, { type: "patch", id, value: { volume: 0.72 } });
+  assert.deepEqual(planMoves(p, sameParts(p, mixed)).acts.map(a => a.job), ["Sound"]);
+  assert.deepEqual(planMoves(mixed, sameParts(mixed, adjusted)).acts.map(a => a.job), ["Sound"]);
 });
 
 test("denoise across a recording keeps the volume and mute state of each cut", () => {

@@ -108,7 +108,8 @@ export function planMoves(before: Project, after: Project): Moves {
         if (Math.abs(d) > 2000) slides.set(i.id, d);
       } else if (Math.abs(o.start - i.start) > 2000) moved.push(i);
       if ((i.value.motionId && redrawn.has(i.value.motionId)) || (looks.length && !halves.has(i.id) && looks.some((k) => k !== "linkId" && k !== "instanceId")))
-        add(i, { kind: "change", ...(looks.includes("effects") ? { job: "Effects" as const } : {}) });
+        add(i, { kind: "change", job: looks.includes("effects") ? "Effects"
+          : of === "clips" && looks.some(k => k === "denoise" || k === "volume" || k === "muted") ? "Sound" : i.job });
     }
     if (of === "zooms") continue;
     // Without a cut or trim to follow, even a group moved together needs its own cursor.
