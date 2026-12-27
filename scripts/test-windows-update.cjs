@@ -15,13 +15,14 @@ const setup = folder => {
   assert.equal(files.length, 1);
   return path.join(folder, files[0]);
 };
-const root = fs.mkdtempSync(path.join(os.tmpdir(), "NamiCut update "));
+// Windows lists a running program by its full path, and the temp folder can be a short RUNNER~1 name.
+const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "NamiCut update ")));
 const target = path.join(root, "Installed app"), exe = path.join(target, "NamiCut.exe");
 const profile = path.join(root, "Profile"), workspace = path.join(root, "Workspace");
 fs.mkdirSync(profile);
 fs.mkdirSync(workspace);
 const powershell = command => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command],
-  { encoding: "utf8", env: { ...process.env, PSModulePath: "", TARGET_EXE: exe } }).trim();
+  { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, PSModulePath: "", TARGET_EXE: exe } }).trim();
 const running = () => powershell("@(Get-Process NamiCut -ErrorAction SilentlyContinue | Where-Object Path -eq $env:TARGET_EXE).Count") !== "0";
 const stop = async () => {
   powershell("Get-Process NamiCut -ErrorAction SilentlyContinue | Where-Object Path -eq $env:TARGET_EXE | Stop-Process -Force");
@@ -104,6 +105,7 @@ async function run() {
   let updated = false;
   for (let i = 0; i < 90 && !updated; i++, await delay(1000)) updated = version().startsWith("99.0.0") && running();
   app.socket.close();
+  if (!updated) console.error(powershell("Get-Process NamiCut -ErrorAction SilentlyContinue | Format-List Id,Path,StartTime | Out-String"));
   assert.ok(updated, "Did not update and reopen. Version " + version() + ", running " + running());
   console.log("Updated", before, "to 99.0.0 and reopened");
   await stop();
