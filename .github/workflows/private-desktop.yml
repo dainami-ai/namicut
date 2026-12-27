@@ -1,7 +1,7 @@
 name: Private desktop QA
 run-name: Private Windows installer and project exchange requested by ${{ github.actor }}
 on:
-  # Signed. Azure trusts only the branches named here; a pull request build stays unsigned.
+  # Signed. Azure trusts only the main branch; a pull request build stays unsigned.
   workflow_dispatch:
   # Before a merge: only when the owner puts the windows-installer label on a pull request.
   pull_request:
@@ -21,7 +21,7 @@ jobs:
     if: >-
       github.repository == 'dainami-ai/namicut' && github.event.repository.private &&
       github.actor_id == '167511299' &&
-      ((github.event_name == 'workflow_dispatch' && contains(fromJSON('["refs/heads/main", "refs/heads/codex/windows-signing"]'), github.ref)) ||
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
        (github.event_name == 'pull_request' && github.event.label.name == 'windows-installer' &&
         github.event.pull_request.head.repo.id == github.event.repository.id &&
         github.event.pull_request.user.id == 167511299))
