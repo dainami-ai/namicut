@@ -2,18 +2,28 @@ name: Private desktop QA
 run-name: Private Windows installer and project exchange requested by ${{ github.actor }}
 on:
   workflow_dispatch:
+  # Before a merge: only when the owner puts the windows-installer label on a pull request.
+  pull_request:
+    branches: [main]
+    types: [labeled]
 permissions:
   contents: read
 concurrency:
   group: private-desktop-qa
   cancel-in-progress: false
 
+env:
+  REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+
 jobs:
   package:
     if: >-
       github.repository == 'dainami-ai/namicut' && github.event.repository.private &&
       github.actor_id == '167511299' &&
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'pull_request' && github.event.label.name == 'windows-installer' &&
+        github.event.pull_request.head.repo.id == github.event.repository.id &&
+        github.event.pull_request.user.id == 167511299))
     runs-on: windows-2025
     timeout-minutes: 25
     outputs:
@@ -23,6 +33,7 @@ jobs:
       - &driver
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ env.REVISION }}
           persist-credentials: false
           sparse-checkout: |
             scripts/test-round-trip.cjs
@@ -32,7 +43,7 @@ jobs:
       - &product
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ env.REVISION }}
           path: product
           persist-credentials: false
       - &node
@@ -45,8 +56,8 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
-          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw "Product revision mismatch" }
-          "Product and QA driver $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
+          if ((git rev-parse HEAD) -ne $env:REVISION) { throw "Product revision mismatch" }
+          "Product and QA driver $env:REVISION" >> $env:GITHUB_STEP_SUMMARY
           npm ci --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run pack:windows
