@@ -51,7 +51,7 @@ export async function fileHasAlpha(file: string) {
 }
 
 /** A gray PNG (w×h) of shape masks combined by maskAlpha(), or of their max (Keep or Cut part only). Cached by content. */
-async function shapePng(masks: Mask[], w: number, h: number, cache: string, combine: "alpha" | "max") {
+export async function shapePng(masks: Mask[], w: number, h: number, cache: string, combine: "alpha" | "max") {
   const file = path.join(cache, "mask-" + createHash("sha256").update(JSON.stringify([masks, w, h, combine])).digest("hex").slice(0, 32) + ".png");
   if (await fs.stat(file).then((v) => v.size > 0, () => false)) return file;
   const px = 1 / Math.min(w, h), pixels = Buffer.alloc(w * h), cov = new Array<number>(masks.length);
@@ -74,6 +74,8 @@ export type FxGraph = {
   cache: string;
   /** Shared mask file of this clip (one per clip): a gray stream per use, placed exactly like the picture. */
   maskFile?: () => Promise<string>;
+  /** Input options of a gray picture sequence of shape masks that move with the box (a glide), and its first output frame. */
+  movingShapes?: (masks: Mask[], combine: "alpha" | "max") => Promise<{ args: string[]; first: number }>;
 };
 
 /** Multiplies stream `x`'s alpha by gray stream `gray`; returns the new label. */
@@ -86,13 +88,18 @@ function multiplyAlpha(g: FxGraph, x: string, gray: string, tag: string) {
 /** A gray stream of the masks' combined value (maskAlpha) at rw×rh: one still for shapes, a stream with a mask file. */
 async function maskGray(g: FxGraph, masks: Mask[], rw: number, rh: number, tag: string): Promise<string> {
   const shapes = masks.filter((m) => m.source.kind === "shape"), files = masks.filter((m) => m.source.kind === "file");
-  const still = (file: string, label: string) => { const v = g.nextInput(); g.args.push("-i", file); g.filters.push(`[${v}:v]format=gray[${label}]`); return label; };
-  if (!files.length || !g.maskFile) return still(await shapePng(shapes, rw, rh, g.cache, "alpha"), `${tag}g`);
+  const drawn = async (list: Mask[], combine: "alpha" | "max", label: string) => {
+    const moving = await g.movingShapes?.(list, combine), v = g.nextInput();
+    g.args.push(...(moving?.args ?? ["-i", await shapePng(list, rw, rh, g.cache, combine)]));
+    g.filters.push(`[${v}:v]format=gray${moving ? `,setpts=PTS+${moving.first}` : ""}[${label}]`);
+    return label;
+  };
+  if (!files.length || !g.maskFile) return drawn(shapes, "alpha", `${tag}g`);
   // Keep part = max(keep files, keep shapes); cut part likewise; value = (keep part, or all if no Keep) − cut part.
   const part = async (mode: Mask["mode"]) => {
     const labels: string[] = [];
     const sh = shapes.filter((m) => m.mode === mode);
-    if (sh.length) labels.push(still(await shapePng(sh, rw, rh, g.cache, "max"), `${tag}${mode}s`));
+    if (sh.length) labels.push(await drawn(sh, "max", `${tag}${mode}s`));
     for (const [i, m] of files.filter((m) => m.mode === mode).entries()) {
       const v = await g.maskFile!(), out = `${tag}${mode}f${i}`;
       // masks.ts fileCoverage(): no softness and no grow = the value itself; else a threshold ramp.

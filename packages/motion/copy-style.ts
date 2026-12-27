@@ -51,16 +51,18 @@ export async function copyStyle(workspace:string, id:string, expectedDigest:stri
       await write(local(file),Buffer.from(JSON.stringify(manifest,null,2)));
     }
     let posterBytes=0;
+    const posters=new Set<string>();
     for(const entry of entries){
       if(!entry.posterPath)continue;
-      const file=entry.posterPath;
-      if(written.has(file))continue;
+      // A copy keeps its covers beside the index, also when the original keeps each version in a folder.
+      const file=entry.posterPath,cover=path.posix.basename(file);
+      if(posters.has(cover) || (local(file)===cover && written.has(file)))continue;
       const src=await confined(root.path,path.join(root.path,entry.posterPath));
       const stat=await fs.stat(src);
       if(!stat.isFile() || stat.size>8_000_000 || (posterBytes+=stat.size)>32_000_000)
         throw new Error("Style covers exceed the copy limit.");
-      await write(local(file),await fs.readFile(src));
-      written.set(file,"poster");
+      await write(cover,await fs.readFile(src));
+      posters.add(cover);
     }
     if(item.previewPath && !written.has(item.previewPath)){
       const preview=await confined(root.path,path.join(root.path,item.previewPath));

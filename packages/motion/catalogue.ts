@@ -33,6 +33,15 @@ export type LibraryFileResult = { path: string; files?: LibraryFile[]; text?: st
 const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const kinds: ItemKind[] = ["style", "graphic", "scene", "instruction", "material"];
 const digest = (s: string) => createHash("sha256").update(s).digest("hex");
+const soundDigests = new Map<string, { stamp: string; hash: string }>();
+async function soundDigest(file: string, stamp: string) {
+  const known = soundDigests.get(file);
+  if (known?.stamp === stamp) return known.hash;
+  const hash = createHash("sha256").update(await fs.readFile(file)).digest("hex");
+  if (soundDigests.size > 2000) soundDigests.clear();
+  soundDigests.set(file, { stamp, hash });
+  return hash;
+}
 const configFile = (workspace: string) => path.join(workspace, ".nami-editor", "workspace.json");
 const list = (v: unknown, limit = 100): string[] => Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, limit) : [];
 function relative(value: string, allowEmpty = false) {
@@ -348,13 +357,21 @@ export async function listLibrary(workspace: string, query: BrowseFilters & { qu
   }
   // Styles carry their own copy of a shared sound. List it once, from its own pack when there is one.
   if (query.section === "assets" && !query.includeParts && !query.styleId && !query.collectionId) {
-    const first = new Map<string, LibraryItem>(), copies = new Set<LibraryItem>(), folders = await readableRoots(workspace, builtin);
+    const copies = new Set<LibraryItem>(), folders = await readableRoots(workspace, builtin), alike = new Map<string, { i: LibraryItem; file: string; stamp: string }[]>();
     for (const i of matches.filter(audioFile)) {
-      const root = folders.find(r => r.id === i.rootId)!;
-      const size = await fs.stat(path.join(root.path, i.path)).then(s => s.size, () => i.id);
-      const key = `${path.posix.basename(i.path)}:${size}`, known = first.get(key);
-      if (!known || known.styles.length && !i.styles.length) { if (known) copies.add(known); first.set(key, i); }
-      else copies.add(i);
+      const file = path.join(folders.find(r => r.id === i.rootId)!.path, i.path), stat = await fs.stat(file).catch(() => null);
+      if (!stat) continue;
+      const key = `${path.posix.basename(i.path)}:${stat.size}`;
+      alike.set(key, [...(alike.get(key) ?? []), { i, file, stamp: `${stat.size}:${stat.mtimeMs}` }]);
+    }
+    // Only files with the same name and size are read, to be sure they are the same sound.
+    for (const group of alike.values()) if (group.length > 1) {
+      const first = new Map<string, LibraryItem>();
+      for (const { i, file, stamp } of group) {
+        const key = await soundDigest(file, stamp).catch(() => i.id), known = first.get(key);
+        if (!known || known.styles.length && !i.styles.length) { if (known) copies.add(known); first.set(key, i); }
+        else copies.add(i);
+      }
     }
     matches = matches.filter(i => !copies.has(i));
   }

@@ -9,6 +9,7 @@ import { Writable } from "node:stream";
 import { createProject, fullRect, ticks, type Clip, type Project } from "../packages/project-core/index";
 import { binary } from "../packages/project-core/store";
 import { exportFrameCount } from "../packages/project-core/frames";
+import { evaluatedClip } from "../packages/project-core/layouts";
 import { exportProject } from "../packages/motion/export";
 import { colourAdjust, type ClipEffect } from "../packages/project-core/effects";
 import { maskAlpha, shapeCoverage, shapeDistance, type Mask, type MaskShape } from "../packages/project-core/masks";
@@ -234,4 +235,32 @@ test("darkening, blur and fades stay on while the picture glides to its next box
     const row = f.subarray(Math.round(H / 2) * W, Math.round(H / 2) * W + W - 6), soft = row.filter((v) => v > 40 && v < 210).length;
     assert.ok(soft >= 5, `frame ${i} is still blurred: ${soft} soft pixels`);
   }
+}));
+
+test("masks and a masked blur follow the picture box while it glides", () => within("glide-masks", async (root) => {
+  const from = { rect: fullRect(), fit: "cover" as const }, to = { rect: { x: 0.25, y: 0.1, width: 0.7, height: 0.8 }, fit: "cover" as const };
+  const half = { id: "m", mode: "keep" as const, softness: 0, grow: 0, source: { kind: "shape" as const, shape: "rect" as const, box: { x: 0, y: 0, width: 0.5, height: 1 } } };
+  const run = async (file: string, clip: Partial<Clip>, assets: Project["assets"] = []) => {
+    const p = scene(root, file, clip, assets);
+    p.layouts = [{ id: "a", start: 0, duration: ticks(0.2), screen: from }, { id: "b", start: ticks(0.2), duration: ticks(1.8), transitionIn: "glide", screen: to }];
+    const list = await frames(p, root, ticks(1)), boxes = list.map((_, i) => evaluatedClip(p, p.clips[0], ticks(i / FPS)).rect);
+    assert.ok(new Set(boxes.map((b) => b.x.toFixed(3))).size > 4, "the box moves");
+    /** Mean value or pixel-to-pixel change of the middle of the box's left (0) or right (0.5) half. */
+    return list.map((f, i) => [0, 0.5].map((half) => {
+      const b = boxes[i], row = Math.round((b.y + b.height / 2) * H) * W, x0 = Math.round((b.x + b.width * (half + 0.12)) * W), x1 = Math.round((b.x + b.width * (half + 0.38)) * W);
+      let sum = 0, change = 0;
+      for (let x = x0; x < x1; x++) { sum += f[row + x]; change += Math.abs(f[row + x + 1] - f[row + x]); }
+      return { mean: sum / (x1 - x0), change: change / (x1 - x0) };
+    }));
+  };
+  ff("-f", "lavfi", "-i", `nullsrc=s=${W}x${H}:r=${FPS}:d=2`, "-vf", "geq=lum='if(mod(floor(X/6),2),235,16)':cb=128:cr=128", "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv420p", path.join(root, "bars.mp4"));
+  for (const [i, [left, right]] of (await run("bars.mp4", { effects: [{ id: "b", type: "blur", from: 0, to: ticks(2), params: { amount: 80 }, masks: [half] }] })).entries())
+    assert.ok(left.change < right.change * 0.45 && right.change > 20, `frame ${i} is blurred only on the left: ${left.change} ${right.change}`);
+  for (const [i, [left, right]] of (await run(white(root), { masks: [half] })).entries())
+    assert.ok(left.mean > 230 && right.mean < 20, `frame ${i} keeps only the left half: ${left.mean} ${right.mean}`);
+  ff("-f", "lavfi", "-i", `color=c=black:s=${W}x${H}:r=${FPS}:d=2`, "-vf", `drawbox=x=0:y=0:w=${W / 2}:h=${H}:color=white:t=fill`, "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv420p", path.join(root, "matte.mp4"));
+  const matte = [{ id: "matte", name: "matte", path: "matte.mp4", kind: "video", hasAudio: false, duration: ticks(2), width: W, height: H } as any];
+  for (const mode of ["keep", "cut"] as const)
+    for (const [i, [left, right]] of (await run(white(root), { masks: [{ id: "f", mode, softness: 0, grow: 0, source: { kind: "file", assetId: "matte", channel: "luma" } }] }, matte)).entries())
+      assert.ok(mode === "keep" ? left.mean > 225 && right.mean < 22 : left.mean < 22 && right.mean > 225, `frame ${i} follows the mask file (${mode}): ${left.mean} ${right.mean}`);
 }));

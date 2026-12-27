@@ -5,6 +5,8 @@ import type { Clip } from "../project-core/index";
 import { seconds, uid } from "../project-core/index";
 import { frameGeometry } from "../project-core/visuals";
 import { evaluateEffects, drawnOf } from "../project-core/effects";
+import type { Mask } from "../project-core/masks";
+import { shapePng } from "./effect-filter";
 import { chromeFile, shapeAlpha } from "./export-visuals";
 
 export type GlideClip = Clip & { layoutVisible?: boolean; layoutOpacity?: number };
@@ -15,7 +17,7 @@ export type GlideClip = Clip & { layoutVisible?: boolean; layoutOpacity?: number
  * (shadow, stroke, opacity) come from one picture sequence each. Geometry per frame is the
  * same as a fixed piece at that frame: box at round(rect × canvas), shape/radius from
  * frameGeometry, cover-cropped source, punch, wipe/fade/slide, layout opacity and the zoom, slide,
- * crop and fade effects. Colour and blur go on this layer in export.ts.
+ * crop and fade effects. Colour, blur and the clip's masks go on this layer in export.ts.
  */
 export async function glideLayer(o: {
   frames: { at: number; clip: GlideClip }[];
@@ -187,5 +189,19 @@ export async function glideLayer(o: {
     y: `floor(${L.PY}+h*(${L.QY})+0.5)`,
     mask: pattern("mask"),
     chrome: chromed ? pattern("chrome") : undefined,
+    /** Shape masks drawn on each frame's own box, as one gray picture sequence. */
+    async shapes(masks: Mask[], combine: "alpha" | "max") {
+      const name = `shapes-${uid()}`;
+      for (let i = 0; i < frames.length; i++) {
+        const f = frames[i], gray = Buffer.alloc(bw * bh);
+        if (f.visible) {
+          const box = await sharp(await shapePng(masks, f.rw, f.rh, o.cache, combine)).extractChannel(0).raw().toBuffer(), x0 = f.x - left, y0 = f.y - top;
+          for (let y = Math.max(0, -y0); y < Math.min(f.rh, bh - y0); y++)
+            for (let x = Math.max(0, -x0); x < Math.min(f.rw, bw - x0); x++) gray[(y + y0) * bw + x + x0] = box[y * f.rw + x];
+        }
+        await sharp(gray, { raw: { width: bw, height: bh, channels: 1 } }).png({ compressionLevel: 1 }).toFile(path.join(dir, `${name}-${String(i).padStart(5, "0")}.png`));
+      }
+      return pattern(name);
+    },
   };
 }

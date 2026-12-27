@@ -7,6 +7,8 @@ import { createHash } from "node:crypto";
 import { checkStyles, styleParts } from "../packages/motion/style-check";
 import { encodeCommunityArchive, installCommunity, installedCommunity, fetchCommunityArchive } from "../packages/motion/community";
 import { listLibrary } from "../packages/motion/catalogue";
+import { copyStyle } from "../packages/motion/copy-style";
+import { readLibraryStyle } from "../packages/motion/library-items";
 
 const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
 // Small stand-in for a complete style: every part is present, nothing is rendered.
@@ -85,18 +87,21 @@ test("a starter downloads into private packs, keeps its cover, and updates", asy
     assert.match(file, /versions\/1\.1\.0\//);
     await fs.access(path.join(workspace, ".nami-editor/packs", file));
   }
+  const copy = await copyStyle(workspace, items[0].id, (await readLibraryStyle(workspace, items[0].id)).digest, "My calm");
+  const mine = (await listLibrary(workspace, { kind: "style" })).items.find(i => i.id === copy)!;
+  assert.equal(await fs.readFile(path.join(workspace, ".nami-editor/packs", mine.posterPath!), "utf8"), "cover", "a copy of a download keeps its cover");
 });
 test("a sound that two styles share is listed once", async t => {
   const base = await folder(t, []), packs = path.join(base, ".nami-editor/packs");
   await fs.mkdir(packs, { recursive: true }); await fs.writeFile(path.join(base, ".nami-editor/workspace.json"), "{}");
-  for (const [id, song] of [["one", "song"], ["two", "song"], ["three", "another song"]]) for (const f of pack("1.0.0", files => {
+  for (const [id, song] of [["one", "song"], ["two", "song"], ["three", "another song"], ["four", "gong"]]) for (const f of pack("1.0.0", files => {
     files.set("sounds/song.mp3", song);
     const style = JSON.parse(files.get("calm.json")!), index = JSON.parse(files.get("collection.json")!);
     style.materials = [{ path: "sounds/song.mp3", role: "music" }]; index.id = id;
     files.set("calm.json", JSON.stringify(style)); files.set("collection.json", JSON.stringify(index));
   })) { const file = path.join(packs, id, f.path); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, f.data); }
-  assert.equal((await listLibrary(base, { section: "assets", assetType: "music" })).total, 2);
-  assert.equal((await listLibrary(base, { section: "assets", assetType: "music", includeParts: true })).total, 3);
+  assert.equal((await listLibrary(base, { section: "assets", assetType: "music" })).total, 3, "same name and size, other sound: both stay");
+  assert.equal((await listLibrary(base, { section: "assets", assetType: "music", includeParts: true })).total, 4);
 });
 test("a changed download is refused and leaves nothing behind", async t => {
   const base = await folder(t, []), workspace = path.join(base, "workspace");

@@ -46,12 +46,13 @@ export function StarterDetail({entry,onReady}:{entry:CommunityEntry;onReady:()=>
   const [busy,setBusy]=useState(false),[error,setError]=useState("");
   const request=useRef("");
   // Leaving the page stops an unfinished download.
-  useEffect(()=>()=>{if(request.current)void window.nami.call("communityCancel",{requestId:request.current});},[]);
+  useEffect(()=>()=>{if(request.current)void window.nami.call("communityCancel",{requestId:request.current});request.current="";},[]);
   async function download(){
     const id=crypto.randomUUID();
     request.current=id;setBusy(true);setError("");
     try {
       const installed=await window.nami.call("communityInstalled",{rootId:"private",id:entry.id});
+      if(request.current!==id)return; // Canceled or left before the download began.
       await window.nami.call("communityInstall",{id:entry.id,rootId:"private",expectedIndexDigest:installed.digest,intent:"install",requestId:id});
       if(request.current===id){request.current="";onReady();}
     }catch(e){if(request.current===id){request.current="";setError(errorText(e));setBusy(false);}}
