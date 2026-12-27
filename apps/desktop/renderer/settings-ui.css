@@ -1,3 +1,5 @@
+/* Unified Settings dialog. Tokens from tokens.css only — no raw colours. */
+
 .nami-profile-avatar {
   width: 30px;
   height: 30px;
@@ -16,6 +18,35 @@
   height: 48px;
   font-size: 20px;
 }
+
+/* Update dot on Home profile button and Editor rail gear */
+.nami-update-dot {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--gray-4);
+  pointer-events: none;
+}
+.nami-avatar-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+.nami-avatar-wrap > .nami-update-dot {
+  top: -1px;
+  right: -1px;
+}
+.editor-rail .rail-settings {
+  position: relative;
+}
+.editor-rail .rail-settings > .nami-update-dot {
+  top: 7px;
+  right: 7px;
+}
+
+/* Backdrop and fixed-size dialog frame */
 .nami-settings-backdrop {
   position: fixed;
   inset: 0;
@@ -26,233 +57,1218 @@
   align-items: center;
   justify-content: center;
   padding: 24px;
+  -webkit-app-region: no-drag;
 }
-.nami-settings-dialog {
-  width: 530px;
-  max-width: 100%;
-  max-height: calc(100dvh - 48px);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
+
+.nami-settings-dialog.sx {
+  width: min(780px, calc(100vw - 48px));
+  height: min(566px, calc(100dvh - 48px));
+  display: grid;
+  grid-template: minmax(0, 1fr) / 184px minmax(0, 1fr);
   overflow: hidden;
   background: var(--gray-5);
   border: 1px solid var(--white-a12);
   border-radius: 14px;
   box-shadow: 0 20px 80px var(--black-a60);
-  color: var(--gray-26);
+  color: var(--gray-28);
+  color-scheme: dark;
 }
-.nami-settings-dialog .nami-settings-header {
+
+.sx-i {
+  flex: none;
+  display: block;
+}
+
+/* Left navigation rail */
+.sx-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 10px;
+  background: var(--gray-3);
+  border-right: 1px solid var(--white-a6);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.nami-settings-dialog .sx-nav button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--gray-24);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.nami-settings-dialog .sx-nav button:not(.on):hover {
+  background: var(--fill-hover);
+  color: var(--gray-30);
+}
+.nami-settings-dialog .sx-nav button.on {
+  background: var(--fill-selected);
+  color: var(--white);
+  font-weight: 600;
+}
+.sx-nav button.on .sx-i {
+  color: var(--accent);
+}
+.sx-nav .sx-tab > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sx-nav em {
+  margin-left: auto;
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--gray-21);
+}
+.sx-nav-dot {
+  margin-left: auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
+/* Profile inline edit button at top of sidebar */
+.nami-settings-dialog .sx-nav .sx-me {
+  align-self: stretch;
+  height: 40px;
+  min-height: 40px;
+  margin-bottom: 10px;
+  padding: 0 8px 0 6px;
+  gap: 8px;
+  color: var(--gray-21);
+}
+.sx-me.is-edit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  margin-bottom: 10px;
+  padding: 0 6px;
+}
+.sx-me b {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--white);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sx-me .nami-profile-avatar {
+  width: 26px;
+  height: 26px;
+  font-size: 12px;
+}
+.nami-settings-dialog .sx-me.is-edit input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border: 1px solid var(--gray-15);
+  border-radius: 7px;
+  background: var(--gray-6);
+  color: var(--white);
+  font-size: 13.5px;
+  font-weight: 600;
+  font-family: inherit;
+}
+
+/* Right pane */
+.sx-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.sx-pane > header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 60px;
+  padding: 0 16px 0 28px;
+}
+.sx-pane > header > .sx-back {
+  margin-left: -8px;
+}
+.nami-settings-dialog .sx-pane h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--white);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sx-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 4px 28px 24px;
+}
+
+/* Sections and flat rows */
+.sx-sec + .sx-sec {
+  margin-top: 26px;
+}
+.sx-sec.is-compact {
+  margin-top: 16px;
+}
+.sx-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 22px 24px 19px;
+  gap: 12px;
+  min-height: 30px;
+  margin-bottom: 6px;
+}
+.nami-settings-dialog .sx-head h3,
+.nami-settings-dialog .sx-dl-head h3 {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 650;
+  color: var(--white);
+}
+.sx-head:has(+ .sx-grid) {
+  margin-bottom: 10px;
+}
+
+.sx-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 46px;
+  padding: 6px 0;
+  box-sizing: border-box;
+  border-top: 1px solid var(--white-a8);
+}
+.sx-row.is-top-clean {
+  border-top: 0;
+}
+.sx-row b,
+.sx-chan b,
+.sx-link b,
+.sx-star b {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--gray-28);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sx-row > b {
+  min-width: 0;
+}
+.nami-settings-dialog button.sx-row {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--white-a8);
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: var(--gray-22);
+}
+.nami-settings-dialog button.sx-row:hover b,
+.nami-settings-dialog button.sx-row:hover {
+  color: var(--white);
+}
+.sx-right {
   flex: none;
-  border-bottom: 1px solid var(--white-a5);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+/* Buttons, selects, switches, segmented controls */
+.nami-settings-dialog .sx-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--gray-15);
+  border-radius: 8px;
+  background: var(--gray-12);
+  color: var(--gray-31);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.nami-settings-dialog .sx-btn:hover:enabled {
+  background: var(--gray-14);
+}
+.nami-settings-dialog .sx-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.nami-settings-dialog .sx-btn.is-main {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: color-mix(in oklab, var(--accent) 5%, var(--gray-2));
+}
+.nami-settings-dialog .sx-btn.is-main:hover:enabled {
+  background: color-mix(in oklab, var(--accent) 88%, var(--white));
+}
+.nami-settings-dialog .sx-btn.is-tall {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 16px;
+  font-size: 13px;
+}
+.nami-settings-dialog .sx-btn.is-plain {
+  background: transparent;
+  border-color: transparent;
+  color: var(--gray-24);
+}
+.nami-settings-dialog .sx-btn.is-plain:hover:enabled {
+  background: var(--fill-hover);
+  color: var(--white);
+}
+.nami-settings-dialog .sx-btn.is-danger {
+  background: transparent;
+  border-color: color-mix(in oklab, var(--accent) 60%, var(--gray-7));
+  color: color-mix(in oklab, var(--accent) 80%, var(--white));
+}
+.nami-settings-dialog .sx-btn.is-danger:hover:enabled {
+  background: var(--fill-selected);
+}
+
+.nami-settings-dialog .sx-path-btn {
+  max-width: 290px;
+}
+.nami-settings-dialog .sx-path-btn > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nami-settings-dialog .sx-ghost {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--gray-22);
+  cursor: pointer;
+  flex: none;
+}
+.nami-settings-dialog .sx-ghost:hover:enabled,
+.nami-settings-dialog .sx-ghost[aria-expanded="true"] {
+  background: var(--fill-hover);
+  color: var(--gray-30);
+}
+.nami-settings-dialog .sx-ghost:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Native select styled to match app-wide controls.css (12px left, 32px right, 11px chevron) */
+.nami-settings-dialog select.sx-select {
+  width: 172px;
+  height: 30px;
+  min-height: 30px;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  line-height: 28px;
+  box-sizing: border-box;
+  border: 1px solid var(--gray-14);
+  border-radius: 8px;
+  background-color: var(--gray-9);
+  color: var(--gray-29);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+}
+.nami-settings-dialog select.sx-select:hover:enabled {
+  border-color: var(--gray-16);
+  background-color: var(--gray-11);
+}
+
+.nami-settings-dialog button.nami-settings-switch {
+  flex: none;
+  box-sizing: border-box;
+  width: 36px;
+  height: 20px;
+  min-height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: var(--gray-15);
+  position: relative;
+  cursor: pointer;
+}
+.nami-settings-dialog button.nami-settings-switch:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.nami-settings-switch::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--gray-28);
+  transition: left 0.15s;
+}
+.nami-settings-dialog button.nami-settings-switch.on {
+  background: var(--accent);
+}
+.nami-settings-switch.on::after {
+  left: 18px;
+  background: var(--white);
+}
+
+.sx-seg {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  border: 1px solid var(--white-a8);
+  border-radius: 10px;
+  background: var(--gray-3);
+}
+.nami-settings-dialog .sx-seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--gray-24);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.nami-settings-dialog .sx-seg button:hover:not(.on) {
+  color: var(--gray-30);
+}
+.nami-settings-dialog .sx-seg button.on {
+  background: var(--fill-selected);
+  color: var(--white);
+  font-weight: 600;
+}
+.sx-seg button.on .sx-i {
+  color: var(--accent);
+}
+
+.nami-settings-dialog :is(button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Status badges, ticks, spinners, progress bars */
+.sx-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--gray-24);
+  white-space: nowrap;
+}
+.sx-state.is-error {
+  color: color-mix(in oklab, var(--accent) 70%, var(--white));
+}
+.sx-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+.sx-dot.ok {
+  background: var(--success);
+}
+.sx-dot.info {
+  background: var(--info);
+}
+.sx-dot.warn {
+  background: var(--orange);
+}
+.sx-dot.idle {
+  background: var(--gray-19);
+}
+.sx-tick {
+  display: grid;
+  color: var(--success);
+}
+.sx-slot {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  margin-right: -6px;
+  display: grid;
+  place-items: center;
+}
+.sx-lock {
+  display: grid;
+  place-items: center;
+  color: var(--gray-18);
+}
+.sx-warn {
+  display: grid;
+  place-items: center;
+  color: var(--orange);
+}
+.sx-spin {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--gray-15);
+  border-top-color: var(--gray-28);
+  animation: sxspin 0.8s linear infinite;
+  flex: none;
+}
+@keyframes sxspin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sx-spin {
+    animation: none;
+  }
+}
+.sx-bar {
+  width: 52px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--gray-14);
+  overflow: hidden;
+  flex: none;
+}
+.sx-bar.is-wide {
+  width: 120px;
+}
+.sx-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.sx-pct,
+.sx-muted-num {
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--gray-28);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sx-muted-num {
+  color: var(--gray-23);
+  font-weight: 500;
+}
+
+.nami-settings-dialog .nami-settings-error {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: color-mix(in oklab, var(--accent) 70%, var(--white));
+}
+.nami-settings-dialog .sx-top-error {
+  margin: 0 0 14px;
+}
+.sx-loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 0;
+  font-size: 13px;
+  color: var(--gray-23);
+}
+
+/* Downloads 5-column aligned grid */
+.sx-dl-head,
+.sx-dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 94px 56px 56px 136px;
+  align-items: center;
+  column-gap: 11px;
+}
+.sx-dl-head {
+  min-height: 30px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--gray-22);
+}
+.sx-dl > span {
+  font-size: 12.5px;
+  color: var(--gray-23);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sx-num {
+  text-align: right;
+}
+.sx-acc {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+}
+.sx-acc i {
+  width: 11px;
+  height: 5px;
+  border-radius: 2px;
+  background: var(--gray-14);
+}
+.sx-acc i.on {
+  background: var(--gray-27);
+}
+.nami-settings-dialog .sx-more {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  height: 42px;
+  min-height: 42px;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--white-a8);
+  border-radius: 0;
+  background: transparent;
+  color: var(--gray-23);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.nami-settings-dialog .sx-more:hover {
+  color: var(--white);
+}
+
+/* Card grids (Agents & Integrations) */
+.sx-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.sx-app-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--white-a8);
+  border-radius: 13px;
+  background: var(--gray-8);
+  min-width: 0;
+}
+.sx-app-card-top,
+.sx-app-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.sx-app-card-top {
+  align-items: flex-start;
+}
+.sx-app-card-foot {
+  min-height: 30px;
+}
+.sx-app-card b {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--white);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sx-app-card .sx-ghost {
+  margin-right: -6px;
+}
+.sx-app-card .sx-state {
+  font-size: 12px;
+  line-height: 16px;
+}
+.sx-logo {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--gray-12);
+  color: var(--gray-30);
+  border: 1px solid var(--white-a6);
+}
+.sx-logo img {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  display: block;
+  object-fit: contain;
+}
+.sx-logo .agent-logo {
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 9px;
   background: transparent;
 }
-.nami-settings-dialog h2 {
-  font-size: 18px;
-  font-weight: 600;
-  margin: 0 0 5px;
+.sx-logo .agent-logo img {
+  width: 22px;
+  height: 22px;
 }
-.nami-settings-dialog h3 {
+.sx-logo .agent-logo img.native-icon {
+  width: 28px;
+  height: 28px;
+}
+.sx-logo .pub-logo {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+
+.nami-settings-dialog .sx-add {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 98px;
+  padding: 12px 14px;
+  border: 1px dashed var(--gray-15);
+  border-radius: 13px;
+  background: transparent;
+  color: var(--gray-24);
+  cursor: pointer;
+}
+.nami-settings-dialog .sx-add:hover:enabled {
+  background: var(--gray-8);
+  color: var(--white);
+  border-color: var(--gray-17);
+}
+.sx-add b {
   font-size: 13px;
+  font-weight: 600;
+  color: var(--gray-28);
+}
+
+.sx-mini {
+  display: flex;
+  gap: 5px;
+  flex: none;
+}
+.sx-plat.pack-pic {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+}
+.sx-plat svg {
+  width: 14px;
+  height: 14px;
+}
+.sx-flow {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  background: var(--gray-13);
+  color: var(--gray-27);
+}
+.sx-chan {
+  justify-content: flex-start;
+}
+.sx-chan b {
+  flex: 1;
+  min-width: 0;
+}
+.sx-chan-meta {
+  flex: none;
+  font-size: 12px;
+  color: var(--gray-21);
+  white-space: nowrap;
+}
+.sx-ask {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--gray-25);
+  cursor: pointer;
+}
+
+/* Inline sub-view forms, fields, chips, footers */
+.sx-field {
+  display: grid;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+}
+.sx-field b {
+  font-size: 12.5px;
   font-weight: 550;
-  margin: 0 0 5px;
+  color: var(--gray-26);
 }
-/* A heading alone on its line (title bar, profile name, a row with just a switch) has nothing under it. */
-.nami-settings-header h2, .nami-profile-summary h3 { margin: 0; }
-.nami-settings-row > h3 { flex: 1; min-width: 0; margin: 0; }
-.nami-settings-dialog p {
+.nami-settings-dialog .sx-field input {
+  width: 100%;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border: 1px solid var(--gray-14);
+  border-radius: 9px;
+  background: var(--gray-9);
+  color: var(--gray-30);
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+}
+.nami-settings-dialog .sx-field input.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
-  line-height: 1.5;
+}
+.nami-settings-dialog .sx-field input::placeholder {
   color: var(--gray-20);
-  margin: 0;
 }
-.nami-settings-dialog button {
+.sx-keyline {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  margin: 16px 0 20px;
+}
+.sx-body > .sx-keyline:first-child {
+  margin-top: 0;
+}
+.sx-keyline .sx-btn,
+.sx-keyline .sx-state {
+  height: 36px;
+}
+.sx-two {
+  display: grid;
+  grid-template-columns: 1fr 1.55fr;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.sx-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+}
+.nami-settings-dialog .sx-chips button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 12px 0 6px;
+  border: 1px solid var(--white-a8);
+  border-radius: 9px;
+  background: var(--gray-8);
+  color: var(--gray-24);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.nami-settings-dialog .sx-chips button:hover {
+  background: var(--gray-10);
+  color: var(--white);
+}
+.nami-settings-dialog .sx-chips button.on {
+  border-color: var(--border-selected);
+  background: var(--fill-selected);
+  color: var(--white);
+}
+.sx-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--white-a6);
+}
+.sx-foot > span.sx-spacer {
+  flex: 1;
+}
+.sx-pickagent {
+  min-height: 54px;
+}
+.sx-pickagent b {
+  flex: 1;
+  min-width: 0;
+}
+.nami-settings-dialog .sx-pickagent .sx-btn {
+  min-width: 78px;
+}
+.sx-pickagent .sx-logo {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+}
+.sx-pickagent .sx-logo img,
+.sx-pickagent .sx-logo .agent-logo img {
+  width: 20px;
+  height: 20px;
+}
+.sx-pickagent .sx-logo .agent-logo {
+  width: 34px;
+  height: 34px;
+}
+
+/* Inline menu popup (via layer.tsx <Pop>) */
+.sx-pop-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 168px;
+  padding: 5px;
+  box-sizing: border-box;
+  border: 1px solid var(--gray-14);
+  border-radius: 11px;
+  background: var(--gray-8);
+  box-shadow: 0 12px 32px var(--black-a67);
+}
+.sx-pop-menu button {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--gray-28);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.sx-pop-menu button:hover:enabled {
+  background: var(--fill-hover);
+  color: var(--white);
+}
+.sx-pop-menu button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.sx-pop-menu button.danger {
+  color: color-mix(in oklab, var(--accent) 82%, var(--white));
+}
+.sx-pop-menu hr {
+  border: 0;
+  border-top: 1px solid var(--white-a8);
+  margin: 4px 2px;
+}
+
+/* Cloud tab — product-grade preview card + compact feature rows */
+.sx-cloud {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.sx-cloud-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 20px 22px;
+  border: 1px solid var(--white-a8);
+  border-radius: 14px;
+  background: var(--gray-8);
+}
+.sx-cloud-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+.sx-cloud-mark {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  background: var(--fill-selected);
+  border: 1px solid var(--border-selected);
+  color: var(--accent);
+}
+.sx-cloud-heading {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.sx-cloud-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.nami-settings-dialog .sx-cloud-title-row h3 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 650;
+  color: var(--white);
+}
+.sx-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--fill-selected);
+  border: 1px solid var(--border-selected);
+  color: color-mix(in oklab, var(--accent) 75%, var(--white));
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.nami-settings-dialog .sx-cloud-heading p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--gray-24);
+}
+.sx-cloud-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.sx-cloud-note {
   font-size: 12px;
+  color: var(--gray-21);
+}
+.sx-cloud-list {
+  display: flex;
+  flex-direction: column;
+}
+.sx-cloud-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 13px 0;
+  border-top: 1px solid var(--white-a8);
+}
+.sx-cloud-tile {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--gray-8);
   border: 1px solid var(--white-a8);
   color: var(--gray-26);
-  background: var(--gray-8);
-  border-radius: 7px;
-  padding: 8px 12px;
 }
-.nami-settings-dialog button:hover {
-  background: var(--gray-11);
+.sx-cloud-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
-.nami-settings-dialog button:disabled {
-  opacity: 0.45;
+.sx-cloud-copy b {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--white);
 }
-.nami-settings-dialog .nami-settings-close {
+.sx-cloud-copy span {
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--gray-23);
+}
+
+/* About tab */
+.sx-about-wrap {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  justify-content: space-between;
+  gap: 20px;
+}
+.sx-about {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 0 8px;
+}
+.sx-about > img {
+  width: 96px;
+  height: 96px;
+  margin-bottom: 6px;
+  display: block;
+}
+.sx-about-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.nami-settings-dialog .sx-about h3 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--white);
+}
+.sx-ver {
+  font-size: 21px;
+  line-height: 28px;
+  font-weight: 400;
+  letter-spacing: -0.015em;
+  color: var(--gray-22);
+  font-variant-numeric: tabular-nums;
+}
+.sx-about-action {
+  margin-top: 12px;
+  min-height: 30px;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 5px;
-  border: 0;
-  background: transparent;
-  flex: none;
 }
-.nami-settings-body {
-  padding: 22px 24px 24px;
-  min-height: 0;
-  overflow: auto;
+.sx-about-status-row,
+.sx-about-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
-.nami-profile-summary {
+.sx-about-muted {
+  color: var(--gray-22);
+}
+.nami-settings-dialog .sx-about-sub {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--gray-22);
+  text-align: center;
+}
+.sx-about-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sx-links {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.nami-settings-dialog .sx-link {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  height: 50px;
+  min-height: 50px;
+  padding: 0 14px;
+  border: 1px solid var(--white-a8);
+  border-radius: 12px;
+  background: var(--gray-8);
+  color: var(--gray-23);
+  cursor: pointer;
+}
+.nami-settings-dialog .sx-link:hover {
+  background: var(--gray-10);
+  color: var(--white);
+}
+.sx-link b {
+  flex: 1;
+  text-align: left;
+  font-weight: 600;
+  color: var(--gray-29);
+}
+.sx-star {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 20px;
+  height: 56px;
+  box-sizing: border-box;
+  padding: 0 14px;
+  border: 1px solid var(--white-a8);
+  border-radius: 12px;
+  background: var(--gray-8);
+  color: var(--white);
 }
-.nami-profile-summary h3 {
-  overflow-wrap: anywhere;
-  font-size: 14px;
-}
-.nami-settings-profile label {
-  display: block;
-  font-size: 11px;
-  color: var(--gray-23);
-  margin-bottom: 7px;
-}
-.nami-profile-name-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.nami-profile-name-row input {
-  min-width: 0;
+.sx-star b {
   flex: 1;
-  border: 1px solid var(--white-a12);
-  border-radius: 7px;
-  font-size: 13px;
-  padding: 9px 10px;
-  background: var(--gray-4);
-  color: var(--gray-27);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--white);
 }
-.nami-profile-name-row button {
-  flex: none;
+.sx-star .is-star {
+  color: var(--warning);
 }
-.nami-settings-dialog .nami-settings-error {
-  color: color-mix(in oklab, var(--accent) 55%, var(--gray-28));
-  margin-top: 8px;
-}
-.nami-settings-section {
-  border-top: 1px solid var(--white-a6);
-  margin-top: 22px;
-  padding-top: 18px;
-}
-.nami-settings-row {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-.nami-settings-row > div {
-  min-width: 0;
-  flex: 1;
-}
-.nami-settings-row button {
-  flex: none;
-}
-.nami-settings-dialog .nami-settings-path {
-  font-size: 11px;
-  overflow-wrap: anywhere;
-}
-/* The row's hover fill reaches 8 px past the text on both sides, so its words and arrow sit on the dialog's own edges. */
-.nami-settings-dialog .nami-settings-link {
-  width: calc(100% + 16px);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  padding: 11px 8px;
-  margin: 0 -8px;
-}
-.nami-settings-link strong {
-  font-size: 13px;
-  font-weight: 550;
-}
-.nami-settings-link > span:last-child {
-  font-size: 23px;
-  font-weight: 300;
-  color: var(--gray-18);
-}
-@media (max-width: 540px) {
-    .nami-settings-backdrop {
+
+/* Responsive narrow viewport (< 720px) */
+@media (max-width: 720px) {
+  .nami-settings-backdrop {
     padding: 12px;
   }
-  .nami-settings-dialog {
-    max-height: calc(100dvh - 24px);
+  .nami-settings-dialog.sx {
+    width: calc(100vw - 24px);
+    height: calc(100dvh - 24px);
+    grid-template: minmax(0, 1fr) / 156px minmax(0, 1fr);
   }
-  .nami-settings-dialog .nami-settings-header,
-  .nami-settings-body {
-    padding: 18px;
+  .sx-pane > header {
+    padding: 0 14px 0 20px;
   }
-  .nami-settings-row {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 10px;
+  .sx-body {
+    padding: 4px 20px 20px;
   }
-}
-/* Workspace: name, path, Change… on one row. */
-.nami-settings-workspace h3 { flex: none; margin: 0; }
-.nami-settings-dialog .nami-settings-workspace .nami-settings-path { max-width: 100%; flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, monospace; color: var(--gray-22); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
-/* Version: current version, update check, download progress and restart. */
-.nami-settings-version > * + * { margin-top: 14px; }
-.nami-version-current { color: var(--gray-26); font-variant-numeric: tabular-nums; }
-.nami-settings-dialog .nami-update-line { font-size: 12px; color: var(--gray-23); margin-top: 8px; }
-.nami-settings-dialog .nami-update-line.is-ok { color: color-mix(in oklab, var(--success) 60%, var(--gray-28)); }
-.nami-settings-dialog .nami-update-line.is-error { color: color-mix(in oklab, var(--accent) 55%, var(--gray-28)); }
-.nami-update-card { border: 1px solid var(--white-a8); border-radius: 10px; background: var(--gray-4); padding: 12px 12px 12px 14px; }
-.nami-update-card h3 { font-variant-numeric: tabular-nums; }
-.nami-settings-dialog .nami-update-notes { font-size: 11px; color: var(--gray-20); overflow-wrap: anywhere; }
-.nami-settings-dialog button.nami-update-primary { background: var(--accent); border-color: var(--accent); color: var(--white); }
-.nami-settings-dialog button.nami-update-primary:hover:not(:disabled) { background: color-mix(in oklab, var(--accent) 90%, var(--white)); }
-.nami-update-percent { flex: none; min-width: 40px; text-align: right; font-size: 12px; color: var(--gray-26); font-variant-numeric: tabular-nums; }
-.nami-update-progress { display: block; width: 100%; height: 6px; margin-top: 10px; }
-.nami-settings-dialog .nami-update-blocked { font-size: 11px; margin-top: 8px; color: var(--gray-23); }
-.nami-settings-dialog button.nami-settings-switch { flex: none; box-sizing: border-box; width: 36px; height: 20px; padding: 0; border: 0; border-radius: 10px; background: var(--gray-10); position: relative; }
-.nami-settings-switch::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--gray-24); transition: left .15s; }
-.nami-settings-dialog button.nami-settings-switch.on { background: var(--accent); }
-.nami-settings-switch.on::after { left: 18px; background: var(--white); }
-/* A small dot on Settings entry points when an update is ready to install. */
-.nami-update-dot { position: absolute; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--gray-4); pointer-events: none; }
-.nami-avatar-wrap { position: relative; display: inline-flex; flex: none; }
-.nami-avatar-wrap > .nami-update-dot { top: -1px; right: -1px; }
-.editor-rail .rail-settings { position: relative; }
-.editor-rail .rail-settings > .nami-update-dot { top: 7px; right: 7px; }
-
-.nami-settings-row > .wallpaper-actions {
-  flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.nami-settings-header h2 { flex: 1; }
-.model-settings p, .model-settings > h3 { color: var(--gray-22); }
-.model-settings > h3 {
-  font-size: 12px;
-  margin-bottom: 4px;
-}
-.model-settings > .nami-settings-row {
-  padding: 13px 0;
-  flex-direction: row;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.model-settings > .nami-settings-row + h3 {
-  border-top: 1px solid var(--white-a6);
-  margin-top: 4px;
-  padding-top: 18px;
-}
-.model-settings .nami-settings-row > div:first-child { flex: 1 1 145px; }
-.model-settings .nami-settings-row > .model-actions {
-  display: flex;
-  gap: 8px;
-  flex: none;
-  flex-wrap: wrap;
-  max-width: 100%;
+  .sx-dl-head,
+  .sx-dl {
+    grid-template-columns: minmax(0, 1fr) 54px 52px 128px;
+  }
+  .sx-dl-uses {
+    display: none;
+  }
+  .sx-grid,
+  .sx-links,
+  .sx-two {
+    grid-template-columns: 1fr;
+  }
 }

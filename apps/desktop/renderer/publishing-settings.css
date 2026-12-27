@@ -59,3 +59,11 @@ h3.pub-title { display: flex; align-items: center; gap: 10px; }
 .pub-steps li::before { content: counter(step) "."; color: var(--ag-muted); }
 .pub-steps li > span { min-width: 0; }
 .pub-steps small { color: var(--ag-muted); font-size: 11px; }
+
+/* Inline sub-view helpers inside Settings → Integrations */
+.sx-subform { display: flex; flex-direction: column; }
+.sx-inline-fields { margin: 8px 0 12px; }
+.sx-note-line { margin: 0 0 10px; font-size: 12px; line-height: 1.45; color: var(--gray-21); }
+.sx-disclosure { margin-top: 14px; height: 28px; min-height: 28px; padding: 0; }
+.sx-missing-channels { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid var(--white-a8); }
+.sx-plat.is-dim { opacity: 0.45; }

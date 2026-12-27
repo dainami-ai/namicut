@@ -47,7 +47,7 @@ import {
   canvasFade,
 } from "../../../packages/project-core/layouts";
 import { layoutStateAt, snapBubble, glideStarts, bubbleSpots, kindLabel, isPortrait } from "../../../packages/project-core/layout-kinds";
-import { SettingsDialog, UpdateDot } from "./settings-ui";
+import { SettingsDialog, UpdateDot, type SettingsTab } from "./settings-ui";
 import { LibraryBrowser } from "./library-browser";
 import { TimelineMenu } from "./timeline-menu";
 import { seamNear, type Seam } from "../../../packages/project-core/seams";
@@ -68,7 +68,7 @@ import {
   captionSegments,
   captionSVG,
 } from "../../../packages/project-core/captions";
-import { TranscriptionTools, useTranscriptionState } from "./transcription-ui";
+import { useTranscriptionState } from "./transcription-ui";
 import { CanvasLayer, type LayerFrame } from "./canvas-tools";
 import { EngineCanvas } from "./engine/engine-canvas";
 import { EnginePlayer, engineUnsupported } from "./engine/engine-player";
@@ -140,7 +140,7 @@ import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, ToggleRow, 
 import { units, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, layerChoices, clipSettings, type InKind, type InDir } from "./panel-values";
 import { AgentGroupBar, AgentLightRuler, AgentLightTimeline, agentsOnVideo, useAgentLightItems } from "./agent-light";
 import { ProjectSharing, RequestNotice } from "./project-sharing";
-import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, TakeoverNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent, type TakeoverNoticeEvent } from "./agents-ui";
+import { AgentsPanel, AgentBar, BesideMenu, BesideAsk, BesideNotice, TakeoverNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent, type TakeoverNoticeEvent } from "./agents-ui";
 import { DEFAULT_PARTS } from "../pointer";
 declare global {
   interface Window {
@@ -385,7 +385,11 @@ function App() {
   const [state, setState] = useState<State>(empty),
     stateRef = useRef(state);
   stateRef.current = state;
-  const [showSettings, setShowSettings] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
+  const openSettings = (tab: SettingsTab = "general") => {
+    if (tab !== "agents") setInviteProject(undefined);
+    setSettingsTab(tab);
+  };
   const [showLibrary, setShowLibrary] = useState<null | {
     key?: string; ids?: string[]; context?: boolean; projectId?: string | null;
   }>(null);
@@ -398,9 +402,6 @@ function App() {
     window.addEventListener("namicut-share",share);
     return () => window.removeEventListener("namicut-share",share);
   }, []);
-  const [settingsPanel, setSettingsPanel] = useState<
-    "models" | "agents" | null
-  >(null);
   // Per project: folded by default when the project has a screen recording (set once the project is known, below).
   const [transcriptCollapsed,setTranscriptCollapsed]=useState(false);
   const [transcriptRange,setTranscriptRange]=useState<TranscriptRange|null>(null);
@@ -884,7 +885,7 @@ function App() {
   function transcribeSingleAsset(assetId: string) {
     if (!transcription.modelReady) {
       foldTranscript(false);
-      setSettingsPanel("models");
+      openSettings("downloads");
       return;
     }
     if (p?.transcript.some(w=>w.assetId===assetId)) {
@@ -897,7 +898,7 @@ function App() {
   function transcribeLane(assetIds: string[]) {
     if (!transcription.modelReady) {
       foldTranscript(false);
-      setSettingsPanel("models");
+      openSettings("downloads");
       return;
     }
     void transcription.enqueue(assetIds, { onlyMissing: true });
@@ -1721,8 +1722,7 @@ function App() {
         record ||
         sceneChoice ||
         replaceFor ||
-        showSettings ||
-        settingsPanel
+        settingsTab
       )
         return;
       // Typing in a field keeps every key. A focused slider keeps its arrows; switches and checkboxes keep Space.
@@ -1875,8 +1875,7 @@ function App() {
     record,
     sceneChoice,
     replaceFor,
-    showSettings,
-    settingsPanel,
+    settingsTab,
     right,
     hasVisualClips,
     hasScreenClips,
@@ -2008,85 +2007,30 @@ function App() {
         />
       )}
       {beside?.ask && <BesideAsk beside={beside} send={send} />}
-      {besideNotice && !settingsPanel && !showSettings && <BesideNotice notice={besideNotice} send={send} onClose={() => setBesideNotice(null)} />}
+      {besideNotice && !settingsTab && <BesideNotice notice={besideNotice} send={send} onClose={() => setBesideNotice(null)} />}
       {takeoverNotice && <TakeoverNotice notice={takeoverNotice} send={send} onClose={() => setTakeoverNotice(null)} />}
       {showLibrary && <LiveTime clock={clock}>{time => <LibraryBrowser workspace={state.workspace} key={showLibrary.key || state.workspace}
         initialStyles={showLibrary.ids} initialContext={showLibrary.context}
-        connectAgent={!state.mcpEnabled ? ()=>{setShowLibrary(null);setSettingsPanel("agents");} : undefined}
+        connectAgent={!state.mcpEnabled ? ()=>{setShowLibrary(null);openSettings("agents");} : undefined}
         project={home || (showLibrary.key && showLibrary.projectId !== state.project?.id) ? null : state.project} start={time} trackId={overlayTrack} onAdded={value=>{setState(value);stateRef.current=value;setSelected(value.project.clips.at(-1).id);setRight("properties");setShowLibrary(null);}} onClose={()=>setShowLibrary(null)} onState={value=>{setState(value);stateRef.current=value;}} />}</LiveTime>}
       {loaded && !state.workspace && <WorkspaceStep send={send} />}
-      {showSettings && (
+      {settingsTab && (
         <SettingsDialog
+          initialTab={settingsTab}
           workspace={state.workspace}
           busy={busy}
-          onClose={() => setShowSettings(false)}
+          transcription={transcription}
+          agents={state.agents || []}
+          mcpEnabled={state.mcpEnabled}
+          initialProject={inviteProject ?? (!home ? p?.id : undefined)}
+          send={send}
+          onClose={() => setSettingsTab(null)}
           onWorkspace={chooseWorkspace}
-          onModels={() => setSettingsPanel("models")}
-          onAgents={() => {setInviteProject(undefined);setSettingsPanel("agents")}}
         />
       )}
-      {!sharing && !settingsPanel && !showSettings && state.mcpEnabled && <RequestNotice workspace={state.workspace} open={setSharing}/>}
+      {!sharing && !settingsTab && state.mcpEnabled && <RequestNotice workspace={state.workspace} open={setSharing}/>}
       {sharing && <ProjectSharing key={state.workspace+sharing.id} workspace={state.workspace} project={sharing} enabled={state.mcpEnabled}
-        close={()=>setSharing(undefined)} connect={()=>{setInviteProject(sharing.id);setSharing(undefined);setSettingsPanel("agents")}}/>}
-      {settingsPanel && (
-        <div
-          className="modal-backdrop"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setSettingsPanel(null);
-          }}
-        >
-          <section
-            className={"modal settings-tools-modal"+(settingsPanel==="models"?" speech-settings":"")}
-            role="dialog"
-            aria-modal="true"
-            aria-label={
-              settingsPanel === "models"
-                ? "Transcription"
-                : "Agent connections"
-            }
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === "Escape") setSettingsPanel(null);
-              if (e.key==="Tab") {
-                const items=e.currentTarget.querySelectorAll<HTMLElement>("button:enabled,input:enabled,select:enabled");
-                const first=items[0],last=items[items.length-1];
-                if (e.shiftKey && e.target===first) { e.preventDefault(); last.focus(); }
-                else if (!e.shiftKey && e.target===last) { e.preventDefault(); first.focus(); }
-              }
-            }}
-          >
-            <div className="modal-heading">
-              {settingsPanel === "agents" && <button autoFocus aria-label="Back to settings" onClick={() => {
-                setSettingsPanel(null);
-                setShowSettings(true);
-              }}><PillIcon name="back" /></button>}
-              <h2>
-                {settingsPanel === "models"
-                  ? "Transcription"
-                  : "Agent connections"}
-              </h2>
-              <button
-                aria-label="Close settings"
-                onClick={() => setSettingsPanel(null)}
-              >
-                <Icon name="close" />
-              </button>
-            </div>
-            {settingsPanel === "models" ? (
-              <TranscriptionTools busy={busy} send={send} state={transcription} />
-            ) : (
-              <ConnectAgents agents={state.agents || []} initialProject={inviteProject ?? (!home ? p?.id : undefined)}
-                key={state.workspace}
-                chooseWorkspace={chooseWorkspace}
-                enabled={state.mcpEnabled}
-                workspace={state.workspace}
-                send={send}
-              />
-            )}
-            {settingsPanel==="models" && <footer><button autoFocus onClick={()=>setSettingsPanel(null)}>Done</button></footer>}
-          </section>
-        </div>
-      )}
+        close={()=>setSharing(undefined)} connect={()=>{setInviteProject(sharing.id);setSharing(undefined);setSettingsTab("agents")}}/>}
       <header className={`topbar ${home ? "is-home" : "is-project"}`}>
         <div className="tb-left">
           {(!home || !sidebarOpen || tight) && (
@@ -2192,7 +2136,7 @@ function App() {
               enterProject(await send("open", { id }));
             }}
             onNew={(kind, folderId) => beginNew(kind, folderId || null)}
-            onSettings={() => setShowSettings(true)}
+            onSettings={() => openSettings("general")}
             open={sidebarOpen && (home || !tight)}
             overlay={tight}
             onToggle={toggleSidebar}
@@ -2260,7 +2204,7 @@ function App() {
             <PostsPage key={state.workspace} busy={busy} shown={postShown} setShown={setPostShown}
               edit={async (id) => { const v = await send("open", { id }); if (v?.project) { enterProject(v); showTab("publish", v.project.id); } }} />
           )}
-          {home && libraryPage && <LibraryBrowser embedded suspended={!!showLibrary} connectAgent={!state.mcpEnabled ? ()=>setSettingsPanel("agents") : undefined} key={state.workspace} project={null} start={0} trackId={overlayTrack}
+          {home && libraryPage && <LibraryBrowser embedded suspended={!!showLibrary} connectAgent={!state.mcpEnabled ? ()=>openSettings("agents") : undefined} key={state.workspace} project={null} start={0} trackId={overlayTrack}
             workspace={state.workspace} onClose={()=>setHomeView("projects")} onAdded={enterProject}
             onState={value=>{setState(value);stateRef.current=value;}} />}
           {home && !postsPage && !libraryPage && (
@@ -2353,7 +2297,7 @@ function App() {
                 className="rail-settings"
                 aria-label="Settings"
                 title="Settings"
-                onClick={() => setShowSettings(true)}
+                onClick={() => openSettings("general")}
               >
                 ⚙
                 <UpdateDot />
@@ -2365,7 +2309,7 @@ function App() {
                 {railTip.text && <small>{railTip.text}</small>}
               </div>
             )}
-            <TranscriptSidebar key={p?.id} project={p} openSettings={()=>setSettingsPanel("models")}
+            <TranscriptSidebar key={p?.id} project={p} openSettings={()=>openSettings(transcription.modelReady ? "general" : "downloads")}
               redoSource={redoSource} clearRedo={()=>setRedoSource(undefined)} clock={clock} selected={words} onSelect={ids=>{setWords(ids);if(ids.length){setSelected("");setMulti([]);}}}
               seek={seek} edit={edit} send={send} busy={busy} collapsed={transcriptFolded}
               expandButton={expandButton("transcript")}
@@ -2959,7 +2903,7 @@ function App() {
                     if (await send("open", { id })) setHome(false);
                   }}
                   onUndo={() => send("history", { direction: "undo", revision: p?.revision })}
-                  onManage={() => setSettingsPanel("agents")}
+                  onManage={() => openSettings("agents")}
                   besideSession={beside?.active ? beside.sessionId : ""}
                   onJump={(f) => {
                     if (!p) return;

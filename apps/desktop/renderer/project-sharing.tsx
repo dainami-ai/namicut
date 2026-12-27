@@ -3,6 +3,8 @@ import { projectRole, type AgentRole } from "../../../packages/mcp/roles";
 import { AgentLogo, roleLabels, useConnections, type Permission } from "./agents-ui";
 import { setupReference } from "../agent-formats";
 import { ActionIcon } from "./project-menu";
+import { SettingsIcon } from "./settings-icons";
+import { NAMICUT_URLS, openExternalLink } from "./settings-ui";
 import "./project-sharing.css";
 
 function editorDetails(row: Permission) {
@@ -126,6 +128,14 @@ export function ProjectSharing({ workspace, project, enabled, close, connect }: 
         await call("resetLink");setFallback("");return "Link disabled. Existing access stays the same.";
       })}>Disable previous link</button></details>
     </section>}
+    <div className="share-cloud-waitlist">
+      <SettingsIcon name="link" size={18} strokeWidth={1.8} />
+      <b>Send a link to anyone</b>
+      <button className="primary" onClick={() => openExternalLink(NAMICUT_URLS.cloud)}>
+        Join Cloud waitlist
+        <SettingsIcon name="out" size={12} strokeWidth={2} />
+      </button>
+    </div>
     </>}
     {notice && <small role="status">{notice}</small>}
     </>}
