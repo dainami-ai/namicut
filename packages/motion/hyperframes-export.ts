@@ -15,6 +15,86 @@ import { binary, confinedMedia } from "../project-core/store";
 import { exportFrameCount } from "../project-core/frames";
 import { seconds, uid, type Project, type Clip } from "../project-core";
 import type { ExportProgress } from "../export/types";
+function motionCacheKeys(
+  p: Project,
+  c: Clip,
+  m: NonNullable<ReturnType<typeof resolveMotion>["motion"]>,
+  doc: string,
+  capture: { start: number; end: number },
+) {
+  const full = capture.start === 0 && capture.end === c.duration;
+  const key = createHash("sha256")
+    .update(
+      JSON.stringify([
+        "namicut-hf-capture-0.9.70-qtrle-3",
+        doc,
+        m.package?.files,
+        m.duration,
+        c.in,
+        c.duration,
+        c.speed ?? 1,
+        p.canvas.width,
+        p.canvas.height,
+        p.canvas.fps,
+        ...(full ? [] : [capture]),
+      ]),
+    )
+    .digest("hex");
+  const legacyKey = full
+    ? createHash("sha256")
+        .update(
+          JSON.stringify([
+            "namicut-motion-pixels-1",
+            doc,
+            m.package?.files,
+            m.duration,
+            c.in,
+            c.duration,
+            c.speed ?? 1,
+            p.canvas.width,
+            p.canvas.height,
+            p.canvas.fps,
+          ]),
+        )
+        .digest("hex")
+    : undefined;
+  return { key, legacyKey };
+}
+
+/** Returns an already-rendered motion `.mov` for `captureRange` (default: full clip), or null on cache miss. */
+export async function findCachedMotion(
+  p: Project,
+  c: Clip,
+  options: {
+    cacheRoot: string;
+    runtime?: string;
+    sourceCache?: string;
+    captureRange?: { start: number; end: number };
+  },
+): Promise<string | null> {
+  const resolved = resolveMotion(p, c);
+  if (resolved.issues.length || !resolved.motion) return null;
+  const m = resolved.motion;
+  const capture = options.captureRange || { start: 0, end: c.duration };
+  const doc = frameDocument(m, options.runtime);
+  const { key, legacyKey } = motionCacheKeys(p, c, m, doc, capture);
+  if (options.sourceCache && legacyKey) {
+    const legacy = path.join(options.sourceCache, legacyKey + ".mov");
+    try {
+      if ((await fs.stat(legacy)).size > 0) return legacy;
+    } catch (e: any) {
+      if (e.code !== "ENOENT") throw e;
+    }
+  }
+  const cached = path.join(options.cacheRoot, key + ".mov");
+  try {
+    if ((await fs.stat(cached)).size > 0) return cached;
+  } catch (e: any) {
+    if (e.code !== "ENOENT") throw e;
+  }
+  return null;
+}
+
 /** Public HyperFrames capture API with NamiCut's opaque iframe and native timeline seek contract. */
 export async function renderHyperframesMotion(
   p: Project,
@@ -40,44 +120,8 @@ export async function renderHyperframesMotion(
     frames = exportFrameCount(capture, p.canvas.fps),
     report = options.report || (() => {});
   const footage = graphicFootage(m);
-  const key = createHash("sha256")
-    .update(
-      JSON.stringify([
-        "namicut-hf-capture-0.9.70-qtrle-3",
-        doc,
-        m.package?.files,
-        m.duration,
-        c.in,
-        c.duration,
-        c.speed ?? 1,
-        p.canvas.width,
-        p.canvas.height,
-        p.canvas.fps,
-        ...(capture.start === 0 && capture.end === c.duration ? [] : [capture]),
-      ]),
-    )
-    .digest("hex");
-  if (
-    options.sourceCache &&
-    capture.start === 0 &&
-    capture.end === c.duration
-  ) {
-    const legacyKey = createHash("sha256")
-      .update(
-        JSON.stringify([
-          "namicut-motion-pixels-1",
-          doc,
-          m.package?.files,
-          m.duration,
-          c.in,
-          c.duration,
-          c.speed ?? 1,
-          p.canvas.width,
-          p.canvas.height,
-          p.canvas.fps,
-        ]),
-      )
-      .digest("hex");
+  const { key, legacyKey } = motionCacheKeys(p, c, m, doc, capture);
+  if (options.sourceCache && legacyKey) {
     const legacy = path.join(options.sourceCache, legacyKey + ".mov");
     try {
       if ((await fs.stat(legacy)).size > 0) {
