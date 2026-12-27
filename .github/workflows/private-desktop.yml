@@ -42,6 +42,7 @@ jobs:
           sparse-checkout: |
             scripts/test-round-trip.cjs
             scripts/test-windows-install.ps1
+            scripts/test-windows-update.cjs
             scripts/prepare-mac-qa.sh
           sparse-checkout-cone-mode: false
       - &product
@@ -77,14 +78,20 @@ jobs:
           AZURE_CODE_SIGNING_NAME: ${{ github.event_name == 'workflow_dispatch' && secrets.AZURE_CODE_SIGNING_NAME || '' }}
           AZURE_CERT_PROFILE_NAME: ${{ github.event_name == 'workflow_dispatch' && secrets.AZURE_CERT_PROFILE_NAME || '' }}
           WINDOWS_PUBLISHER_NAME: ${{ github.event_name == 'workflow_dispatch' && vars.WINDOWS_PUBLISHER_NAME || '' }}
-        run: npm run pack:windows
+        run: |
+          npm run pack:windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!$env:AZURE_ENDPOINT) { exit 0 }
+          # The same app with a higher number, only to test updating. Never publish it.
+          $env:WINDOWS_UPDATE_TEST = '1'
+          npx electron-builder --config scripts/windows-builder.cjs --win nsis --x64 --publish never
       - name: Check every program is signed by us
         if: github.event_name == 'workflow_dispatch'
         env:
           SIGNER: ${{ vars.WINDOWS_SIGNER }}
         run: |
           if (!$env:SIGNER) { throw 'Missing expected signer' }
-          $files = @(Get-ChildItem product/release/windows -Recurse -File -Filter '*.exe')
+          $files = @(Get-ChildItem product/release/windows,product/release/windows-next -Recurse -File -Filter '*.exe')
           if ($files.Count -lt 6) { throw 'Expected the installer and the programs inside it' }
           foreach ($file in $files) {
             $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
@@ -109,6 +116,16 @@ jobs:
         with:
           name: private-windows-x64
           path: product/release/windows/*-setup.exe
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: update-test-only
+          path: |
+            product/release/windows-next/*-setup.exe
+            product/release/windows-next/latest.yml
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
@@ -177,6 +194,25 @@ jobs:
           path: returned/
           if-no-files-found: error
           retention-days: 1
+
+  update:
+    needs: package
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - *driver
+      - *node
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: private-windows-x64
+          path: installer
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: update-test-only
+          path: next
+      - name: Refuse a changed file, then update the installed app and reopen it
+        run: node scripts/test-windows-update.cjs installer next
 
   return:
     needs: [package, install]

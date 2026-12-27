@@ -212,7 +212,7 @@ import {
   nativeTheme,
 } from "electron";
 import { exportDockStatus, exportNotices } from "../../packages/export/dock-status";
-import { promises as fs, rmSync } from "node:fs";
+import { existsSync, promises as fs, rmSync } from "node:fs";
 import path from "node:path";
 import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
 import { createServer, Server } from "node:http";
@@ -708,7 +708,9 @@ const updates = new Updates({
   version: app.getVersion(),
   feed: resolveFeed(typeof __NAMI_UPDATE_FEED__ === "undefined" ? null : __NAMI_UPDATE_FEED__, process.env.NAMI_UPDATE_FEED),
   settingsFile: path.join(app.getPath("userData"), "updates.json"),
-  supported: app.isPackaged && process.platform === "darwin",
+  // A Windows build has this file only when it is signed. It names the signer every update must have.
+  supported: app.isPackaged && (process.platform === "darwin" ||
+    process.platform === "win32" && existsSync(path.join(process.resourcesPath, "app-update.yml"))),
   // Loaded on first check, not at launch.
   loadUpdater: () => require("electron-updater").autoUpdater,
   blocked: () => capturing ? "Finish the recording first." : exportJobs.hasActive() ? "Wait for exports to finish." : "",

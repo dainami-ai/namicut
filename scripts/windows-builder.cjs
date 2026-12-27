@@ -1,5 +1,5 @@
 // Separate from the Mac resources and update feed. Nothing here publishes.
-const { appId, productName, files } = require("../package.json").build;
+const { appId, productName, files, publish } = require("../package.json").build;
 
 // Signed only when the build is given a certificate. Sign-in comes from the build machine, never from here.
 function signing(env) {
@@ -13,13 +13,17 @@ function signing(env) {
     fileDigest: "SHA256", timestampDigest: "SHA256", timestampRfc3161: "http://timestamp.acs.microsoft.com" } };
 }
 const signed = signing(process.env);
+// The same app with a higher number, only for testing updates. Never publish it.
+const updateTest = process.env.WINDOWS_UPDATE_TEST === "1";
 
 module.exports = {
   appId, productName,
   files: [...files.map(pattern => pattern.replace("onnxruntime-node/bin/napi-v6/win32/", "onnxruntime-node/bin/napi-v6/darwin/")),
     "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**/*"],
-  directories: { output: "release/windows" },
-  publish: null,
+  directories: { output: updateTest ? "release/windows-next" : "release/windows" },
+  ...(updateTest && { extraMetadata: { version: "99.0.0" } }),
+  // A signed build learns where updates are and who must sign them. An unsigned build never updates itself.
+  publish: signed.azureSignOptions ? publish : null,
   forceCodeSigning: !!signed.azureSignOptions,
   asarUnpack: ["dist/nami-geometry.exe"],
   extraResources: [

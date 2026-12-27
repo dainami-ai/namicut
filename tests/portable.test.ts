@@ -117,8 +117,10 @@ test("Windows builds are signed only with a complete certificate setup", () => {
     const plain = build({});
     assert.equal(plain.win.signExecutable, false);
     assert.equal(plain.forceCodeSigning, false);
+    assert.equal(plain.publish, null);
     const signed = build(values);
     assert.equal(signed.forceCodeSigning, true);
+    assert.equal(signed.publish[0].provider, "github");
     assert.equal(signed.win.signExecutable, undefined);
     assert.equal(signed.win.azureSignOptions.publisherName, "Publisher");
     assert.throws(() => build({ AZURE_ENDPOINT: values.AZURE_ENDPOINT }), /needs all of/);
