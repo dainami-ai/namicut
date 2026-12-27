@@ -1,17 +1,22 @@
-/** Timeline thumbnails, kept by source time. A tile is read from its video once: trimming, scrolling, zooming and
- * reopening a project show it again without opening the file. While an edge is dragged nothing is read at all. */
+import type { Asset } from "../../../packages/project-core/index";
+
+/** Timeline thumbnails, kept by source time while their project is open. A tile is read from its video once: trimming,
+ * scrolling and zooming show it again without opening the file. While an edge is dragged nothing is read at all.
+ * Copied projects share asset IDs and paths, so tiles are only kept in memory and go when the project closes. */
 export const TILE_WIDTH = 90, TILE_HEIGHT = 44;
-/** `key` names the file's content; `url` is asked when reading starts (a light preview copy may be ready by then). */
+/** `key` is a `filmKey`; `url` is asked when reading starts (a light preview copy may be ready by then). */
 export type FilmSource = { key: string; url: () => string };
 type Listener = { tile: () => void; failed: () => void };
-type Reader = { source: FilmSource; wanted: Map<number, Set<Listener>>; video?: HTMLVideoElement; running: boolean; idle?: number };
+type Reader = { source: FilmSource; wanted: Map<number, Set<Listener>>; video?: HTMLVideoElement; running: boolean; idle?: number; gone?: boolean };
 
-/** Tiles kept in memory (about 16 KB each) and on disk (about 2 KB each). */
-const MEMORY = 3000, DISK = 40000, READERS = 2, IDLE_MS = 8000;
+/** Tiles kept (about 16 KB each). */
+const MEMORY = 3000, READERS = 2, IDLE_MS = 8000;
 const tiles = new Map<string, Map<number, ImageBitmap>>();
 const order: [string, number][] = [];
 const readers = new Map<string, Reader>();
 let held = 0, wake = 0;
+
+export const filmKey = (projectId: string, asset: Asset, version = 0) => JSON.stringify([projectId, asset.id, asset.path, asset.linked?.hash, version]);
 
 /** The source time a tile shows. Rounded to a power of two below the tile's length, so nearby zooms share tiles. */
 export function tileTime(centre: number, span: number) {
@@ -53,37 +58,6 @@ function keep(key: string, time: number, tile: ImageBitmap) {
   }
 }
 
-let disk: Promise<IDBDatabase | null> | undefined;
-const openDisk = () => (disk ??= new Promise((done) => {
-  try {
-    const open = indexedDB.open("film-tiles", 1);
-    open.onupgradeneeded = () => open.result.createObjectStore("tiles");
-    open.onerror = () => done(null);
-    open.onsuccess = () => {
-      const store = open.result.transaction("tiles", "readwrite").objectStore("tiles"), count = store.count();
-      count.onsuccess = () => { if (count.result > DISK) store.clear(); };
-      done(open.result);
-    };
-  } catch { done(null); }
-}));
-async function fromDisk(key: string, times: number[]) {
-  const db = await openDisk();
-  if (!db) return;
-  const store = db.transaction("tiles").objectStore("tiles");
-  await Promise.all(times.map((t) => new Promise<void>((done) => {
-    const get = store.get(`${key}|${t}`);
-    get.onerror = () => done();
-    get.onsuccess = () => {
-      if (!(get.result instanceof Blob)) return done();
-      createImageBitmap(get.result).then((tile) => keep(key, t, tile)).catch(() => {}).finally(done);
-    };
-  })));
-}
-async function toDisk(key: string, time: number, canvas: OffscreenCanvas) {
-  const [db, blob] = await Promise.all([openDisk(), canvas.convertToBlob({ type: "image/jpeg", quality: 0.8 })]);
-  db?.transaction("tiles", "readwrite").objectStore("tiles").put(blob, `${key}|${time}`);
-}
-
 function close(r: Reader) {
   clearTimeout(r.idle);
   if (r.video) { r.video.removeAttribute("src"); r.video.load(); r.video = undefined; }
@@ -99,8 +73,6 @@ const loaded = (video: HTMLVideoElement, event: string) => new Promise<void>((do
 });
 async function read(r: Reader) {
   const { key, url } = r.source;
-  await fromDisk(key, [...r.wanted.keys()].filter((t) => !tiles.get(key)?.has(t)));
-  for (const t of [...r.wanted.keys()]) if (tiles.get(key)?.has(t)) settle(r, t, "tile");
   while (r.wanted.size && !held) {
     if (!r.video) {
       const video = document.createElement("video");
@@ -121,8 +93,9 @@ async function read(r: Reader) {
     const canvas = new OffscreenCanvas(TILE_WIDTH, TILE_HEIGHT), scale = Math.max(TILE_WIDTH / video.videoWidth, TILE_HEIGHT / video.videoHeight);
     const w = TILE_WIDTH / scale, h = TILE_HEIGHT / scale;
     canvas.getContext("2d")!.drawImage(video, (video.videoWidth - w) / 2, (video.videoHeight - h) / 2, w, h, 0, 0, TILE_WIDTH, TILE_HEIGHT);
-    keep(key, time, await createImageBitmap(canvas));
-    void toDisk(key, time, canvas).catch(() => {});
+    const tile = await createImageBitmap(canvas);
+    if (r.gone) return;
+    keep(key, time, tile);
     settle(r, time, "tile");
   }
 }
@@ -139,6 +112,7 @@ function pump() {
       for (const t of [...r.wanted.keys()]) settle(r, t, "failed");
     }).finally(() => {
       r.running = false;
+      if (r.gone) return;
       r.idle = window.setTimeout(() => { if (!r.running) { close(r); if (!r.wanted.size) readers.delete(r.source.key); } }, IDLE_MS);
       pump();
     });
@@ -164,6 +138,13 @@ export function wantTiles(source: FilmSource, times: number[], on: Listener) {
       if (waiting && !waiting.size) reader.wanted.delete(t);
     }
   };
+}
+/** The project closed: drop its tiles, and whatever is still being read for it. */
+export function forgetFilm() {
+  for (const r of readers.values()) { r.gone = true; r.wanted.clear(); close(r); }
+  readers.clear();
+  tiles.clear();
+  order.length = 0;
 }
 /** Nothing is read between hold and release (an edge or a clip is being dragged). */
 export function holdFilm() {

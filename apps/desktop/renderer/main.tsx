@@ -4,7 +4,7 @@ import { previousHome, rememberHome } from "./home-index";
 import type { WallpaperDraft } from "./background-picker";
 import { canvasBackground } from "./canvas-background";
 import { ClipFilmstrip } from "./clip-filmstrip";
-import { holdFilm } from "./film-tiles";
+import { forgetFilm, holdFilm } from "./film-tiles";
 import {motionSourceKey} from "../../../packages/project-core/index";
 import { sceneLengthIssue, type SceneLength, type SceneLengthPlan } from "../../../packages/project-core/scene-length";
 import { SceneLengthDialog } from "./scene-length-dialog";
@@ -1008,6 +1008,7 @@ function App() {
     setTimelineTool("select");
     setCollapsedGroups({});
   }, [p?.id]);
+  useEffect(() => forgetFilm, [p?.id]);
   // A project opens with its lanes at the top (not the last project's scroll, which can leave a lane half under the ruler).
   // Done once the editor is visible: a hidden timeline ignores scrollTop.
   const lanesReset = useRef("");
@@ -2934,7 +2935,7 @@ function App() {
               {right === "page" && p && !home && !overview && (<LiveTime clock={clock}>{time =>
                 <PagePanel
                   key={"page-" + p.id}
-                  projectId={p.id}
+                  projectId={p!.id}
                   onSeek={seek}
                   project={p}
                   partsFile={partsFile}
@@ -3158,6 +3159,7 @@ function App() {
                     <div className="track-label"><Icon name="text" size={14} /><span>Captions</span></div>
                     {p.captions.filter(drawn).map((c) => (
                       <TimelineClip
+                        projectId={p!.id}
                         key={c.id}
                         cutMode={timelineTool === "blade"}
                         clip={{
@@ -3374,6 +3376,7 @@ function App() {
                         const soundAsset = soundClip === c ? asset : p?.assets.find(a => a.id === soundClip?.assetId);
                         return (
                           <TimelineClip
+                            projectId={p!.id}
                             key={c.id}
                             clip={c}
                             timelineWords={soundClip && showWordLine(laneSize, zoom) ? timelineWordsByClip.get(soundClip.id) : undefined}
@@ -3557,6 +3560,7 @@ function App() {
                   ))}
                 {(p?.layouts || []).map((l) => (
                   <TimelineClip
+                    projectId={p!.id}
                     key={l.id}
                     clip={{
                       id: l.id,
@@ -4119,6 +4123,7 @@ function TimelineClip(props: Parameters<typeof TimelineClipBody>[0]) {
 // Deep serialization here scales with source waveform/transcript size per tick.
 const StableTimelineClip=React.memo(TimelineClipBody);
 function TimelineClipBody({
+  projectId,
   cutMode = false,
   fps = 30,
   onCut,
@@ -4143,6 +4148,7 @@ function TimelineClipBody({
   onSeek,
   onPatch,
 }: {
+  projectId: string;
   /** A graphic/overlay pinned to the footage under its start (it moves with those words). */
   pinned?: boolean;
   /** Layout lane: " chip-start" / " chip-end" when a glide chip sits on that edge. */
@@ -4339,7 +4345,7 @@ function TimelineClipBody({
         />
       )}
       {!tight && <span className="trim left" onMouseDown={(e) => start(e, "left")} />}
-      {showFilm && <ClipFilmstrip asset={asset} width={clipWidthPx} offset={(scrollLeft ?? 0) - clipLeftPx} viewport={viewportWidth ?? 1440} start={preview.in} zoom={zoom} rate={clip.speed ?? 1}/>}
+      {showFilm && <ClipFilmstrip projectId={projectId} asset={asset} width={clipWidthPx} offset={(scrollLeft ?? 0) - clipLeftPx} viewport={viewportWidth ?? 1440} start={preview.in} zoom={zoom} rate={clip.speed ?? 1}/>}
       {sound && soundClip && (
         <Waveform
           key={JSON.stringify([sound.id,sound.path,sound.linked?.hash])}

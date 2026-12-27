@@ -7,7 +7,7 @@ import { rippleSpan, rippleSection, layoutJoint, trimGesture } from "../packages
 import { buildTrack, parseCursorFile } from "../packages/project-core/cursor-data";
 import { setCursorTrack } from "../packages/project-core/zooms";
 import { followLine, TIMELINE_ANCHOR_PX } from "../apps/desktop/renderer/view-time";
-import { filmTiles } from "../apps/desktop/renderer/film-tiles";
+import { filmKey, filmTiles, forgetFilm, tileAt, wantTiles } from "../apps/desktop/renderer/film-tiles";
 import { waveformRead } from "../apps/desktop/renderer/workspace-ui";
 
 // A 60 s take (screen + camera) cut into A 0–10, B 10–20, C 20–30, reading source 5–15, 20–30 and 40–50.
@@ -147,6 +147,49 @@ test("thumbnails stay on their footage while an edge is trimmed", () => {
   assert.equal(Math.round(grown.find((g) => g.time === rest[0].time)!.x), rest[0].x + 110);
   assert.deepEqual(filmTiles({ ...at, start: 20e6, width: 700 }).slice(0, inner.length).map((t) => t.time), inner);
   assert.deepEqual(filmTiles({ ...at, start: 20e6, width: 550, from: 900, to: 1200 }), []);
+});
+
+test("a copied project never shows the other one's thumbnails", async () => {
+  // Both projects list the same asset; the file behind it differs. A picture says which project's file it was read from.
+  const asset = fixture().assets[1], one = filmKey("one", asset), two = filmKey("two", asset);
+  assert.notEqual(one, two);
+  let open = "one", hold: Promise<void> | undefined;
+  class Video extends EventTarget {
+    videoWidth = 1920; videoHeight = 1080; duration = 60; readyState = 2; at = 0; shows = "";
+    load() {}
+    removeAttribute() {}
+    set src(_: string) { this.shows = open; queueMicrotask(() => this.dispatchEvent(new Event("loadeddata"))); }
+    get currentTime() { return this.at; }
+    set currentTime(v: number) { this.at = v; queueMicrotask(() => this.dispatchEvent(new Event("seeked"))); }
+  }
+  class Canvas { shows = ""; getContext() { return { drawImage: (v: Video) => { this.shows = v.shows; } }; } }
+  const fakes = { document: { createElement: () => new Video() }, OffscreenCanvas: Canvas, window: globalThis,
+    createImageBitmap: async (c: Canvas) => { await hold; return c.shows; } };
+  const before = Object.keys(fakes).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const);
+  for (const [k, value] of Object.entries(fakes)) Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
+  const read = (key: string) => new Promise<unknown>((done, fail) =>
+    wantTiles({ key, url: () => "nami-media://asset/cam" }, [1e6], { tile: () => done(tileAt(key, 1e6, 0)), failed: () => fail(new Error("unreadable")) }));
+  const pause = () => new Promise((done) => setTimeout(done, 20));
+  try {
+    assert.equal(await read(one), "one");
+    assert.equal(tileAt(two, 1e6, 60e6), undefined, "the second project starts empty");
+    forgetFilm(); open = "two";
+    assert.equal(tileAt(one, 1e6, 60e6), undefined, "gone when its project closes");
+    assert.equal(await read(two), "two");
+    // Closed while a picture is being read: it is dropped, and opening again reads the file again.
+    forgetFilm(); open = "one";
+    let release = () => {};
+    hold = new Promise((done) => { release = done; });
+    void read(one);
+    await pause();
+    forgetFilm(); release(); hold = undefined; open = "changed";
+    await pause();
+    assert.equal(tileAt(one, 1e6, 60e6), undefined);
+    assert.equal(await read(one), "changed");
+  } finally {
+    forgetFilm();
+    for (const [k, d] of before) if (d) Object.defineProperty(globalThis, k, d); else delete (globalThis as Record<string, unknown>)[k];
+  }
 });
 
 test("a trimmed waveform is read in blocks, not once per step", () => {

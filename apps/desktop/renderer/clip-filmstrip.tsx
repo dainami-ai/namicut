@@ -1,10 +1,11 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Asset } from "../../../packages/project-core/index";
-import { filmTiles, tileAt, wantTiles, TILE_HEIGHT, TILE_WIDTH } from "./film-tiles";
+import { filmKey, filmTiles, tileAt, wantTiles, TILE_HEIGHT, TILE_WIDTH } from "./film-tiles";
 import { previewURL } from "./preview-source";
 
 /** The clip's pictures in view. Tiles stay on their footage while an edge is trimmed (see film-tiles.ts). */
 export function ClipFilmstrip({
+  projectId,
   asset,
   start,
   rate,
@@ -13,6 +14,7 @@ export function ClipFilmstrip({
   offset,
   viewport,
 }: {
+  projectId: string;
   asset: Asset;
   start: number;
   rate: number;
@@ -35,11 +37,12 @@ export function ClipFilmstrip({
     return () => window.removeEventListener("media-restored", restored);
   }, [asset.id]);
   const anchor = useRef(start);
-  const restoredQuery = sourceVersion ? "?restored=" + sourceVersion : "";
+  // The browser remembers media by address, and copied projects share asset IDs.
+  const query = `?project=${encodeURIComponent(projectId)}` + (sourceVersion ? `&restored=${sourceVersion}` : "");
   const video = asset.kind === "video";
   const left = Math.max(0, Math.floor(offset)), right = Math.min(width, Math.ceil(offset + viewport));
   const tiles = filmTiles({ anchor: anchor.current, start, rate, zoom, width, from: left, to: right, duration: asset.duration });
-  const key = [asset.id, asset.path, asset.linked?.hash ?? "", sourceVersion].join("|");
+  const key = filmKey(projectId, asset, sourceVersion);
   const reach = 8 * TILE_WIDTH * (1e6 / zoom) * rate;
   const draw = useRef(() => {});
   draw.current = () => {
@@ -56,7 +59,7 @@ export function ClipFilmstrip({
   useEffect(() => {
     if (!video || !times) return;
     return wantTiles(
-      { key, url: () => (restoredQuery ? `nami-media://asset/${encodeURIComponent(asset.id)}${restoredQuery}` : previewURL(asset.id)) },
+      { key, url: () => (sourceVersion ? `nami-media://asset/${encodeURIComponent(asset.id)}` : previewURL(asset.id)) + query },
       times.split(",").map(Number),
       { tile: () => { setFailed(false); draw.current(); }, failed: () => setFailed(true) },
     );
@@ -74,7 +77,7 @@ export function ClipFilmstrip({
       <>
         <div className="clip-filmstrip" style={{ left: first * TILE_WIDTH, width: count * TILE_WIDTH }} hidden={failed}>
           {Array.from({ length: count }, (_, i) => (
-            <img key={first + i} src={"nami-media://asset/" + encodeURIComponent(asset.id) + restoredQuery} alt="" onError={() => setFailed(true)} />
+            <img key={first + i} src={"nami-media://asset/" + encodeURIComponent(asset.id) + query} alt="" onError={() => setFailed(true)} />
           ))}
         </div>
         {error}
