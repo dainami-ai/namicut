@@ -47,9 +47,9 @@ import AVFoundation
 
     static func main() async throws {
         if #available(macOS 15.0, *) {
-            for lag in [0, 30556, 31865, 61962] { try await check(lag, expectedStart: 0) }
-            try await check(400000, expectedStart: 400000)
-            try await check(61962, expectedStart: 61962, withScreen: false)
+            for lag in [0, 30556, 61962, 110300, 287408, 400000] { try await check(lag, expectedStart: 0) }
+            try await check(1_400_000, expectedStart: 1_400_000)
+            try await check(287408, expectedStart: 0, withScreen: false)
             try await check(61962, expectedStart: 41962, paused: true)
         }
     }

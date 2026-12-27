@@ -2327,9 +2327,6 @@ progress {
   height: 32px;
   top: 7px;
 }
-.track-captions .track-label {
-  height: 46px;
-}
 .cc-enabled {
   color: color-mix(in oklab, var(--orange) 65%, var(--gray-28));
 }

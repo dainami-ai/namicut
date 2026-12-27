@@ -491,6 +491,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         CMSampleBufferCreateCopyWithNewTiming(allocator: kCFAllocatorDefault, sampleBuffer: buffer, sampleTimingEntryCount: count, sampleTimingArray: &timing, sampleBufferOut: &copy)
         return copy
     }
+    static let maxOpeningHold = 1.0
     func append(_ buffer: CMSampleBuffer, name: String) {
         guard !stopping, armed, let sink = sinks[name] else { return }
         let timestamp = CMSampleBufferGetPresentationTimeStamp(buffer).seconds
@@ -525,13 +526,12 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideo
         if sink.input.mediaType == .audio, pausedAt == nil, stopBoundary == nil {
             previewLevel(sample, channel: name == "microphone.m4a" ? "microphone" : "system")
         }
-        // Screen capture can seed the opening frame at the countdown boundary.
-        // Hold only the first recorded camera image over a short startup gap.
-        // Keep all later timestamps on the microphone clock and never use pre-roll.
-        if name == "camera.mov", sink.first == nil, pauses.isEmpty,
-           let screenStart = sinks["screen.mov"]?.first?.seconds {
-            let lead = timestamp - screenStart
-            if lead > 0 && lead <= 0.1 { offset = lead }
+        // A camera or screen can deliver its first picture after the recording started.
+        // Show that picture from the start, so a take never opens on an empty background.
+        // Later timestamps keep the microphone clock, and pre-roll is never used.
+        if sink.input.mediaType == .video, sink.first == nil, pauses.isEmpty {
+            let lead = timestamp - startedHost
+            if lead > 0 && lead <= Self.maxOpeningHold { offset = lead }
         }
         sink.append(sample, offset: offset)
     }

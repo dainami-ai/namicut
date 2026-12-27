@@ -49,6 +49,10 @@ export function rippleSpan(clip: Clip, mode: string, value: Partial<Clip>): Ripp
 export const rippleStart = ({ at, shift }: RippleSpan, t: number) => (t >= at + Math.max(0, -shift) ? t + shift : t >= at ? at : t);
 /** Same for an end (a section ending exactly at the joint does not grow). */
 export const rippleEnd = ({ at, shift }: RippleSpan, t: number) => (t > at + Math.max(0, -shift) ? t + shift : t > at ? at : t);
+/** A left ripple trim mirrors a right one: the held edge stays under the pointer and everything before it stays attached.
+ * The preview already shows the result with the joint fixed in time, so the whole timeline moves by this much instead.
+ * A clip at 00:00 cannot open further left: its edge stays and the rest slides right. */
+export const rippleLead = (clip: Clip, mode: string, span: RippleSpan) => (mode === "left" ? Math.max(-clip.start, -span.shift) : 0);
 /** The dragged clip and its linked clips: a ripple trim keeps their start and changes only the trimmed edge. */
 export function rippleGroupValue(v: Clip, mode: string, span: RippleSpan): Partial<Clip> {
   if (mode === "right") return { duration: v.duration + span.shift };

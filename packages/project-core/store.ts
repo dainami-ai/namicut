@@ -1,7 +1,7 @@
 import { importBrowserTake, type BrowserTakeRequest } from "./browser-import";
 import { finishPlacement, type PartsFile } from "./parts";
 import { checkOperation, operationScope } from "./operation-scope";
-import type { CaptureRole, TakeCapture } from "./capture-take";
+import { alignTakeEnds, type CaptureRole, type TakeCapture } from "./capture-take";
 import { buildTrack, parseCursorFile } from "./cursor-data";
 import { autoZoomCandidates, zoomStyleOf, type AutoCandidate } from "./zooms";
 import { linkedReference, resolveAssetFile } from "./linked-media";
@@ -616,6 +616,7 @@ export class ProjectSession {
       assets.push(await this.readMedia(file, { trusted: options.trusted, mode: options.mode, takeId: options.takeId,
         offset: options.offsets?.[name] || 0, duration: options.durations?.[name] }));
     }
+    if (options.capture || options.recordedMaterial) assets.splice(0, assets.length, ...alignTakeEnds(assets));
     const c = options.capture;
     const capture: TakeCapture | undefined = c && {
       clock: "host",

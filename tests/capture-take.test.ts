@@ -5,7 +5,8 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { apply, createProject, ticks, type Asset } from "../packages/project-core/index";
-import { captureImport } from "../packages/project-core/capture-take";
+import { alignTakeEnds, captureImport } from "../packages/project-core/capture-take";
+import { exportFrameCount, frameTime } from "../packages/project-core/frames";
 import { ProjectStore, binary } from "../packages/project-core/store";
 
 const video = (id: string, name: string, width: number, height: number): Asset => ({
@@ -105,4 +106,22 @@ test("a recorded take keeps per-source start offsets and cursor data through sav
   const clipStart = (role: string) => p.clips.find((c) => c.assetId === byRole[role].assetId)!.start;
   assert.equal(clipStart("camera") - clipStart("screen"), 51_000);
   assert.equal(clipStart("microphone") - clipStart("screen"), 12_000);
+});
+
+test("a take ends with its picture, so sound a few milliseconds longer adds no empty frame", () => {
+  const a = (kind: string, offset: number, duration: number) => ({ kind, offset, duration });
+  // Real take: the picture stopped 6.4 ms before the microphone, across a 30 fps frame line.
+  const take = alignTakeEnds([a("video", 0, 9_996_000), a("video", 22_300, 9_973_698), a("audio", 9_800, 9_992_600)]);
+  const ends = take.map((x) => x.offset + x.duration);
+  assert.deepEqual(ends, [9_995_998, 9_995_998, 9_995_998]);
+  const lastFrame = (end: number) => { const r = { start: 0, end }; return frameTime(r, 30, exportFrameCount(r, 30) - 1); };
+  assert.ok(lastFrame(10_002_400) >= 9_996_000, "before: the last frame came after the picture");
+  assert.ok(lastFrame(ends[0]) < ends[0], "now the last frame shows the picture");
+  // A real difference (a camera unplugged, a mic that carried on) is kept.
+  const kept = [a("video", 0, 5_000_000), a("audio", 0, 9_000_000)];
+  assert.deepEqual(alignTakeEnds(kept), kept);
+  const early = alignTakeEnds([a("video", 0, 9_000_000), a("video", 0, 4_000_000), a("audio", 0, 9_002_000)]);
+  assert.deepEqual(early.map((x) => x.duration), [9_000_000, 4_000_000, 9_000_000]);
+  const sound = [a("audio", 0, 3_000_000), a("audio", 5_000, 3_001_000)];
+  assert.deepEqual(alignTakeEnds(sound), sound);
 });

@@ -84,7 +84,7 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
   const [menu,setMenu]=useState<{x:number;y:number;entry:Entry}|null>(null);
   const [editing,setEditing]=useState<string|null>(null),cancelCorrection=useRef(false);
   const root=useRef<HTMLDivElement>(null),anchorIndex=useRef(0);
-  const drag=useRef<{index:number;moved:boolean}|null>(null);
+  const drag=useRef<{from:number;at:number;moved:boolean;x:number;y:number;frame:number}|null>(null);
   const drafts=useRef(new Map<string,string>()),pendingFocus=useRef<string|null>(null);
   useEffect(()=>{setChosenGap(null);},[project.revision]);
   useEffect(()=>{drafts.current.clear();setEditing(null);setMenu(null);},[project.id]);
@@ -127,7 +127,7 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
   useEffect(()=>{
     const close=(e:MouseEvent)=>{if(!(e.target as HTMLElement).closest(".transcript-menu"))setMenu(null);};
     const key=(e:KeyboardEvent)=>{if(e.key==="Escape")setMenu(null);};
-    const up=()=>window.setTimeout(()=>{drag.current=null;},0);
+    const up=()=>{const d=drag.current;if(d)cancelAnimationFrame(d.frame);window.setTimeout(()=>{if(drag.current===d)drag.current=null;},0);};
     window.addEventListener("mousedown",close);window.addEventListener("keydown",key);window.addEventListener("pointerup",up);
     return()=>{window.removeEventListener("mousedown",close);window.removeEventListener("keydown",key);window.removeEventListener("pointerup",up);};
   },[]);
@@ -138,6 +138,47 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
     onSelect(ids);setChosenGap(null);const ranges=wordRanges(project,ids);
     onRangeSelect(ranges.length?{start:ranges[0].start,end:ranges.at(-1)!.end}:null);
   }
+  /** Where a point falls in reading order: a whole number is on that word, a half is the space after it. */
+  function wordAt(x:number,y:number){
+    const nodes=wordNodes.current;let lo=0,hi=nodes.length;
+    while(lo<hi){const mid=(lo+hi)>>1,r=nodes[mid].getBoundingClientRect();
+      if(r.bottom<=y||(r.top<=y&&r.left<=x))lo=mid+1;else hi=mid;}
+    if(!lo)return -0.5;
+    const r=nodes[lo-1].getBoundingClientRect(),i=list.findIndex(w=>w.key===nodes[lo-1].dataset.word);
+    return y<r.bottom&&x<r.right?i:i+0.5;
+  }
+  function startDrag(e:React.PointerEvent){
+    const el=root.current!,box=el.getBoundingClientRect(),hit=e.target as HTMLElement;
+    if(formatting||e.button!==0||e.shiftKey||e.metaKey||e.ctrlKey||hit.closest("input,.transcript-menu,.speech-heading"))return;
+    if(e.clientX>box.left+el.clientWidth)return; // the scrollbar
+    const from=wordAt(e.clientX,e.clientY);
+    drag.current={from,at:from,moved:false,x:e.clientX,y:e.clientY,frame:0};
+  }
+  // Runs on the window, so a fast drag, a drag over spaces and one past the panel's edge all keep selecting.
+  const dragTo=useRef<()=>void>(()=>{});
+  dragTo.current=()=>{
+    const d=drag.current,el=root.current;if(!d||!el)return;
+    const at=wordAt(d.x,d.y);if(at===d.at)return;
+    d.at=at;d.moved=true;setMenu(null);
+    const a=Math.ceil(Math.min(d.from,at)),b=Math.floor(Math.max(d.from,at));
+    chooseWords(list.slice(Math.max(0,a),b+1).map(w=>w.key));
+    anchorIndex.current=Math.max(0,Math.min(list.length-1,at<d.from?Math.floor(d.from):Math.ceil(d.from)));
+  };
+  useEffect(()=>{
+    const scroll=()=>{
+      const d=drag.current,el=root.current;if(!d||!el)return;
+      const box=el.getBoundingClientRect(),over=d.y<box.top+18?d.y-box.top-18:d.y>box.bottom-18?d.y-box.bottom+18:0;
+      d.frame=over?requestAnimationFrame(scroll):0;
+      if(over&&d.moved){el.scrollTop+=Math.sign(over)*Math.min(14,2+Math.abs(over)/4);dragTo.current();}
+    };
+    const move=(e:PointerEvent)=>{
+      const d=drag.current;if(!d)return;
+      if(!(e.buttons&1)){cancelAnimationFrame(d.frame);drag.current=null;return;}
+      d.x=e.clientX;d.y=e.clientY;dragTo.current();if(!d.frame)scroll();
+    };
+    window.addEventListener("pointermove",move);
+    return()=>{window.removeEventListener("pointermove",move);if(drag.current)cancelAnimationFrame(drag.current.frame);};
+  },[]);
   async function remove(gap=chosenGap,keys=selected){
     const ids = allPieces(keys);
     if(disabled||gap?.kind==="untranscribed")return;setMenu(null);const start=gap?.start??wordRanges(project,ids)[0]?.start;
@@ -165,7 +206,16 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
   return <><div ref={root} className={"transcript transcript-paragraph"+(formatting?" formatting":"")}
     tabIndex={0} aria-label="Editable transcript" onWheel={hand} onTouchMove={hand}
     onScroll={()=>{if(performance.now()<handUntil.current&&!readFrame.current)readFrame.current=requestAnimationFrame(readTime);}}
-    onMouseDown={e=>{if(e.target===e.currentTarget)handUntil.current=Infinity;}} onMouseUp={()=>{handUntil.current=performance.now()+250;}}
+    onPointerDown={startDrag}
+    onMouseDown={e=>{
+      if(e.target===e.currentTarget)handUntil.current=Infinity;
+      // Keep the keyboard on the transcript, so Delete always cuts the words just selected.
+      if(drag.current){e.preventDefault();e.currentTarget.focus({preventScroll:true});}
+    }}
+    onClick={e=>{
+      if(formatting||drag.current?.moved||(e.target as HTMLElement).closest("button,input,.transcript-menu"))return;
+      if(drag.current){onSelect([]);setChosenGap(null);onRangeSelect(null);}
+    }} onMouseUp={()=>{handUntil.current=performance.now()+250;}}
     onKeyDown={e=>{
       if((e.target as HTMLElement).closest("input,[contenteditable=true]"))return;
       if(e.code==="Space"){e.preventDefault();e.stopPropagation();if(!e.repeat&&!disabled)onTogglePlayback();}
@@ -189,7 +239,7 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
         {word&&editing===word.key?<input autoFocus className="transcript-word-edit" aria-label="Correct transcript word"
           defaultValue={word.text} onKeyDown={e=>{e.stopPropagation();if(e.key==="Enter")e.currentTarget.blur();if(e.key==="Escape"){cancelCorrection.current=true;e.currentTarget.blur();}}}
           onBlur={e=>{setEditing(null);if(!cancelCorrection.current&&e.currentTarget.value.trim()&&e.currentTarget.value.trim()!==word.text)void edit({type:"wordText",id:word.id,text:e.currentTarget.value.trim()});cancelCorrection.current=false;}}/>
-        :<button disabled={disabled} data-word={word?.key} data-word-id={word?.id} data-start={word?.start} data-gap={entry.kind==="gap"?entry.gap.start:undefined}
+        :<button data-word={word?.key} data-word-id={word?.id} data-start={word?.start} data-gap={entry.kind==="gap"?entry.gap.start:undefined}
           data-cut={entry.kind==="cut"?entry.id:undefined}
           className={(word?"transcript-word":entry.kind==="gap"?"transcript-gap":"transcript-cut-marker")
             +(chosen?" chosen":"")+(current?" "+(word?"current-word":"current-gap"):"")+(word?.uncertain?" uncertain-word":"")}
@@ -203,17 +253,14 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
               e.preventDefault();
               const slot=e.currentTarget.nextElementSibling as HTMLElement;
               slot.focus();caret(slot,strip(slot).length);
-              return;
-            }
-            if(word&&e.button===0&&!e.shiftKey)drag.current={index:(entry as Extract<Entry,{kind:"word"}>).index,moved:false};}}
-          onPointerEnter={e=>{if(word&&drag.current&&e.buttons===1){drag.current.moved=true;const a=Math.min(drag.current.index,(entry as Extract<Entry,{kind:"word"}>).index),b=Math.max(drag.current.index,(entry as Extract<Entry,{kind:"word"}>).index);chooseWords(list.slice(a,b+1).map(w=>w.key));}}}
-          onDoubleClick={()=>{if(word){cancelCorrection.current=false;setEditing(word.key);}}}
+            }}}
+          onDoubleClick={()=>{if(word&&!disabled){cancelCorrection.current=false;setEditing(word.key);}}}
           onClick={e=>{
             if(formatting&&word)return;
             onFormattingChange(false);setMenu(null);
             if(entry.kind==="cut"){seek(entry.start);return;}
             if(entry.kind==="gap"){onSelect([]);setChosenGap(entry.gap);seek(entry.start);onRangeSelect(entry.gap);return;}
-            if(drag.current?.moved){drag.current=null;return;}
+            if(drag.current?.moved)return;
             const i=entry.index;
             if(e.shiftKey)chooseWords(list.slice(Math.min(i,anchorIndex.current),Math.max(i,anchorIndex.current)+1).map(w=>w.key));
             else{anchorIndex.current=i;chooseWords(e.metaKey||e.ctrlKey?(entry.word.pieceKeys.some(k=>selected.includes(k))?selected.filter(id=>!entry.word.pieceKeys.includes(id)):[...selected,entry.word.key]):[entry.word.key]);seek(entry.start);}
@@ -221,10 +268,9 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
           {word?word.text:entry.kind==="gap"&&entry.gap.kind==="untranscribed"?<span className="unknown-gap-line" aria-hidden="true"/>
             :<span className={entry.kind==="gap"?"pause-dots":"join-dots"} aria-hidden="true"><i/><i/><i/></span>}
         </button>}
-        <span contentEditable={!disabled} suppressContentEditableWarning spellCheck={false} role="textbox"
+        <span contentEditable={formatting&&!disabled} suppressContentEditableWarning spellCheck={false} role={formatting?"textbox":undefined}
           aria-label={"Spacing after "+(word?.text||(entry.kind==="gap"?"pause":"deleted join"))}
           data-spacing={entry.key} className="transcript-spacing"
-          onFocus={()=>onFormattingChange(true)}
           onKeyDown={spacingKey}
           onBeforeInput={e=>{e.preventDefault();const data=(e.nativeEvent as InputEvent).data;if(data&&/^\s+$/.test(data))insertSpace(e.currentTarget,data.replace(/\r/g,""));}}
           onPaste={e=>{e.preventDefault();const text=e.clipboardData.getData("text/plain");if(/^\s*$/.test(text))insertSpace(e.currentTarget,text.replace(/\r/g,""));}}
@@ -241,7 +287,8 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
     {menu&&<div role="menu" className="editor-context-menu transcript-menu" style={{left:Math.max(8,Math.min(menu.x,window.innerWidth-225)),top:Math.max(8,Math.min(menu.y,window.innerHeight-130))}}>
       {menu.entry.kind==="cut"?<button role="menuitem" onClick={async()=>{const entry=menu.entry;if(entry.kind!=="cut")return;setMenu(null);await edit({type:"restoreMedia",id:entry.id});onRangeSelect(null);}}>Bring back cut part</button>
         :<>{menu.entry.kind==="word"&&<button role="menuitem" onClick={()=>{const entry=menu.entry;if(entry.kind==="word"){cancelCorrection.current=false;setEditing(entry.word.key);}setMenu(null);}}>Edit word</button>}
-        <button role="menuitem" disabled={menu.entry.kind==="gap"&&menu.entry.gap.kind==="untranscribed"} onClick={()=>void remove(menu.entry.kind==="gap"?menu.entry.gap:null,menu.entry.kind==="word"?[menu.entry.word.key]:[])}>Delete</button></>}
+        <button role="menuitem" disabled={menu.entry.kind==="gap"&&menu.entry.gap.kind==="untranscribed"} onClick={()=>{const entry=menu.entry;
+          void remove(entry.kind==="gap"?entry.gap:null,entry.kind!=="word"?[]:entry.word.pieceKeys.some(k=>selected.includes(k))?selected:[entry.word.key]);}}>Delete</button></>}
     </div>}
   </div>
   </>;

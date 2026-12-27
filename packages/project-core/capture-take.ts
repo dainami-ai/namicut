@@ -63,6 +63,18 @@ export function captureImport(files: HelperFile[], fps?: unknown) {
   return { names, roles, startOffsets, offsets, durations, fps: rate };
 }
 
+/** Sources of one take stop a few milliseconds apart. Sound past the last picture would add an empty frame. */
+const END_SLACK = 100_000;
+/** End every recorded source with the picture that ends first. Bigger differences are real and stay. Files are not touched. */
+export function alignTakeEnds<T extends { kind: string; offset?: number; duration: number }>(assets: T[]): T[] {
+  const end = (a: T) => (a.offset ?? 0) + a.duration;
+  const last = Math.max(...assets.map(end));
+  const pictures = assets.filter((a) => a.kind === "video").map(end).filter((t) => last - t <= END_SLACK);
+  if (!pictures.length) return assets;
+  const stop = Math.min(...pictures);
+  return assets.map((a) => (end(a) > stop && stop > (a.offset ?? 0) ? { ...a, duration: stop - (a.offset ?? 0) } : a));
+}
+
 export function validateTakeCapture(c: unknown, assetIds: string[]) {
   const v = c as TakeCapture;
   const ok =
