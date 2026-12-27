@@ -117,7 +117,11 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: private-windows-x64
-          path: product/release/windows/*-setup.exe
+          # npm run release takes all three from here.
+          path: |
+            product/release/windows/*-setup.exe
+            product/release/windows/*-setup.exe.blockmap
+            product/release/windows/latest.yml
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
