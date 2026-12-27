@@ -136,7 +136,8 @@ export async function discoverCollections(root: LibraryRoot, options?: { instruc
             c.items.push(i);
             if ((i.kind==="style" || i.kind==="graphic") && typeof entry.poster==="string" &&
                 /^[a-z0-9][a-z0-9_.-]{0,160}\.(png|jpe?g|webp)$/i.test(entry.poster))
-              i.posterPath=join(directory,entry.poster);
+              // Downloaded collections keep each version in its own folder.
+              i.posterPath=join(directory,(c.community?`versions/${index.version}/`:"")+entry.poster);
             if (m.schema==="namicut.style/1" && entry.kind==="style" && typeof m.preview==="string" && /\.mp4$/i.test(m.preview)) {
               // Only accept a sibling file. libraryGet still checks the connected root and media size.
               if (!/[\\/\x00-\x1f:]/.test(m.preview) && !m.preview.startsWith("."))
@@ -344,6 +345,18 @@ export async function listLibrary(workspace: string, query: BrowseFilters & { qu
   if (!matches.length && search && search.length <= 1000 && (!query.kind || query.kind === "instruction")) {
     const mentions = taskMatcher(search);
     matches = scoped.filter(i => i.kind === "instruction" && (mentions(i.name) || i.tags.some(mentions)));
+  }
+  // Styles carry their own copy of a shared sound. List it once, from its own pack when there is one.
+  if (query.section === "assets" && !query.includeParts && !query.styleId && !query.collectionId) {
+    const first = new Map<string, LibraryItem>(), copies = new Set<LibraryItem>(), folders = await readableRoots(workspace, builtin);
+    for (const i of matches.filter(audioFile)) {
+      const root = folders.find(r => r.id === i.rootId)!;
+      const size = await fs.stat(path.join(root.path, i.path)).then(s => s.size, () => i.id);
+      const key = `${path.posix.basename(i.path)}:${size}`, known = first.get(key);
+      if (!known || known.styles.length && !i.styles.length) { if (known) copies.add(known); first.set(key, i); }
+      else copies.add(i);
+    }
+    matches = matches.filter(i => !copies.has(i));
   }
   const cursor = Number.isSafeInteger(query.cursor) && query.cursor! >= 0 ? query.cursor! : 0;
   const limit = Number.isSafeInteger(query.limit) ? Math.min(200,Math.max(1,query.limit!)) : 50;

@@ -93,7 +93,7 @@ export function GraphicDetail({item,project,start,trackId,onAdded,onFile,preview
   const mismatch=!!(project && preview && needsGraphicFit(preview.item,project.canvas));
   const variables=motion ? graphicControls(motion) : [];
   const player = (
-    <div className="library-preview-column"><div className="library-stage" style={isolated?undefined:previewBackdrop}>{motion?<MotionPlayer key={attempt} motion={motion} time={time} playing={playing} rate={1} onStatus={setStatus}/>:<p>{error?"Preview unavailable":"Preparing animation…"}</p>}</div>
+    <div className="library-preview-column"><div className={"library-stage"+((item.height||0)>(item.width||0)?" lib-tall":"")} style={isolated?undefined:previewBackdrop}>{motion?<MotionPlayer key={attempt} motion={motion} time={time} playing={playing} rate={1} onStatus={setStatus}/>:<p>{error?"Preview unavailable":"Preparing animation…"}</p>}</div>
       <div className="library-playback"><button disabled={!motion||status.kind!=="ready"||busy} onClick={()=>{if(!playing&&time>=duration-1/30)setTime(0);setPlaying(v=>!v);}}>{playing?"Pause":"Play"}</button><input aria-label="Preview time" type="range" min={0} max={Math.max(0,duration-1/30)} step={1/30} value={time} disabled={!motion} onChange={e=>{setPlaying(false);setTime(Number(e.target.value));}}/><span>{time.toFixed(1)} / {duration.toFixed(1)}s</span></div>
       {!previewOnly&&<p className="library-preview-meta">{dimensions}{motion?` · ${(motion.duration/1e6).toFixed(1)} seconds`:""} · Silent preview</p>}
       {!previewOnly&&<button aria-pressed={isolated} onClick={()=>setIsolated(v=>!v)}>{isolated?"Show on background":"Show graphic only"}</button>}

@@ -291,12 +291,19 @@ configureMediaTools();
 const instructionSavePlans = new Map<string, InstructionSavePlan>();
 const communityImports = new Map<string, {workspace:string; bytes:Buffer; entry:CommunityEntry}>();
 const communityJobs = new Map<string, AbortController>();
-async function communityEntries():Promise<CommunityEntry[]> {return JSON.parse(await fs.readFile(path.join(__dirname,"community/catalogue.json"),"utf8"));}
+const communityRoot = path.join(__dirname,"community");
+// A development build can preview a local starter catalogue before anything is published.
+const starterCatalogue = !app.isPackaged && process.env.NAMI_LIBRARY_CATALOGUE || "";
+async function communityEntries():Promise<CommunityEntry[]> {
+  const included=JSON.parse(await fs.readFile(path.join(communityRoot,"catalogue.json"),"utf8"));
+  return starterCatalogue ? [...included,...JSON.parse(await fs.readFile(starterCatalogue,"utf8"))] : included;
+}
+const communityFiles = (entry:CommunityEntry) => entry.starter && starterCatalogue ? path.dirname(starterCatalogue) : communityRoot;
 async function communitySource(id:string) {
   const imported=communityImports.get(id);
   if(imported){if(imported.workspace!==store.root)throw new Error("Workspace changed. Choose the archive again.");return imported;}
   const entry=(await communityEntries()).find(e=>e.id===id);if(!entry)throw new Error("Collection not found");
-  return {entry,bytes:await fetchCommunityArchive(entry,path.join(__dirname,"community"),undefined,true)};
+  return {entry,bytes:await fetchCommunityArchive(entry,communityFiles(entry),undefined,true)};
 }
 const templatePreviews = new Map<string, { motion: Motion; directory: string; libraryItem?: string; workspace?: string; digest?: string; defaultsKey?: string }>();
 type Recorder = ChildProcessWithoutNullStreams | WindowsRecorder;
@@ -4137,6 +4144,11 @@ async function dispatch(
       return store.project.library?.style?readPinnedStyle(store.directory,store.project.library.style):null;
     }
     case "communityList": return communityEntries();
+    case "communityCover": {
+      const entry=(await communityEntries()).find(e=>e.id===a.id),root=entry&&communityFiles(entry);
+      if(!root||!/^[a-z0-9-]+\.jpg$/.test(entry.cover||""))return null;
+      return "data:image/jpeg;base64,"+(await fs.readFile(await confined(root,path.join(root,entry.cover!)))).toString("base64");
+    }
     case "communityArchive": {
       if(agent)throw new Error("Choose archives in NamiCut");
       const workspace=store.root;
@@ -4172,7 +4184,7 @@ async function dispatch(
       const workspace=store.root,controller=new AbortController();communityJobs.set(a.requestId,controller);
       try {const imported=communityImports.get(a.id),entry=imported?.entry||(await communityEntries()).find(e=>e.id===a.id);if(!entry)throw new Error("Collection not found");
         if(imported&&imported.workspace!==workspace)throw new Error("Workspace changed. Choose the archive again.");
-        const bytes=imported?.bytes||await fetchCommunityArchive(entry,path.join(__dirname,"community"),controller.signal);
+        const bytes=imported?.bytes||await fetchCommunityArchive(entry,communityFiles(entry),controller.signal);
         if(store.root!==workspace)throw new Error("Workspace changed. Reopen Community.");
         const result=await installCommunity(workspace,a.rootId,bytes,a.expectedIndexDigest,controller.signal);store.onChange();return result;
       }finally{communityJobs.delete(a.requestId);}

@@ -65,6 +65,14 @@ Only GitHub release redirects to its release-asset host are followed. Included
 copies provide previews and offline first use when the network is unavailable;
 HTTP, checksum and validation failures remain visible.
 
+Starter styles and assets are not part of the app download. They appear in the Library with a
+cover, a size and a **Download** button, and are saved in the workspace's private packs.
+`node scripts/build-starters.mjs <packs> <output> https://base-url/` checks the six parts of each
+style, then writes the archives, covers and `catalogue.json`. It uploads nothing. Without a base URL
+the catalogue points at its own folder, and a development build can show it with
+`NAMI_LIBRARY_CATALOGUE=<output>/catalogue.json`. Packaged apps ignore that setting.
+See [Make your own style](make-your-own-style.md).
+
 The public repository separates `examples/` from `packs/` for future polished
 launch collections. Adding a pack folder does not automatically list it in the
 app: its catalogue metadata and pinned artifact must also be reviewed and added.

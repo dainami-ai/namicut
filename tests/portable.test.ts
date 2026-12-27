@@ -59,6 +59,7 @@ import "./compositor-alpha.test";
 import "./timeline-look.test";
 import "./effects.test";
 import "./looks.test";
+import "./starter-packs.test";
 
 import { ConnectionActivity, clientLabel } from "../apps/desktop/agent-access";
 import test from "node:test";
