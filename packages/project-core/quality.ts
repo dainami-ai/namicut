@@ -63,7 +63,7 @@ export function timelineReview(p:Project, w:WindowUs) {
     if(candidates.length){
       const duplicate=sound.find(v=>candidates.some(b=>b.id===v.assetId) && v.start<endOf(c) && endOf(v)>c.start);
       if(duplicate) note("doubleVoice",at,"Original and processed voice overlap. Check for doubling.",c.id,duplicate.id);
-      else note("originalActive",at,"Original audio is active. Compare available treatments before applying one.",c.id,...candidates.slice(0,4).map(b=>b.id));
+      else if (!c.denoise?.enabled) note("originalActive",at,"Original audio is active. Compare available treatments before applying one.",c.id,...candidates.slice(0,4).map(b=>b.id));
     }
     if(a.processed?.stem==="voice" && c.linkId){
       const pic=clips.find(v=>v.linkId===c.linkId && v.assetId===a.processed?.sourceId);

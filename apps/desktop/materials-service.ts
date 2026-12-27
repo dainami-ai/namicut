@@ -171,7 +171,7 @@ export class MaterialsService {
   async view(projectId: string): Promise<MaterialsView> {
     const view = await this.d.viewFor(projectId);
     const p = view.project!, m = await this.listed(view);
-    const used = new Set(p.clips.map((c) => c.assetId));
+    const used = new Set(p.clips.flatMap(c => [c.assetId, c.denoise?.voiceId]));
     const items: MaterialView[] = [];
     for (const entry of m.materials) {
       const asset = MaterialsService.resolve(p, entry);
@@ -473,7 +473,7 @@ export class MaterialsService {
   /** Film, Materials (used or not, who added them) and how many app files are left unlisted: what agents see. */
   async summary(view: ProjectStore) {
     const p = view.project!, m = await this.listed(view);
-    const buckets = classifyMedia(p, m), used = new Set(p.clips.map((c) => c.assetId));
+    const buckets = classifyMedia(p, m), used = new Set(p.clips.flatMap(c => [c.assetId, c.denoise?.voiceId]));
     const film = p.assets.filter((a) => buckets.get(a.id)?.bucket === "film").map((a) => ({ assetId: a.id, name: a.name, kind: a.kind, used: used.has(a.id) }));
     const materials = m.materials.flatMap((entry) => {
       const a = MaterialsService.resolve(p, entry);

@@ -26,6 +26,7 @@ export async function planSnapshot(
     (c) => c.start < range.end && c.start + c.duration > range.start,
   );
   const used = new Set(clips.map((c) => c.assetId));
+  for (const c of clips) if (c.denoise?.enabled) used.add(c.denoise.voiceId);
   for (const m of p.motions) if (clips.some(c => c.motionId === m.id))
     for (const ref of footageOf(p, m)) used.add(ref.assetId);
   const scan = (v: unknown) => {

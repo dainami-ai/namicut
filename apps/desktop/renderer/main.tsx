@@ -90,8 +90,12 @@ import {
   timelineToolShortcut,
 } from "../../../packages/project-core/layout-presets";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import "./sound-pane.css";
+import { denoisePercent } from "../../../packages/project-core/sound";
+import { SoundPane, Speaker, NoiseIcon, useSoundJob } from "./sound-pane";
 import { createRoot } from "react-dom/client";
 import {
+  captionGaps, captionSize,
   Project,
   Clip,
   Command,
@@ -715,7 +719,7 @@ function App() {
     return () => clearTimeout(t);
   }, [p?.id, pointerClips.join(","), words.join(","), reviewNotes.join(","), state.mcpEnabled]);
   const timelineWordsByClip = useMemo(() => p ? timelineWordIndex(p) : new Map<string, TimelineWord[]>(), [p]);
-  const attachedAudio = useMemo(() => p ? recordingAudio(p) : { byPicture: new Map<string,Clip>(), folded: new Set<string>() }, [p]);
+  const attachedAudio = useMemo(() => p ? recordingAudio(p) : { byPicture: new Map<string,Clip>(), owner: new Map<string,string>(), folded: new Set<string>() }, [p]);
   const takeNames = useMemo(() => new Map(p?.takes.map(t => [t.id,p.scenes?.find(s => s.id === t.sceneId)?.name]) ?? []), [p]);
   const timelineRows = useMemo(() => new Map(p?.tracks.map(t => [t.id, packTimelineRows(p.clips.filter(c => c.trackId === t.id && !attachedAudio.folded.has(c.id)))]) ?? []), [p, attachedAudio]);
   // Ripple trim drag (main footage or its linked audio): later clips, graphics, captions and layouts slide live while the
@@ -1159,8 +1163,9 @@ function App() {
   // Screen/camera are placed by Layout; Clip opens on the first tab that does something for this clip.
   const layoutPlaced = !!clip && !motion && !clip.freePlacement && (clip.trackId === "video" || clip.trackId === "camera");
   const clipLayers = clip && p ? layerChoices(clip, lanesFrontToBack(p), p.assets.find(a => a.id === clip.assetId)?.kind) : null;
-  const clipHasSound = !!clip && !!p && clipSettings(clip, p.assets, p.motions).sound;
-  useEffect(() => { setClipPane(motion || clip?.adjust || clip?.effects?.length || clip?.masks?.length ? "design" : clipIsVisual && !layoutPlaced ? "position" : "timing"); }, [clip?.id]);
+  const audioTarget = clip && (attachedAudio.byPicture.get(clip.id) ?? clip);
+  const clipHasSound = !!audioTarget && !!p && clipSettings(audioTarget, p.assets, p.motions).sound;
+  useEffect(() => { if (clipPane === "sound" && clipHasSound) return; setClipPane(motion || clip?.adjust || clip?.effects?.length || clip?.masks?.length ? "design" : clipIsVisual && !layoutPlaced ? "position" : "timing"); }, [clip?.id, clipHasSound]);
   // Right-click › Speed… / Transition…: Clip opens on Timing, scrolled so the section is fully in view (8 px under the
   // header), with a short soft highlight and the keyboard in the speed box / the In choice.
   const [clipJump, setClipJump] = useState<{ id: string; section: "speed" | "transitions" | "audio"; n: number; ready?: boolean } | null>(null);
@@ -1169,19 +1174,24 @@ function App() {
   };
   useEffect(() => {
     if (!clipJump || clip?.id !== clipJump.id || right !== "properties") return;
+    if (clipJump.section === "audio") {
+      openPanel("properties"); setClipPane("sound"); setClipJump(null);
+      requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.sd [aria-label="Volume percent"]')?.focus());
+      return;
+    }
     // First pass: pick Timing after the clip's default tab is chosen (same commit, so this one wins).
     if (!clipJump.ready || clipPane !== "timing") { setClipPane("timing"); setClipJump({ ...clipJump, ready: true }); return; }
     const jump = clipJump; setClipJump(null);
     requestAnimationFrame(() => {
       const body = document.querySelector<HTMLElement>("aside.inspector .pc-body");
-      const sec = body?.querySelector<HTMLElement>(`.pc-sec[aria-label="${jump.section === "speed" ? "Speed" : jump.section === "audio" ? "Audio" : "Transitions"}"]`);
+      const sec = body?.querySelector<HTMLElement>(`.pc-sec[aria-label="${jump.section === "speed" ? "Speed" : "Transitions"}"]`);
       if (!body || !sec) return;
       body.scrollTop += sec.getBoundingClientRect().top - body.getBoundingClientRect().top - 8;
       sec.classList.remove("pc-flash"); void sec.offsetWidth; sec.classList.add("pc-flash");
       window.setTimeout(() => sec.classList.remove("pc-flash"), 1400);
       const target = jump.section === "speed"
         ? sec.querySelector<HTMLElement>('input.pc-box[aria-label="Speed value"]')
-        : jump.section === "audio" ? sec.querySelector<HTMLElement>('input[aria-label="Volume value"]') : sec.querySelector<HTMLElement>('[role="group"][aria-label="In"] button[aria-pressed="true"]');
+        : sec.querySelector<HTMLElement>('[role="group"][aria-label="In"] button[aria-pressed="true"]');
       target?.focus({ preventScroll: true });
       // The value is selected, so typing replaces it (the box's own select can lose to the click that opened it).
       if (target instanceof HTMLInputElement) window.setTimeout(() => { if (document.activeElement === target) target.select(); }, 60);
@@ -1252,6 +1262,20 @@ function App() {
   }
   const edit = (command: Command) =>
     send("edit", { command, revision: stateRef.current.project?.revision });
+  const soundJob = useSoundJob(p?.id, send);
+  const soundOpen = clipPane === "sound" && clipHasSound && right === "properties" &&
+    (narrow ? drawer : layout.side) && expanded !== "viewer" && expanded !== "transcript";
+  const captionsOn = !!p?.captions?.length && p.captionsEnabled !== false;
+  const captionSources = useMemo(() => p?.assets.filter(a => !transcription.excluded.includes(a.id)).map(a => a.id),
+    [p, transcription.excluded]);
+  const gaps = useMemo(() => captionsOn && p ? captionGaps(p, captionSources, timelineWordsByClip) : [], [p, captionsOn, captionSources, timelineWordsByClip]);
+  useEffect(() => {
+    if (!captionsOn && selectedCaption) setSelected("");
+  }, [captionsOn, selectedCaption]);
+  const addCaptions = (range: { start: number; end: number }) => p && edit({
+    type: "captions", wordsPerCaption: captionSize(p), mode: "fill", range,
+    assetIds: captionSources,
+  });
   /** The lane and time a dragged Materials card lands on: the lane under the pointer when the file fits it,
    * at the pointer's time, moved to the first free spot so it never covers a clip. */
   const materialLanding = (e: React.DragEvent<HTMLElement>, track: Project["tracks"][number], row: number) => {
@@ -2672,6 +2696,7 @@ function App() {
                       ["design", <Icon name="motion" size={16}/>, "Design", motion || clipIsPicture ? undefined : "Only for graphics"],
                       ["position", <Icon name="position" size={16}/>, "Position", !clipIsVisual ? "Audio has no picture" : layoutPlaced ? `Set in Layout (${shortcuts.label("2")})` : undefined],
                       ["timing", <Icon name="clock" size={16}/>, "Timing"],
+                      ...(clipHasSound ? [["sound", <Speaker off={false}/>, "Sound"] as [string, React.ReactNode, string]] : []),
                     ]} />
                     {!motion && !clipIsPicture && clipPane === "design" && <div className="pc-empty">Design is only for graphics. This clip has no design settings.</div>}
                     {clipIsPicture && p && (
@@ -2744,7 +2769,7 @@ function App() {
                     </label>
                     </Section>)}
                     </section>}
-                    <section className="clip-property-page" hidden={clipPane!=="timing"} aria-label="Timing and audio">
+                    <section className="clip-property-page" hidden={clipPane!=="timing"} aria-label="Timing">
                     {clipLayers && (
                       <label className="pc-row pc-field">
                         <span className="pc-l1"><span className="pc-label">Track</span></span>
@@ -2788,12 +2813,13 @@ function App() {
                     )}
                     </Section>
                     <ClipTransitions clip={clip} patch={(value) => edit({ type: "patch", id: clip.id, value })} />
-                    <Section title="Audio" reason={clipHasSound ? undefined : motion ? "Graphics have no sound." : "This clip has no sound."}>
-                    <NumberRow label="Volume" value={clip.volume} def={1} {...units.percent()} spec={{ min: 0, max: 2, step: 0.01 }}
-                      onCommit={(volume) => edit({ type: "patch", id: clip.id, value: { volume } })} />
-                    <ToggleRow label="Mute" checked={clip.muted} onChange={(muted) => edit({ type: "patch", id: clip.id, value: { muted } })} />
-                    </Section>
                     </section>
+                    {clipHasSound && audioTarget && p && clipPane === "sound" && <section className="clip-property-page" aria-label="Sound">
+                      <SoundPane key={audioTarget.id} project={p} clip={audioTarget} picked={multi.map(id => attachedAudio.byPicture.get(id)?.id ?? id)}
+                        edit={edit} job={soundJob} onGo={(c) => {
+                          setMulti([]); setSelected(attachedAudio.folded.has(c.id) ? attachedAudio.owner.get(c.id) ?? c.id : c.id); seek(c.start);
+                        }} />
+                    </section>}
                   </div>
                   </Panel>
                 ) : (
@@ -3015,13 +3041,6 @@ function App() {
                   <button className="tb-btn" disabled={!p || busy} onClick={() => edit({ type: "overlayTrack" })}>
                     <Icon name="plus" size={14} />Overlay
                   </button>
-                  <button
-                    className={"tb-btn " + (p?.captionsEnabled !== false ? "cc-enabled" : "")}
-                    disabled={!p?.captions?.length || busy}
-                    onClick={() => edit({ type: "captionsEnabled", enabled: p?.captionsEnabled === false })}
-                  >
-                    {p?.captionsEnabled === false ? "Show captions" : "Hide captions"}
-                  </button>
                 </div>
                 <i className="tb-sep" aria-hidden="true" />
                 <div className="tb-group">
@@ -3150,13 +3169,12 @@ function App() {
                   {markRange && <i className="ruler-range" aria-hidden="true" style={{left:144+seconds(markRange.start)*zoom,width:seconds(markRange.end-markRange.start)*zoom}}/>}
                   {review && p && <ReviewMarkers drafts={reviewDrafts} notes={p.reviews ?? []} zoom={zoom} onJump={reviewJump} />}
                 </div>
-                {!!p?.captions?.length && (
-                  <TimelineGroup id="captions" name="Captions" icon="text" zoom={zoom}
-                    items={p.captions.map(c => ({...c, name:c.text, kind:"caption"}))}
-                    collapsed={!!collapsedGroups.captions} onToggle={() => toggleGroup("captions")}
-                    onChoose={id => revealGroupedClip(id, "captions")}>
+                {captionsOn && p?.captions && (
                   <div className={"track track-captions" + (litTracks.has("captions") ? " lane-lit" : "")} data-lane="caption">
-                    <div className="track-label"><Icon name="text" size={14} /><span>Captions</span></div>
+                    <div className="track-label"><Icon name="text" size={14} /><span>Captions</span>
+                      <button aria-label="Turn captions off" data-tip="Turn captions off" onClick={(e) => { e.stopPropagation(); void edit({ type: "captionsEnabled", enabled: false }); }}>◉</button></div>
+                    {gaps.map((g) => <button key={g.start} type="button" disabled={busy} className="cap-gap" aria-label="Add captions here" data-tip="Add captions here"
+                      style={{ left: 144 + seconds(g.start) * zoom, width: seconds(g.end - g.start) * zoom }} onMouseDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); void addCaptions(g); }}><Icon name="plus" size={14} /></button>)}
                     {p.captions.filter(drawn).map((c) => (
                       <TimelineClip
                         projectId={p!.id}
@@ -3200,7 +3218,6 @@ function App() {
                       />
                     ))}
                   </div>
-                  </TimelineGroup>
                 )}
                 {(["visual", "audio"] as const).map(group => {
                   // Picture lanes front first (the top lane is the front layer); sound lanes in stored order.
@@ -3382,6 +3399,7 @@ function App() {
                             timelineWords={soundClip && showWordLine(laneSize, zoom) ? timelineWordsByClip.get(soundClip.id) : undefined}
                             soundClip={soundClip}
                             soundAsset={soundAsset}
+                            noise={soundOpen && soundClip ? denoisePercent(soundClip) : undefined}
                             displayName={asset?.takeId ? takeNames.get(asset.takeId) : undefined}
                             selectedWords={words}
                             onWordsSelect={(chosen, extend) => {
@@ -4136,6 +4154,7 @@ function TimelineClipBody({
   scrollLeft,
   viewportWidth,
   soundMuted,
+  noise,
   selected,
   pinned = false,
   chips = "",
@@ -4175,6 +4194,7 @@ function TimelineClipBody({
   scrollLeft?: number;
   viewportWidth?: number;
   soundMuted?: boolean;
+  noise?: number;
   selected: boolean;
   disabled: boolean;
   onContextMenu?: (e: React.MouseEvent) => void;
@@ -4373,6 +4393,7 @@ function TimelineClipBody({
           {block.text}
         </button>)}
       </div>}
+      {noise !== undefined && clipWidthPx > 54 && <div className={"nr-num" + (noise ? "" : " none")}><NoiseIcon size={12} />{noise ? noise + "%" : "Off"}</div>}
       {speed && <b className="clip-speed" aria-label={`Speed ${speed}`}>{speed}</b>}
       {sound || showFilm ? (audioOnly && <div className="clip-namebar" aria-hidden="true"><span>{name}</span></div>) : !tight && (
         <div className="clip-label">

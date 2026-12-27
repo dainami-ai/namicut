@@ -1,3 +1,4 @@
+import { soundSelection, type SoundChange, type SoundCommand } from "../../packages/project-core/sound";
 import { checkOperation } from "../../packages/project-core/operation-scope";
 import { audition, autoOptions, checkRender, measureAudio, type AutoOptions, type AutoPlan } from "./speech-trial";
 import { methods, type Method, type SpeechReport } from "../../packages/project-core/speech-quality";
@@ -15,7 +16,7 @@ type Action = Method | "auto";
 type Echo = {delayMs:number; gain:number};
 type Request = AutoOptions & { echo?:Echo; action: Action | "status" | "cancel"; jobId?: string; assetId?: string; revision?: number; humHz?: number; targetLufs?: number; reductionDb?: number };
 type Job = {
-  plan?:AutoPlan; report?:SpeechReport;
+  mix?: boolean; plan?:AutoPlan; report?:SpeechReport;
   id: string; projectId: string; assetId: string; action: Action; humHz: number; targetLufs?: number; reductionDb: number;
   echo?:Echo; detected?:Echo; gainDb?: number; inputLufs?: number; peakLimited?: boolean;
   state: "queued" | "running" | "ready" | "failed" | "cancelled";
@@ -77,8 +78,8 @@ async function execute(bin: string, args: string[], cwd: string, signal: AbortSi
 export function voicePlacement(p: Project, assetId: string, voiceId: string) {
   const active = (c: Project["clips"][number]) => !c.muted && c.volume > 0 && c.sourceStream !== "picture" &&
     !p.tracks.find(t => t.id === c.trackId)?.muted;
-  const clips = p.clips.filter(c => c.assetId === voiceId);
-  const originals = p.clips.filter(c => c.assetId === assetId && active(c));
+  const clips = p.clips.filter(c => c.assetId === voiceId || (c.denoise?.enabled && c.denoise.voiceId === voiceId));
+  const originals = p.clips.filter(c => c.assetId === assetId && !(c.denoise?.enabled && c.denoise.voiceId === voiceId) && active(c));
   const state = !p.assets.some(a => a.id === voiceId) ? "missing" :
     !clips.length ? "unplaced" : clips.some(active) ? "placed" : "muted";
   return { revision:p.revision, state, voiceClips:clips.length, unmutedOriginals:originals.length,
@@ -88,7 +89,7 @@ export function voicePlacement(p: Project, assetId: string, voiceId: string) {
       "Check sound across cuts. Confirm each intended take has the right voice and no duplicate audio." };
 }
 
-// One local worker. Only register derived assets here. Applying them is a separate revision-checked edit.
+// Advanced jobs register assets only. A requested mix commits the new asset and clip settings together.
 export class AudioProcessing {
   constructor(private slots = new MediaSlots()) {}
   private jobs = new Map<string, { job: Job; controller: AbortController; owner?: string }>();
@@ -104,7 +105,21 @@ export class AudioProcessing {
   }
   stop() { for (const entry of this.jobs.values()) entry.controller.abort(); }
 
-  async request(store: ProjectStore, req: Request, owner?: string) {
+  /** One user/agent operation. Commit the derived file and mix together so undo never leaves a half-applied edit. */
+  async mix(store: ProjectStore, req: SoundChange & { revision: number }, owner?: string, agent?: string) {
+    checkOperation();
+    const p = store.project;
+    if (!p || p.revision !== req.revision) throw Error("Read the current project revision first");
+    const { source } = soundSelection(p, req);
+    const change: SoundCommand = { type: "sound", clipIds: req.clipIds, denoise: req.denoise, volume: req.volume, agent };
+    if (!change.denoise) {
+      const saved = await store.commit(change, req.revision, { projectId: p.id, directory: store.directory });
+      return { state: "ready", revision: saved.revision };
+    }
+    return this.request(store, { action: "denoise", assetId: source.id, revision: req.revision }, owner, change);
+  }
+
+  async request(store: ProjectStore, req: Request, owner?: string, mix?: SoundCommand) {
     checkOperation();
     const p = store.project;
     if (!p) throw Error("Open a project first");
@@ -157,6 +172,11 @@ export class AudioProcessing {
       }));
       const current = store.project;
       if (!current || current.id !== p.id) throw Error("Open the original project again");
+      if (mix && present.every(Boolean)) {
+        checkOperation();
+        const saved = await store.commit({ ...mix, voiceId: voice.id }, p.revision, { projectId: p.id, directory: store.directory });
+        return { state: "ready", voiceId: voice.id, placement: voicePlacement(saved, asset.id, voice.id) };
+      }
       if (present.every(Boolean)) return {state:"ready", voiceId:voice.id, musicId:music?.id,
         placement:voicePlacement(current,asset.id,voice.id), report:voice.processed?.automatic?.report};
     }
@@ -166,12 +186,12 @@ export class AudioProcessing {
     if (store.project?.revision !== req.revision) throw Error("Project changed while checking audio");
     checkOperation();
     for (const {job, owner: caller} of this.jobs.values()) {
-      if (caller !== owner) continue;
+      if (caller !== owner || mix || job.mix) continue;
       if (job.projectId === p.id && job.assetId === asset.id && job.action === req.action && JSON.stringify(job.plan)===planKey && job.humHz === humHz &&
           job.reductionDb === reductionDb && job.targetLufs === targetLufs && JSON.stringify(job.echo)===echoKey &&
           (job.state === "queued" || job.state === "running")) return {...job};
     }
-    const job: Job = {id:randomUUID(), projectId:p.id, assetId:asset.id, action:req.action, plan, echo, humHz, targetLufs, reductionDb, state:"queued",stage:"waiting"};
+    const job: Job = {mix: mix ? true : undefined, id:randomUUID(), projectId:p.id, assetId:asset.id, action:req.action, plan, echo, humHz, targetLufs, reductionDb, state:"queued",stage:"waiting"};
     const controller = new AbortController();
     for (const [id, entry] of this.jobs) {
       if (this.jobs.size < 100) break;
@@ -179,14 +199,14 @@ export class AudioProcessing {
     }
     if (this.jobs.size >= 100) throw Error("Audio queue full");
     this.jobs.set(job.id,{job,controller,owner});
-    this.queue = this.queue.then(() => this.slots.run(() => this.run(store, asset, job, controller.signal, provider),controller.signal)).catch(e => {
+    this.queue = this.queue.then(() => this.slots.run(() => this.run(store, asset, job, controller.signal, provider, mix, p.revision),controller.signal)).catch(e => {
       job.state = controller.signal.aborted ? "cancelled" : "failed";
       if (job.state === "failed") job.error = owner ? "Audio processing failed during " + job.stage : String(e?.message || e);
     });
     return {...job};
   }
 
-  private async run(store: ProjectStore, asset: Asset, job: Job, signal: AbortSignal, provider?: string) {
+  private async run(store: ProjectStore, asset: Asset, job: Job, signal: AbortSignal, provider?: string, mix?: SoundCommand, revision?: number) {
     signal.throwIfAborted();
     checkOperation();
     job.state = "running";
@@ -287,6 +307,9 @@ export class AudioProcessing {
         }
         checkOperation();
         signal.throwIfAborted();
+        // Recording-only projects may have no imported media directory yet.
+        await fs.mkdir(path.join(directory, "media"), { recursive: true });
+        await verifySource();
         const made = await store.readMedia(file,{trusted:true,mode:"copy"});
         assets.push(made);
         if (!made.hasAudio || Math.abs(made.duration - asset.duration) > 22) throw Error("Audio duration mismatch");
@@ -299,7 +322,11 @@ export class AudioProcessing {
       signal.throwIfAborted();
       checkOperation();
       job.stage = "saving";
-      await store.commit({type:"import",assets,insert:false}, current.revision,{projectId:job.projectId,directory});
+      const context = { projectId: job.projectId, directory };
+      if (mix) {
+        if (revision !== current.revision) throw Error("The project changed during denoising. Check your selection and retry.");
+        await store.commit({ ...mix, voice: assets[0], voiceId: assets[0].id }, revision, context);
+      } else await store.commit({type:"import",assets,insert:false}, current.revision,context);
       job.voiceId = assets[0].id;
       job.musicId = assets[1]?.id;
       job.state = "ready";

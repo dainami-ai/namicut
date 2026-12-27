@@ -265,7 +265,7 @@ const USER_SUMMARIES: Record<string, string> = {
   gradeSave: "Saved a grade",
   gradeApply: "Applied a grade",
   gradeRemove: "Removed a grade",
-  audioApply: "Used processed voice",
+  sound: "Changed sound", audioApply: "Used processed voice",
   lookSave: "Saved a look",
   lookApply: "Applied a look",
 };
