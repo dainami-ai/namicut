@@ -1,4 +1,4 @@
-import { linkedClips, type Command, type Project } from "./index";
+import { duration, linkedClips, type Command, type Project } from "./index";
 
 export type TimelineGap = { start: number; end: number };
 
@@ -49,6 +49,11 @@ export function trackGaps(
     if (clip.start - cursor >= minGap) gaps.push({ start: cursor, end: clip.start });
     cursor = Math.max(cursor, clip.start + clip.duration);
   }
+  // Sound that outlasts every picture plays over an empty background.
+  const total = duration(project);
+  const covered = project.clips.some((c) => (c.motionId || project.tracks.find((t) => t.id === c.trackId)?.kind !== "audio") &&
+    c.start + c.duration > cursor);
+  if (!covered && total - cursor >= minGap) gaps.push({ start: cursor, end: total });
   return gaps;
 }
 

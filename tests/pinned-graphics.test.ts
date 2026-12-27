@@ -1,6 +1,6 @@
 import test from "node:test";
 import { TOOLS } from "../packages/mcp/tools";
-import { trimGesture, rippleSpan, rippleStart, rippleEnd, rippleGroupValue, rippleTails } from "../packages/project-core/gestures";
+import { trimGesture, rippleSpan, rippleStart, rippleEnd, rippleGroupValue, rippleTails, rippleLead } from "../packages/project-core/gestures";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -422,4 +422,27 @@ test("the live drag preview of a ripple trim puts every clip where the edit on r
   assert.equal(rippleEnd({ at: ticks(20), shift: ticks(3) }, ticks(20)), ticks(20));
   assert.equal(rippleEnd({ at: ticks(20), shift: ticks(3) }, ticks(25)), ticks(28));
   assert.equal(rippleStart({ at: ticks(18), shift: ticks(-2) }, ticks(19)), ticks(18), "inside the removed part: waits at its start");
+});
+
+test("a held left edge stays under the pointer with the clip before it still attached", () => {
+  const p = fixture(), A = clip(p, "A")!, B = clip(p, "B")!;
+  const drag = (c: typeof A, delta: number) => {
+    const span = rippleSpan(c, "left", trimGesture(c, "left", delta, ticks(30), true))!, lead = rippleLead(c, "left", span);
+    const shown = { ...c, ...rippleGroupValue(c, "left", span) };
+    return { edge: shown.start + lead, end: shown.start + shown.duration + lead,
+      before: rippleStart(span, A.start) + A.duration + lead, after: rippleStart(span, c.start + c.duration) + lead };
+  };
+  for (const delta of [ticks(1), ticks(-2)]) {
+    const v = drag(B, delta);
+    assert.equal(v.edge, B.start + delta, "the edge is under the pointer");
+    assert.equal(v.before, v.edge, "no gap before it");
+    assert.equal(v.end, B.start + B.duration, "the far end stays put");
+    assert.equal(v.after, v.end, "no gap after it");
+  }
+  // Nothing fits before 00:00: the first clip keeps its start and the rest makes room.
+  A.in = ticks(2);
+  const v = drag(A, ticks(-1));
+  assert.equal(v.edge, 0);
+  assert.equal(v.end, A.duration + ticks(1));
+  assert.equal(v.after, v.end);
 });

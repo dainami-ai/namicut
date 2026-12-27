@@ -19,6 +19,16 @@
 .editor-theme .timeline .track[data-lane="sound"] .timeline-clip { background: var(--timeline-sound); color: var(--timeline-sound-ink); }
 .editor-theme .timeline .track[data-lane="caption"] .timeline-clip { background: var(--timeline-caption); color: var(--timeline-caption-ink); }
 
+/* Captions sit side by side: no padding or rounding may widen a short one. */
+.editor-theme .timeline .track[data-lane="caption"] .timeline-clip { min-width: 0; padding: 0; overflow: hidden; }
+.editor-theme .timeline .track[data-lane="caption"] .timeline-clip.tight { border-radius: 2px; }
+
+/* A held left edge moves everything but the lane names (moveTimeline in main.tsx). */
+@property --trim-lead { syntax: "<length>"; inherits: true; initial-value: 0px; }
+.timeline-viewport.trim-lead :is(.track, .ruler, .group-overview, .group-scenes) > :not(.track-label),
+.timeline-viewport.trim-lead .timeline-content > .timeline-range,
+.timeline-viewport.trim-lead .timeline-playhead { translate: var(--trim-lead); }
+
 /* Match the icon and text columns of the lanes below. */
 .editor-theme .timeline .timeline-group-header button.timeline-group-toggle { justify-content: flex-start; padding-inline: 2px; }
 .editor-theme .timeline .timeline-group-toggle > svg { flex-basis: 14px; }

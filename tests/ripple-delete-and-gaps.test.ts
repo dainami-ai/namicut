@@ -166,3 +166,15 @@ test("trackGaps reports screen gaps on screen-only projects (no camera clips)", 
   assert.deepEqual(trackGaps(p, "video"), [{ start: ticks(3), end: ticks(5) }]);
   assert.deepEqual(findTrackGapAt(p, "video", ticks(4)), { start: ticks(3), end: ticks(5) });
 });
+
+test("sound that outlasts the last picture shows a gap that can be closed", () => {
+  const p = sampleProject();
+  p.clips = [
+    clip({ trackId: "camera", start: 0, duration: ticks(4) }),
+    clip({ trackId: "audio", assetId: "mic", start: 0, duration: ticks(5) }),
+  ];
+  assert.deepEqual(trackGaps(p, "camera"), [{ start: ticks(4), end: ticks(5) }]);
+  // Screen footage over that sound means nothing is empty.
+  p.clips.push(clip({ trackId: "video", assetId: "scr", start: ticks(4), duration: ticks(1) }));
+  assert.deepEqual(trackGaps(p, "camera"), []);
+});

@@ -119,7 +119,7 @@ import "./panel-controls.css";
 import "./editor-layout.css";
 import "./media-flow.css";
 import "./controls.css";
-import { trimGesture, rippleSpan, rippleStart, rippleEnd, rippleGroupValue, rippleTails, type RippleSpan } from "../../../packages/project-core/gestures";
+import { trimGesture, rippleSpan, rippleStart, rippleEnd, rippleGroupValue, rippleTails, rippleLead, type RippleSpan } from "../../../packages/project-core/gestures";
 import { viewerTime } from "../../../packages/project-core/frames";
 import { FrameSteps } from "./frame-steps";
 import { visualRunKeys } from "../../../packages/project-core/visual-runs";
@@ -359,9 +359,14 @@ function TimelineGroup({ id, name, icon, items, collapsed, zoom, onToggle, onCho
     <div id={`timeline-group-${id}`} hidden={collapsed}>{children}</div>
   </div>;
 }
-type RippleDrag = { ids: Set<string>; mode: string; span: RippleSpan } | null;
-function TrimPreview({ update, children }: {
+/** Below this a caption's text is unreadable, so only its block shows (the full text is on hover). */
+const CAPTION_TEXT_MIN_PX = 36;
+/** `lead` moves the whole timeline, so a held left edge stays under the pointer (see rippleLead). */
+type RippleDrag = { ids: Set<string>; mode: string; span: RippleSpan; lead: number } | null;
+function TrimPreview({ update, onLead, children }: {
   update: React.MutableRefObject<(v: RippleDrag) => void>;
+  /** Runs in the same frame as the drawn change. */
+  onLead: (lead: number) => void;
   children: (v: RippleDrag) => React.ReactNode;
 }) {
   const [drag, setDrag] = useState<RippleDrag>(null);
@@ -369,6 +374,7 @@ function TrimPreview({ update, children }: {
     update.current = setDrag;
     return () => { update.current = () => {}; };
   }, [update]);
+  React.useLayoutEffect(() => { onLead(drag?.lead ?? 0); }, [drag?.lead ?? 0]);
   return children(drag);
 }
 
@@ -725,13 +731,38 @@ function App() {
   // Pointer moves can come faster than frames: draw the latest one once per frame.
   const trimFrame = useRef(0), trimNext = useRef<RippleDrag>(null);
   useEffect(() => () => cancelAnimationFrame(trimFrame.current), []);
-  function trimDrag(c: Clip, mode: string, delta: number | null) {
+  const trimLanded = useRef(false);
+  function trimDrag(c: Clip, mode: string, delta: number | null, landed = false) {
     const span = delta === null || !p ? null : rippleSpan(c, mode, trimGesture(c, mode, delta, clipSourceDuration(c), true));
     const last = trimNext.current;
     if (span && last && last.mode === mode && last.span.at === span.at && last.span.shift === span.shift) return;
-    trimNext.current = span && p ? { ids: new Set(linkedClips(p, c).map((v) => v.id)), mode, span } : null;
+    trimLanded.current = landed;
+    trimNext.current = span && p ? { ids: new Set(linkedClips(p, c).map((v) => v.id)), mode, span, lead: rippleLead(c, mode, span) } : null;
     if (!trimNext.current) { cancelAnimationFrame(trimFrame.current); trimFrame.current = 0; rippleUpdate.current(null); return; }
     if (!trimFrame.current) trimFrame.current = requestAnimationFrame(() => { trimFrame.current = 0; rippleUpdate.current(trimNext.current); });
+  }
+  const leadPx = useRef(0), leadBack = useRef<Animation | null>(null);
+  /** Move the timeline under a held left edge. On release the scroll takes over, so nothing jumps; what it cannot take
+   * (the start of the video is already in view) glides back. */
+  function moveTimeline(lead: number) {
+    const el = timelineViewport.current;
+    if (!el) return;
+    leadBack.current?.cancel(); leadBack.current = null;
+    const px = seconds(lead) * timelineView.current.zoom;
+    el.classList.toggle("trim-lead", !!px);
+    el.style.setProperty("--trim-lead", `${px}px`);
+    let rest = px ? 0 : leadPx.current;
+    leadPx.current = px;
+    if (!rest) return;
+    if (trimLanded.current) {
+      const before = timelineView.current.scrollLeft;
+      scrollTimeline(Math.max(0, before - rest));
+      rest -= before - timelineView.current.scrollLeft;
+    }
+    if (Math.abs(rest) < 1) return;
+    el.classList.add("trim-lead");
+    const back = leadBack.current = el.animate([{ "--trim-lead": `${rest}px` }, { "--trim-lead": "0px" }] as Keyframe[], { duration: 140, easing: "ease-out" });
+    back.onfinish = () => { if (leadBack.current === back) { leadBack.current = null; el.classList.remove("trim-lead"); } };
   }
   const total = p ? duration(p) : 0;
   // An open mark (I pressed, O not yet) ends at the playhead; a closed one never follows it.
@@ -3025,7 +3056,13 @@ function App() {
                 </div>
               </div>
             </div>
-            <TrimPreview update={rippleUpdate}>{rippleDrag => {
+            <TrimPreview update={rippleUpdate} onLead={moveTimeline}>{rippleDrag => {
+              // Draw what the moved timeline brings into view on either side.
+              const lead = seconds(rippleDrag?.lead ?? 0) * zoom;
+              const drawnFrom = Math.max(0, timelineScrollLeft - Math.max(0, lead));
+              const drawnWidth = timelineViewportWidth + SCROLL_RENDER_STEP + Math.abs(lead);
+              const ticksShown = lead && p
+                ? visibleRulerTicks({ zoom, scrollLeft: drawnFrom, viewportWidth: drawnWidth, timelineWidth, fps: p.canvas.fps || 30 }) : rulerTicks;
               const rippleTailCuts = rippleDrag && p ? rippleTails(p.clips, rippleDrag.span) : null;
               const rippleShift = (c: { id: string; start: number }) =>
                 rippleDrag && !rippleDrag.ids.has(c.id) ? rippleStart(rippleDrag.span, c.start) - c.start : 0;
@@ -3058,13 +3095,13 @@ function App() {
                   }
                 >
                   <span className="track-label">TRACKS</span>
-                  {rulerTicks.frames.map((t) => (
+                  {ticksShown.frames.map((t) => (
                     <i className="tick-frame" key={t.key} style={{ left: t.left }} aria-hidden="true" />
                   ))}
-                  {rulerTicks.minor.map((t) => (
+                  {ticksShown.minor.map((t) => (
                     <i className="tick-minor" key={t.key} style={{ left: t.left }} aria-hidden="true" />
                   ))}
-                  {rulerTicks.major.map((t) => (
+                  {ticksShown.major.map((t) => (
                     <span className="tick" key={t.key} style={{ left: t.left }}>
                       {t.label}
                     </span>
@@ -3079,7 +3116,7 @@ function App() {
                     collapsed={!!collapsedGroups.captions} onToggle={() => toggleGroup("captions")}
                     onChoose={id => revealGroupedClip(id, "captions")}>
                   <div className={"track track-captions" + (litTracks.has("captions") ? " lane-lit" : "")} data-lane="caption">
-                    <div className="track-label">CC Captions</div>
+                    <div className="track-label"><Icon name="text" size={14} /><span>Captions</span></div>
                     {p.captions.map((c) => (
                       <TimelineClip
                         key={c.id}
@@ -3321,13 +3358,13 @@ function App() {
                             asset={p?.assets.find((a) => a.id === c.assetId)}
                             sourceDuration={clipSourceDuration(c)}
                             ripple={rippleIds.has(c.id)}
-                            onTrimDrag={(mode, d) => trimDrag(c, mode, d)}
+                            onTrimDrag={(mode, d, landed) => trimDrag(c, mode, d, landed)}
                             shift={rippleShift(c)}
                             rippleEdit={rippleDrag?.ids.has(c.id) ? rippleGroupValue(c, rippleDrag.mode, rippleDrag.span)
                               : rippleTailCuts?.has(c.id) ? { duration: rippleTailCuts.get(c.id) } : undefined}
                             zoom={zoom}
-                            scrollLeft={timelineScrollLeft}
-                            viewportWidth={timelineViewportWidth + SCROLL_RENDER_STEP}
+                            scrollLeft={drawnFrom}
+                            viewportWidth={drawnWidth}
                             soundMuted={p?.tracks.find(t => t.id === soundClip?.trackId)?.muted}
                             selected={
                               c.id === selected ||
@@ -4024,7 +4061,7 @@ function TimelineClip(props: Parameters<typeof TimelineClipBody>[0]) {
     onSelect:(add?:boolean)=>latest.current.onSelect(add),
     onSeek:(t:number)=>latest.current.onSeek(t),
     onPatch:(v:Partial<Clip>)=>latest.current.onPatch(v),
-    onTrimDrag:(mode:string,d:number|null)=>latest.current.onTrimDrag?.(mode,d),
+    onTrimDrag:(mode:string,d:number|null,landed?:boolean)=>latest.current.onTrimDrag?.(mode,d,landed),
   }),[]);
   return <StableTimelineClip {...props} {...handlers}/>;
 }
@@ -4062,7 +4099,7 @@ function TimelineClipBody({
   chips?: string;
   /** Main footage (or linked to it): trimming an edge ripples, and the app shows later items sliding while dragging. */
   ripple?: boolean;
-  onTrimDrag?: (mode: string, delta: number | null) => void;
+  onTrimDrag?: (mode: string, delta: number | null, landed?: boolean) => void;
   /** Ripple drag in progress elsewhere: this item slides by `shift`, or (dragged group, layouts) takes `rippleEdit`. */
   shift?: number;
   rippleEdit?: Partial<Clip>;
@@ -4172,7 +4209,7 @@ function TimelineClipBody({
         ...(kind === "move" && target ? { trackId: target } : {}),
       });
       // Keep the slid preview until the edit lands (it sets the new project first), so nothing jumps back.
-      if (rippling) Promise.resolve(done).finally(() => onTrimDrag?.(kind, null));
+      if (rippling) Promise.resolve(done).then((r) => onTrimDrag?.(kind, null, !!r), () => onTrimDrag?.(kind, null));
     }
     cleanup.current = cancel;
     window.addEventListener("mousemove", move, true);
@@ -4189,11 +4226,18 @@ function TimelineClipBody({
   // Words stay on their footage while an edge is trimmed: offset the strip by the source the edge took or gave.
   const wordShift = -(preview.in - clip.in) / (clip.speed ?? 1);
   const clipLeftPx = seconds(startTime) * zoom;
-  const clipWidthPx = Math.max(8, seconds(len) * zoom);
+  // Captions follow each other closely: draw their real width, or short ones cover the next.
+  const caption = clip.trackId === "captions";
+  const clipWidthPx = caption ? Math.max(1, seconds(len) * zoom - 1) : Math.max(8, seconds(len) * zoom);
+  const tight = caption && clipWidthPx < CAPTION_TEXT_MIN_PX;
   const sound = soundClip && soundAsset;
   const showFilm = asset && asset.kind !== "audio" && clip.sourceStream !== "audio";
   const name = displayName || clip.name;
-  const audioStart = soundClip ? soundClip.in + Math.round((preview.start - soundClip.start) * (soundClip.speed ?? 1)) : 0;
+  // Linked sound is trimmed with its picture, so its wave follows the held edge too.
+  const heardClip = soundClip && soundClip.id !== clip.id && rippleEdit
+    ? { ...soundClip, in: Math.max(0, soundClip.in - Math.round(wordShift * (soundClip.speed ?? 1))), duration: soundClip.duration + preview.duration - clip.duration }
+    : soundClip;
+  const audioStart = heardClip ? heardClip.in + Math.round((preview.start - heardClip.start) * (heardClip.speed ?? 1)) : 0;
   const waveStart = soundClip?.id === clip.id ? preview.in : audioStart;
   const showWordZone = wordBlocks.length > 0;
   const speed = speedBadge(clip.speed);
@@ -4201,7 +4245,7 @@ function TimelineClipBody({
   const audioOnly = asset?.kind === "audio" || clip.sourceStream === "audio";
   return (
     <div
-      className={`timeline-clip ${sound || showFilm ? "source-clip" : ""} ${sound && showFilm ? "with-waveform" : ""} ${showWordZone ? "has-word-strip" : ""} ${sound && audioOnly ? "has-namebar" : ""} ${selected ? "selected" : ""} ${clip.trackId === "captions" ? "caption-clip" : clip.motionId ? "motion-clip" : (asset?.kind === "audio" || clip.sourceStream === "audio") ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}${chips}`}
+      className={`timeline-clip ${sound || showFilm ? "source-clip" : ""} ${sound && showFilm ? "with-waveform" : ""} ${showWordZone ? "has-word-strip" : ""} ${sound && audioOnly ? "has-namebar" : ""} ${selected ? "selected" : ""} ${tight ? "tight" : ""} ${caption ? "caption-clip" : clip.motionId ? "motion-clip" : (asset?.kind === "audio" || clip.sourceStream === "audio") ? "audio-clip" : clip.trackId === "camera" ? "camera-clip" : ""}${chips}`}
       style={{
         left: 144 + clipLeftPx,
         width: clipWidthPx,
@@ -4242,13 +4286,13 @@ function TimelineClipBody({
           style={{ left: seconds(hoverCut - clip.start) * zoom }}
         />
       )}
-      <span className="trim left" onMouseDown={(e) => start(e, "left")} />
+      {!tight && <span className="trim left" onMouseDown={(e) => start(e, "left")} />}
       {showFilm && <ClipFilmstrip asset={asset} width={clipWidthPx} offset={(scrollLeft ?? 0) - clipLeftPx} viewport={viewportWidth ?? 1440} start={preview.in} zoom={zoom} rate={clip.speed ?? 1}/>}
       {sound && soundClip && (
         <Waveform
           key={JSON.stringify([sound.id,sound.path,sound.linked?.hash])}
           assetId={sound.id}
-          audio={soundClip.id === clip.id ? preview : soundClip}
+          audio={soundClip.id === clip.id ? preview : heardClip!}
           muted={!!soundMuted || !!soundClip.muted || soundClip.volume === 0}
           start={waveStart}
           duration={Math.round(len * (soundClip.speed ?? 1))}
@@ -4271,7 +4315,7 @@ function TimelineClipBody({
         </button>)}
       </div>}
       {speed && <b className="clip-speed" aria-label={`Speed ${speed}`}>{speed}</b>}
-      {sound || showFilm ? (audioOnly && <div className="clip-namebar" aria-hidden="true"><span>{name}</span></div>) : (
+      {sound || showFilm ? (audioOnly && <div className="clip-namebar" aria-hidden="true"><span>{name}</span></div>) : !tight && (
         <div className="clip-label">
           {pinned && <span className="clip-pin" title="Pinned to the words under its start"><Icon name="pin" size={12} /></span>}
           <span className="clip-text">{clip.name}</span>
@@ -4286,7 +4330,7 @@ function TimelineClipBody({
       {clip.needsSync?.filter((n) => n.at > 0 && n.at < len).map((n) => (
         <i key={`${n.cutId}-${n.at}`} className="clip-cut-mark" aria-hidden="true" style={{ left: seconds(n.at) * zoom }} />
       ))}
-      <span className="trim right" onMouseDown={(e) => start(e, "right")} />
+      {!tight && <span className="trim right" onMouseDown={(e) => start(e, "right")} />}
     </div>
   );
 }
