@@ -68,8 +68,8 @@
 .connect-tile small { color: var(--gray-23); font-size: 13px; }
 .connect-tile [data-status="Connected"] { --signal: var(--success); }
 .connect-tile [data-status="Ready"] { --signal: var(--info); }
-.connect-tile :is([data-status="Awaiting approval"], [data-status="Open or restart"]) { --signal: var(--orange); }
-.connect-tile :is([data-status="Connected"], [data-status="Ready"], [data-status="Awaiting approval"], [data-status="Open or restart"]) {
+.connect-tile :is([data-status="Awaiting approval"], [data-status="Needs attention"]) { --signal: var(--orange); }
+.connect-tile :is([data-status="Connected"], [data-status="Ready"], [data-status="Awaiting approval"], [data-status="Needs attention"]) {
   display: inline-flex; flex: none; align-items: center; gap: 9px; color: var(--gray-28);
   &::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--signal); box-shadow: 0 0 0 3px color-mix(in srgb,var(--signal) 12%,transparent); }
 }
@@ -385,7 +385,7 @@
 .permission-picker label { display: flex; gap: 10px; align-items: center; min-height: 34px; padding: 0 10px; cursor: pointer; }
 .permission-picker input { width: 15px; height: 15px; margin: 0; flex: none; accent-color: var(--accent); }
 .permission-picker span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.permission-projects { max-height: min(220px, 28vh); overflow: auto; padding: 4px 0; background: var(--color-bg); border-radius: 8px; }
+.permission-projects { max-height: min(112px, 16vh); overflow: auto; padding: 4px 0; background: var(--color-bg); border-radius: 8px; }
 .permission-new { display: flex; gap: 8px; }
 .permission-new input { flex: 1; min-width: 0; height: 33px; padding: 0 10px; border: 1px solid var(--color-border-strong); border-radius: 8px; background: var(--color-field); color: inherit; }
 .permission-projects label:hover { background: var(--color-hover); }
@@ -399,3 +399,21 @@
 .connect-tile .connection-label [data-status="Setup outdated"],
 .connect-tile .connection-label [data-status="Setup conflict"] { color: var(--orange); }
 .connect-agents .connect-tile .agents-row button.permission-role { min-width: 122px; min-height: 32px; }
+
+.connect-agents .agent-options {
+  position: fixed; inset: auto; margin: 0; padding: 5px; width: 208px;
+  max-height: min(220px, 46vh); overflow: auto; color: var(--color-text);
+  background: var(--color-raised); border: 1px solid var(--color-border-strong);
+  border-radius: 12px; box-shadow: 0 8px 32px var(--black-a73);
+}
+.connect-agents .agent-options:popover-open { display: grid; }
+.connect-agents .agent-options button {
+  display: flex; gap: 10px; align-items: center; justify-content: flex-start;
+  background: transparent; border: none; height: 34px; padding: 0 10px; color: inherit;
+}
+.connect-agents .agent-options button:hover { background: var(--color-hover); }
+.connect-agents .agent-options .danger { color: var(--accent); }
+.connect-agents .agent-options button:not(.danger) + .danger { margin-top: 5px; border-top: 1px solid var(--color-border); }
+.connect-agents button.session-count { font-size: 11px; padding: 0 6px; margin-left: 6px; height: 20px; border-radius: 6px; }
+.session-description { display: grid; gap: 3px; min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.session-description small { color: var(--color-text-2); }
