@@ -1,6 +1,6 @@
-import { watchFile, unwatchFile } from "node:fs";
+import { watch, type FSWatcher } from "node:fs";
 import { pairFile, validSlot } from "./paired";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
@@ -35,10 +35,39 @@ const setup = process.env.NAMICUT_SETUP_ID;
 const slot = desktop ? "desktop" : setup === "desktop" || setup === "cli" ? "" : setup;
 if (validSlot(slot)) {
   const file = pairFile(connectionFile, slot);
-  const changed = () => { void server.sendToolListChanged().catch(() => {}); };
+  // Watch directories because approvals are atomically replaced. Keep a slow
+  // fallback for missing session directories and hosts that drop file events.
   const watched = [file, connectionFile, file + ".tools"];
-  for (const name of watched) watchFile(name, { persistent: false, interval: 1500 }, changed);
-  server.onclose = () => { for (const name of watched) unwatchFile(name, changed); };
+  const directories = new Map<string, FSWatcher>();
+  let revision = "", closed = false, scanning = false, pending = false;
+  const scan = async () => {
+    if (closed) return;
+    if (scanning) { pending = true; return; }
+    scanning = true;
+    for (const dir of new Set(watched.map(name => path.dirname(name)))) {
+      if (directories.has(dir)) continue;
+      try {
+        const listener = watch(dir, {persistent:false}, (_, name) => {
+          if (!name || watched.includes(path.join(dir, name)) || path.join(dir, name) === path.dirname(file)) void scan();
+        });
+        listener.on("error", () => { listener.close(); directories.delete(dir); });
+        directories.set(dir, listener);
+      } catch { /* The first approval may create the directory. */ }
+    }
+    const next = (await Promise.all(watched.map(name => stat(name, {bigint:true})
+      .then(s => s.ino + ":" + s.mtimeNs, () => "-")))).join("|");
+    if (revision && next !== revision && !closed) void server.sendToolListChanged().catch(() => {});
+    revision = next;
+    scanning = false;
+    if (pending) { pending = false; void scan(); }
+  };
+  void scan();
+  const fallback = setInterval(scan, 1500).unref();
+  server.onclose = () => {
+    closed = true;
+    clearInterval(fallback);
+    for (const listener of directories.values()) listener.close();
+  };
 }
 server.setRequestHandler(ListToolsRequestSchema, async () => {
   let restricted = false;
@@ -99,6 +128,7 @@ async function exportAndWait(args: any) {
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
 }
+let lastTarget: string | undefined;
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   try {
     const args = request.params.arguments || {};
@@ -106,6 +136,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       request.params.name === "editor_export"
         ? await exportAndWait(args)
         : await call(request.params.name, args);
+    const target = request.params.name === "editor_open" || request.params.name === "editor_create"
+      ? value.project?.id : args.projectId;
+    if (validSlot(slot) && typeof target === "string" && target !== lastTarget) {
+      lastTarget = target;
+      void server.sendToolListChanged().catch(() => {});
+    }
     if (value.image) {
       const {image,...metadata} = value;
       return {content:[{type:"text",text:JSON.stringify(metadata)},image]};
@@ -120,7 +156,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     return {
       isError: true,
       structuredContent: problem,
-      content: [{ type: "text", text: problem.error + " " + problem.recovery }],
+      content: [{ type: "text", text: problem.guided ? problem.error : problem.error + " " + problem.recovery }],
     };
   }
 });

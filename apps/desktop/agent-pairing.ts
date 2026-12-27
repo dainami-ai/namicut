@@ -74,13 +74,16 @@ export async function migrate(connection: string, workspace: string) {
 export class Pairings {
   readonly grants: AgentGrants;
   readonly links: AgentLinks;
+  // Stable only for this running bridge. A repaired credential for the same
+  // approval must keep its session pins, stop state and helper membership.
+  readonly sessionScope = randomUUID();
   readonly enrollment = randomBytes(32).toString("hex");
   readonly pending = new Map<string, Request>();
   private active = new Map<string, string>();
   private closed = false;
   private changing = false;
   constructor(readonly connection: string, readonly workspace: string, private saved: Approval[],
-              private readonly onRevoke?: (id: string, projectId?: string) => void, notify = () => {}) {
+              private readonly onRevoke?: (id: string, projectId?: string, keepPin?: boolean) => void, notify = () => {}) {
     this.links = new AgentLinks(connection,workspace,notify);
     this.grants = new AgentGrants(workspace, id => this.lookup(id));
   }
@@ -241,7 +244,7 @@ export class Pairings {
         this.saved = rows;
         this.links.projectChanged(next, projectId);
         if (projectRole(row, projectId) && projectRole(row, projectId) !== projectRole(next, projectId))
-          this.onRevoke?.(id, projectId);
+          this.onRevoke?.(id, projectId, !!projectRole(next, projectId));
       });
     } catch {
       this.reconcile();
@@ -250,6 +253,32 @@ export class Pairings {
     // Signal this setup even on platforms where a read-only credential
     // handle cannot change timestamps. Never rewrite or recreate its key.
     await atomic(pairFile(this.connection, row.slot) + ".tools", randomUUID()).catch(() => {});
+  }
+  // Owner action only. Keep a working credential, the approval identity,
+  // project exceptions and receipts. Never grant by display name.
+  async reconnect(id: string, slot: string) {
+    const row = this.reconcile().find(r => r.id === id && r.slot === slot);
+    if (!row || this.closed || this.changing) throw invalid();
+    this.changing = true;
+    try {
+      const target = pairFile(this.connection, slot);
+      let valid = false;
+      try {
+        const stat = await fs.lstat(target);
+        if (stat.isFile() && stat.size < 4096) {
+          const saved = JSON.parse(await fs.readFile(target, "utf8"));
+          valid = saved.epoch === this.enrollment &&
+            this.active.get(this.grants.authenticate("Bearer " + saved.token).id) === slot;
+        }
+      } catch { /* A missing or invalid local session needs a fresh credential. */ }
+      if (this.closed || !this.reconcile().includes(row)) throw invalid();
+      if (!valid) {
+        this.revoke(slot);
+        await this.provision(row);
+      }
+      await atomic(target + ".tools", randomUUID());
+      if (this.closed || !this.reconcile().includes(row)) throw invalid();
+    } finally { this.changing = false; }
   }
   async change(id: string, choice?: Pick<Approval, "role" | "projects"> & AccessOptions) {
     if (this.closed || this.changing) throw invalid();

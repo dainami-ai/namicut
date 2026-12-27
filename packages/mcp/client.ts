@@ -35,7 +35,7 @@ export async function callEditor(
     if (u.protocol !== "http:" || u.hostname !== "127.0.0.1" || u.username || u.password)
       throw new ToolFailure("denied", "Connection must be local");
     if (c.enrollment) {
-      if (!validSlot(slot)) throw new ToolFailure("denied", "Reconnect this app in NamiCut using a new setup.");
+      if (!validSlot(slot)) throw new ToolFailure("denied", "This connector has no valid setup ID. Choose Reconnect in NamiCut → Agent connections, then restart the agent. For manual setup, replace the old entry using Add agent.");
       let paired;
       try { paired = JSON.parse(await readFile(pairFile(connectionFile, slot), "utf8")); } catch {}
       if (paired?.epoch !== c.enrollment || typeof paired?.token !== "string") {
@@ -44,7 +44,7 @@ export async function callEditor(
           headers: { authorization: "Bearer " + c.enrollment, "content-type": "application/json" },
           body: JSON.stringify({ name: "agent_pair", slot, client: headers["x-namicut-client"] }),
         }).catch(() => {});
-        throw new ToolFailure("denied", "Approve this app in NamiCut → Agent connections, then try again.");
+        throw new ToolFailure("denied", "In NamiCut → Agent connections, check the workspace and choose Review access for this setup. If already approved, use Refresh tools.");
       }
       c.token = paired.token;
     }
@@ -72,7 +72,7 @@ export async function callEditor(
     // Only refresh a safe read against a new bridge. A write needs a fresh target check.
     if (readOnly && response.status === 401 && attempt === 0) continue;
     if (response.status === 401 || response.status === 403)
-      throw new ToolFailure("denied", "NamiCut rejected this connection. Turn agent access off and on again in NamiCut.");
+      throw new ToolFailure("denied", "NamiCut rejected this connection. Check the workspace in Agent connections. Use Refresh tools on the approved setup or Reconnect if outdated.");
     let value;
     try { value = await response.json(); }
     catch { throw readOnly ? new ToolFailure("offline", NOT_RUNNING) : unknown(); }

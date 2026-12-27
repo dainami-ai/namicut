@@ -191,7 +191,7 @@ NamiCut does not ask for their login. Keep NamiCut open.
   activity. Client names and setup labels are diagnostic and confer no access.
   Restarting NamiCut clears activity and preserves setup. **Configured** means
   an older setup has no tracking label. Add one under Options → Track activity
-  if desired. Use Repair for a moved app. Review custom entries manually.
+  if desired. Use Reconnect for a moved app. Review custom entries manually.
 - Stop session ends that session. Remove setup removes a managed entry.
   In shared mode running clients may continue until Agent access is turned off.
   In per-app mode removal revokes that setup before modifying its configuration.
@@ -203,11 +203,17 @@ NamiCut does not ask for their login. Keep NamiCut open.
 ### Connection permissions
 
 New workspaces start with agent access off. In **Agent connections**, use
-**Set access** on managed setups before launch. Verify manual requests in
+**Give access** on managed setups before launch. Verify manual requests in
 **Review access**. **Allow new projects** is independent of existing selection.
 **Share with agents** sets a direct role or exclusion on one project.
 Stored roles viewer, editor and full display as Viewer, Timeline only and
 Editor respectively. Existing grants keep their capabilities.
+Refresh tools targets one approval in the active workspace. It signals a tool
+list change, keeping a valid session credential. An explicitly requested
+refresh can replace a lost session credential only for that saved approval.
+OpenCode setup accepts strict JSON in a lone .jsonc file. Commented files or
+competing profiles need manual setup. Codex setup skips a supported multiline
+script argument in an unrelated table. Ambiguous forms require manual setup.
 
 Project overrides and creation choices use version 3 of the local approval
 file. Older builds cannot read it. Keep the restricted-mode marker, even on

@@ -189,6 +189,11 @@ test("known hosts are detected without launching clients or offering the regular
     await mkdir(folder, { recursive: true });
     await writeFile(path.join(folder, "manifest.json"), "{}");
     assert.ok((await normal())[0].installedExtension);
+    await writeFile(path.join(folder, "manifest.json"), JSON.stringify({name:"namicut",version:"0.9.1"}));
+    assert.equal((await normal())[0].needsExtensionUpdate,true);
+    assert.equal((await agentDirectory(deps, icon, options))[0].needsExtensionUpdate,false);
+    await writeFile(path.join(folder, "manifest.json"), JSON.stringify({name:"namicut",version:"0.10.0"}));
+    assert.equal((await normal())[0].needsExtensionUpdate,false);
     await rm(folder, { recursive: true });
     assert.equal((await normal())[0].installedExtension, false);
     await mkdir(path.join(home, "Programs", "Cursor"), { recursive: true });
@@ -395,6 +400,52 @@ test("inline and dotted TOML servers never reach the add or remove command", asy
       assert.deepEqual(calls, []);
     }
   }
+});
+
+test("Codex can reconnect a pre-pairing entry beside an unrelated multiline command", async t => {
+  const { home, deps, calls } = await fakeMac(["codex"]);
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const file = path.join(home, ".codex/config.toml");
+  await mkdir(path.dirname(file));
+  const script = '[other]\nargs = ["-c", """\n[mcp_servers.namicut]\ncommand = "example"\n"""]\n';
+  const older = manualSetup("Codex", c).text;
+  const next = { ...c, env: { ...c.env, NAMICUT_SETUP_ID: "31743c49-585a-488b-a344-620ba06571f7" } };
+  await writeFile(file, older + "\n" + script);
+  const row = (await listApps(deps, c))[1];
+  assert.equal(row.problem, undefined);
+  assert.ok(row.connected && !row.setupId);
+  await connectApp("codex", deps, next, row.revision);
+  assert.equal(await readFile(file, "utf8"), manualSetup("Codex", next).text + "\n" + script);
+  assert.equal((await listApps(deps, c))[1].setupId, next.env.NAMICUT_SETUP_ID);
+  for (const ambiguous of [script.split('"""]')[0], script.replace('"""]', '""" trailing'), '[mcp_servers.namicut]\ncommand = """\nabc\n"""']) {
+    await writeFile(file, ambiguous);
+    assert.ok((await listApps(deps, c))[1].problem);
+    await assert.rejects(connectApp("codex", deps, next), /unchanged/);
+    assert.equal(await readFile(file, "utf8"), ambiguous);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test("OpenCode edits its lone strict JSON .jsonc file in place and rejects ambiguous settings", async t => {
+  const { home, deps } = await fakeMac(["opencode"]);
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const file = path.join(home, ".config/opencode/opencode.jsonc");
+  await mkdir(path.dirname(file), { recursive: true });
+  const original = '{"$schema":"https://example.org/schema"}';
+  await writeFile(file, original);
+  const row = async () => (await listApps(deps, c)).find(a => a.id === "opencode")!;
+  const initial = await row();
+  assert.equal(initial.problem, undefined);
+  assert.match(initial.file, /jsonc$/);
+  await connectApp("opencode", deps, c, initial.revision);
+  assert.ok((await row()).connected);
+  await disconnectApp("opencode", deps, c, (await row()).revision);
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { ...JSON.parse(original), mcp: {} });
+  await assert.rejects(readFile(file.slice(0, -1)), /ENOENT/);
+  await writeFile(file, "// custom\n" + original);
+  assert.ok((await row()).problem);
+  await assert.rejects(connectApp("opencode", deps, c), /unchanged/);
+  assert.equal(await readFile(file, "utf8"), "// custom\n" + original);
 });
 
 test("a relocated Windows installation needs its paired resource and the same profile", async t => {

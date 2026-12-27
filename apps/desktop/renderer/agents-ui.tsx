@@ -1,4 +1,4 @@
-import { canCreate, roles, type AgentRole, type AccessOptions } from "../../../packages/mcp/roles";
+import { canCreate, projectRole, roles, type AgentRole, type AccessOptions } from "../../../packages/mcp/roles";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import "./agents.css";
@@ -410,6 +410,9 @@ export function AgentBar({
 }
 
 const connectionIcons = {
+  info: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v5M12 7v.5",
+  refresh: "M20 10a8 8 0 1 0-1 7M20 4v6h-6",
+  trash: "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
   viewer: "M2 12Q12 -4 22 12Q12 28 2 12Z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
   editor: "M4 16 17 3 Q18 2 20 4 T21 7 L8 20 3 21Z M15 5 19 9",
   full: "M7 3h10q4 0 4 4v10q0 4-4 4H7q-4 0-4-4V7q0-4 4-4z M10 8l6 4-6 4z",
@@ -433,6 +436,7 @@ export function useConnections(listen: boolean, workspace = "") {
   const [apps, setApps] = useState<Connection[]>([]);
   const [permissions, setPermissions] = useState<Permission[] | null>();
   const [handoffs, setHandoffs] = useState<SetupHint[]>([]);
+  const [loadError, setLoadError] = useState(false);
   const [reload, setReload] = useState(0);
   useEffect(() => {
     if (!listen) return;
@@ -440,7 +444,9 @@ export function useConnections(listen: boolean, workspace = "") {
     const refresh = async () => {
       const id = ++request;
       const rows = await window.nami.call("agentApps", { progress: true }).catch(() => null);
-      if (rows && !disposed && id === request) {
+      if (disposed || id !== request) return;
+      setLoadError(!rows);
+      if (rows) {
         setApps([...rows.managed, ...rows.manual]);
         setHandoffs(rows.handoffs);
         setPermissions(rows.restricted ? [...rows.pending, ...rows.approvals] : null);
@@ -456,36 +462,67 @@ export function useConnections(listen: boolean, workspace = "") {
     const timer = setInterval(refresh, 30000);
     return () => { disposed = true; clearTimeout(update); off(); window.removeEventListener("focus", refresh); clearInterval(timer); };
   }, [listen, reload, workspace]);
-  return { apps, handoffs, permissions, refresh: () => setReload(x => x + 1) };
+  return { apps, handoffs, permissions, loadError, refresh: () => setReload(x => x + 1) };
+}
+
+function AgentOptions({name, children}: {name:string; children:React.ReactNode}) {
+  const popup = useRef<HTMLDivElement>(null);
+  const id = React.useId();
+  return <>
+    <button className="connect-more" aria-label={"Options for " + name} popoverTarget={id}
+      onClick={e => {
+        const menu = popup.current!;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const below = innerHeight - rect.bottom >= 228;
+        menu.style.right = Math.max(8, innerWidth - rect.right) + "px";
+        menu.style.top = below ? rect.bottom + 4 + "px" : "auto";
+        menu.style.bottom = below ? "auto" : innerHeight - rect.top + 4 + "px";
+      }}>•••</button>
+    <div className="agent-options" popover="auto" id={id} ref={popup}
+      onClick={e => { if ((e.target as Element).closest("button")) popup.current?.hidePopover(); }}
+      onKeyDown={e => e.stopPropagation()}>{children}</div>
+  </>;
 }
 
 type Sheet =
+  | { action:"Active sessions" | "Connection details"; key:string; name:string }
   | { action: "Limit agent access" }
   | { action: "Permissions" | "Revoke access"; permission: Permission }
   | { action: "Add agent" | "Find an agent" | "Advanced" | "Side by side" | "Enable access" | "Connect via MCP" }
-  | { action: "Connect" | "Repair" | "Track activity" | "Remove setup"; app: AgentApp }
+  | { action: "Connect" | "Reconnect" | "Track activity" | "Remove setup"; app: AgentApp }
   | { action: "Open installer" | "Manual setup" | "Practice profile"; host: AgentHost }
   | { action: "MCP setup"; text: string; file: string; config: Connector; host?: AgentHost };
 
-function statusFor(a: Connection, enabled: boolean) {
-  if (!enabled) return "Paused";
-  if (!a.manual && a.problem) return "Check settings";
-  if (!a.manual && a.outdated) return "Needs repair";
-  if (!a.manual && !a.tracked) return "Configured";
-  if (a.live) return "Connected";
-  if (a.lastUsed) return "Last used " + ago(a.lastUsed);
-  if (!a.manual && a.restart) return "Open or restart";
-  return "Ready";
+function approvalStatus(p: Permission, project?: string) {
+  if (!p.role || !p.projects) return "Waiting for approval";
+  const access = { ...p, role:p.role, projects:p.projects };
+  const role = project ? projectRole(access, project) : p.role;
+  const state = p.live ? "Connected" : "Ready";
+  if (!role) return state + " · Video not shared";
+  if (p.projects !== "workspace" && !p.rules?.some(r => r.role !== "none") &&
+      !p.projects.some(id => projectRole(access, id))) {
+    return state + (canCreate(access) ? " · New projects only" : " · No projects");
+  }
+  return state + " · " + roleLabels[role];
 }
 
-export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initialProject }: {
+function ConnectionLabel({ name, status, reference, children }: { children?:React.ReactNode; name:string; status:string; reference?:string }) {
+  const signal = status.split(" · ")[0];
+  return <div className="connection-label">
+    <strong title={name}>{name}{children}{reference && <span className="permission-id">{reference}</span>}</strong>
+    <small role="status" data-status={signal} title={status}>{status}</small>
+  </div>;
+}
+
+export function ConnectAgents({ agents, enabled, workspace, send, chooseWorkspace, initialProject }: {
+  agents:AgentRow[];
   initialProject?: string;
   enabled: boolean;
   workspace: string;
   send: Send;
   chooseWorkspace: () => void;
 }) {
-  const { apps, handoffs, permissions, refresh } = useConnections(true, workspace);
+  const { apps, handoffs, permissions, loadError, refresh } = useConnections(true, workspace);
   const [projects, setProjects] = useState<{id:string; name:string}[]>([]);
   const [search, setSearch] = useState("");
   const [allowCreate, setAllowCreate] = useState(false);
@@ -518,29 +555,35 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
   const add = useRef<HTMLButtonElement>(null);
   const label = workspace?.split(/[/\\]/).pop() || workspace;
   const managed = apps.filter((a): a is AgentApp => !a.manual);
+  const unavailable = working || loadError || permissions === undefined;
   const installed = managed.filter(a => a.installed && !a.connected && !a.problem && a.available);
-  const visible = apps.filter(a => a.manual ? !restricted : a.connected || a.problem);
+  const visible = apps.filter(a => a.manual ? !restricted : a.connected || a.problem || (a.installed && a.available));
   const nativeIcon = (name: string) => hosts.find(h => h.name === name)?.icon;
   const pending = handoffs.filter(h => !hosts.some(host => host.name === h.name && host.installedExtension));
   const availableHosts = hosts.filter(h => !h.installedExtension && !pending.some(p => p.name === h.name) &&
     ![...visible, ...installed].some(a => a.name === h.name));
   const installedDesktop = hosts.find(h => h.installedExtension && !visible.some(a => a.name === h.name));
+  const upgrade = restricted && installedDesktop?.needsExtensionUpdate ? installedDesktop : undefined;
+  const updateButton = upgrade && <button className="permission-role" disabled={working || !enabled || loadError}
+    onClick={() => open({action:"Open installer", host:upgrade})}>Update extension</button>;
   const host = sheet && "host" in sheet ? sheet.host : undefined;
   const target = sheet && "app" in sheet ? sheet.app : undefined;
   const configured = managed.filter(a => a.connected && a.id !== target?.id).map(a => a.name);
   const action = sheet?.action;
   const reference = (slot: string) => setupReference(slot, permissions ?? []);
-  const identify = (p: Permission) => (!p.role && !p.managed) || permissions?.some(other => other.id !== p.id && other.name === p.name);
+  const otherSetup = (p: Permission) => managed.some(a => !!a.pairSlot && a.name === p.name && a.pairSlot !== p.slot);
+  const identify = (p: Permission) => otherSetup(p) || (!p.role && !p.managed) || permissions?.some(other => other.id !== p.id && other.name === p.name);
   const permission = sheet && "permission" in sheet ? sheet.permission : undefined;
   const prepare = async (row: Permission) => {
     const available = await window.nami.call("agentPermissions", { action: "projects", workspace });
     setProjects(available);
-    setRole(row.role || (row.managed ? "full" : "viewer"));
-    setAllowCreate(row.role && row.projects ? canCreate({ ...row, role: row.role, projects: row.projects }) : !!row.managed && !initialProject);
+    const verified = !!row.managed;
+    setRole(row.role || (verified ? "full" : "viewer"));
+    setAllowCreate(row.role && row.projects ? canCreate({ ...row, role: row.role, projects: row.projects }) : verified && !initialProject);
     setSearch(""); anchor.current = "";
     setOptions({ library: row.library, posting: row.posting, folder: row.folder });
     setNewName("");
-    setExpanded(!row.role && !initialProject && available.length > 0 && available.length < 6);
+    setExpanded(true);
     setAll(row.projects === "workspace");
     setSelected(Array.isArray(row.projects) ? row.projects.filter(id => available.some((p: any) => p.id === id))
       : !row.role && initialProject && available.some((p:any) => p.id === initialProject) ? [initialProject] : []);
@@ -556,8 +599,8 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
       id: permission?.id, slot: permission?.slot, managed: permission?.managed, revision: permission?.revision,
       version: permission?.policyVersion, requestOnly, createProjects: role === "full" && allowCreate, projects: all ? "workspace" : selected, role, ...(role === "full" ? options : {}) });
     open();
-    if (action==="approve" && permission?.name==="Claude Desktop") {
-      notify("Permissions saved. If tools are missing, turn the NamiCut extension off and on in Claude Desktop.");
+    if (action === "approve" && permission && !permission.role) {
+      notify(permission.name + " is ready. Ask it to list your NamiCut projects.");
     } else notify(action === "switch" ? "Shared access ended" : action === "approve" ? "Permissions saved" : "Access removed");
   });
   const remove = action === "Remove setup";
@@ -578,11 +621,34 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
   }, [action === "Add agent", waitingForClaude]);
   const open = (next?: Sheet) => { notify(""); setRetry(undefined); setCheck(""); setError(""); setSheet(next); };
   const close = () => { if (!working) open(); };
-  const permissionActions = (p: Permission) => <>
-    {p.role && !identify(p) && reference(p.slot) && <span>Setup {reference(p.slot)}</span>}
-    <button disabled={working || !enabled} onClick={() => choose(p)}>{p.role ? "Manage access" : "Review access"}</button>
-    {p.role && <button disabled={working || !enabled} onClick={() => open({ action: "Revoke access", permission: p })}>Revoke access</button>}
-  </>;
+  const reconnect = (p: Permission) => void run(async () => {
+    await window.nami.call("agentPermissions", { action:"reconnect", workspace, enabled, confirm:true, id:p.id, slot:p.slot });
+    setDetails("");
+    notify("Refresh requested. If tools are missing, start a new session in " + p.name + ".");
+  });
+  const info = sheet && "key" in sheet ? sheet : undefined;
+  const current = visible.find(a => a.id === info?.key);
+  const policy = current ? assigned(current) : permissions?.find(p => p.id === info?.key);
+  const sessions = policy?.sessions ?? current?.sessions ?? [];
+  function controls(name:string, key:string, p?:Permission, a?:Connection) {
+    const ids = p?.sessions ?? a?.sessions ?? [];
+    const view = () => open({action:"Active sessions", key, name});
+    return <AgentOptions name={name}>
+      {!!ids.length && <button onClick={view}>{mark("pair")}View sessions</button>}
+      {p?.role && !otherSetup(p) && <button disabled={unavailable || !enabled} onClick={() => reconnect(p)}>{mark("refresh")}Refresh tools</button>}
+      <button onClick={() => open({action:"Connection details", key, name})}>{mark("info")}Connection details</button>
+      {p?.slot === "desktop" && upgrade && <button disabled={working || !enabled} onClick={() => choose(p)}>{mark("settings")}Manage access</button>}
+      {a && !a.manual && !restricted && a.connected && a.available && !a.tracked && !a.outdated &&
+        <button disabled={working} onClick={() => open({action:"Track activity",app:a})}>{mark("link")}Track activity</button>}
+      {p?.role && <button className="danger" disabled={working || !enabled} onClick={() => open({ action:"Revoke access", permission:p })}>{mark("lock")}Revoke access</button>}
+      {a && !a.manual && a.connected && !a.problem && a.available &&
+        <button className="danger" disabled={working} onClick={() => open({action:"Remove setup", app:a})}>{mark("trash")}Remove setup</button>}
+    </AgentOptions>;
+  }
+  function badge(name:string, key:string, ids?:string[]) {
+    return ids && ids.length > 1 && <button className="session-count"
+      onClick={() => open({action:"Active sessions", key, name})}>{ids.length} sessions</button>;
+  }
   const showing = !!sheet;
   useLayoutEffect(() => {
     const node = dialog.current;
@@ -619,7 +685,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
           if (managed?.pairSlot) return prepare(managedChoice(managed));
         }
       } else if (install) {
-        await send("agentInstall", { workspace, enabled, installer: host?.installer });
+        await send("agentInstall", { workspace, enabled, installer: host?.installer, update: host?.needsExtensionUpdate });
       } else {
         if (!enabled) await send("mcp", { enabled: true, workspace });
         if (action === "Connect via MCP" || action === "Manual setup") {
@@ -655,6 +721,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
   </div>;
   const config = sheet?.action === "MCP setup" ? sheet.config : undefined;
   const title = permission ? (action === "Revoke access" ? "Revoke access for " + permission.name + "?" : permission.name) : target ? (remove ? "Remove setup for " : action === "Track activity" ? "Track activity for " : action + " ") + target.name + "?"
+    : install && host?.needsExtensionUpdate ? "Update the NamiCut extension?"
     : install ? "Connect " + host?.name + "?"
     : practice ? "Claude Desktop"
     : action === "Manual setup" ? "Set up " + host?.name
@@ -673,41 +740,33 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
     <div className="connect-agents">
       <div className="connect-access">
         {mark("shield")}
-        <div><strong>Agent access</strong><small title={label}>{workspace ? restricted ? "Per-app permissions" : "All projects in this workspace" : "Choose a workspace first"}</small></div>
+        <div><strong>Agent access</strong><small title={workspace}>{workspace ? restricted ? label : label + " · All projects" : "Choose a workspace first"}</small></div>
         <button className={`connect-toggle ${enabled ? "on" : ""}`} role="switch" aria-checked={enabled}
           aria-label="Agent access" disabled={!workspace || working}
           onClick={() => enabled ? void run(async () => { await send("mcp", { enabled: false, workspace }); }) : open({ action: "Enable access" })} />
       </div>
       {workspace && permissions === null && <button className="permission-switch" disabled={working} onClick={() => open({ action:"Limit agent access" })}>
         Limit access by app {mark("next")}</button>}
-      {permissions?.length === 0 && enabled && !managed.some(a => a.pairSlot) && <p className="connect-foot">Ask an agent to list your projects, then approve it here.</p>}
+      {loadError && <div className="connect-details" role="alert">Couldn’t load access.<button onClick={refresh}>Retry</button></div>}
       {permissions?.filter(p => !visible.some(a => assigned(a)?.id === p.id)).map(p =>
         <div className="connect-tile" key={p.id}><div className="agents-row">
-          <AgentLogo name={p.name} native={nativeIcon(p.name)}/><strong>{p.name}
-            {identify(p) && reference(p.slot) && <span className="permission-id">{reference(p.slot)}</span>}</strong>
-          {p.live ? <small data-status="Connected">Connected</small> : !enabled && <small>Paused</small>}
-          <button className="permission-role" disabled={working || !enabled} onClick={() => choose(p)}>
-            {p.role ? roleLabels[p.role] : "Review access"}</button>
-          <button className="connect-more" aria-label={`Options for ${p.name}`} aria-expanded={details === p.id}
-            onClick={() => setDetails(details === p.id ? "" : p.id)}>•••</button>
+          <AgentLogo name={p.name} native={nativeIcon(p.name)}/>
+          <ConnectionLabel name={p.name} reference={identify(p) ? reference(p.slot) : undefined}
+            status={!enabled ? "Paused" : p.slot === "desktop" && upgrade ? "Update required" : otherSetup(p) && !p.live ? "Different setup" : approvalStatus(p, initialProject)}>{badge(p.name,p.id,p.sessions)}</ConnectionLabel>
+          {p.slot === "desktop" && upgrade ? updateButton :
+            <button className="permission-role" disabled={unavailable || !enabled} onClick={() => choose(p)}>
+              {p.role ? "Manage access" : "Review access"}</button>}
+          {controls(p.name,p.id,p)}
         </div>
-        {details === p.id && <div className="connect-details">
-          {permissionActions(p)}
-          {p.sessions?.length === 1 && <button disabled={working} onClick={() => void run(async () => {
-            await send("agentStop", { id: p.sessions![0] });
-          })}>Stop session</button>}
-        </div>}
         </div>)}
       {pending.filter(h => !permissions?.some(p => p.name === h.name)).map(h => {
         const app = hosts.find(row => row.name === h.name);
-        const status = !enabled ? "Paused" : h.step === "ready" ? "Ready" : "Awaiting approval";
+        const status = !enabled ? "Paused" : h.step === "ready" ? "Awaiting first call" : "Awaiting approval";
         return <div className="connect-tile" key={h.id} data-handoff={h.name}>
           <div className="agents-row">
             <AgentLogo name={h.name} native={app?.icon} />
-            <strong title={h.name}>{h.name}</strong>
-            <small role="status" data-status={status}>{status}</small>
-            <button className="connect-more" aria-label={`Options for ${h.name}`} aria-expanded={details === h.id}
-              onClick={() => setDetails(details === h.id ? "" : h.id)}>•••</button>
+            <ConnectionLabel name={h.name} status={status}/>
+            <button className="permission-role" aria-expanded={details === h.id} onClick={() => setDetails(details === h.id ? "" : h.id)}>Finish setup</button>
           </div>
           {details === h.id && <div className="connect-details">
             {enabled && <span>{h.step === "ready" ? "Ask " + h.name + " to list your NamiCut projects." :
@@ -722,51 +781,39 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
         </div>;
       })}
       {installedDesktop && !permissions?.some(p => p.slot === "desktop") && <div className="connect-tile"><div className="agents-row">
-        <AgentLogo name={installedDesktop.name} native={installedDesktop.icon}/><strong>{installedDesktop.name}</strong>
-        <small title="Manage the extension in Claude Desktop">{enabled ? "Installed" : "Paused"}</small>
-      </div></div>}
+        <AgentLogo name={installedDesktop.name} native={installedDesktop.icon}/>
+        <ConnectionLabel name={installedDesktop.name} status={!enabled ? "Paused" : upgrade ? "Update required" : "Extension installed"}/>
+        {updateButton || <button className="permission-role" disabled={!enabled} aria-expanded={details === "desktop"}
+          onClick={() => setDetails(details === "desktop" ? "" : "desktop")}>Finish setup</button>}
+      </div>{!upgrade && details === "desktop" && <div className="connect-details">
+        <span>Enable NamiCut in Claude Desktop, then ask it to list your projects. Review access here when it appears.</span>
+        <button onClick={refresh}>Check again</button>
+      </div>}</div>}
       {visible.map(a => {
         const grant = assigned(a);
-        const canSet = restricted && enabled && !grant && !a.manual && a.available && a.pairSlot;
-        const status = canSet ? "" : restricted && enabled && !grant && !a.manual && !a.outdated && !a.problem ? "No access"
-          : grant && enabled ? (grant.live ? "Connected" : grant.role ? "Ready" : "") : statusFor(a, enabled);
+        const needsSetup = !a.manual && !a.connected && !a.problem;
+        const needsHelp = !a.manual && (!!a.problem || (!a.available && !grant));
+        const repair = !a.manual && !needsHelp && a.connected && (a.outdated || (restricted && !a.tracked));
+        const status = !enabled ? "Paused" : needsHelp || repair ? "Needs attention" : needsSetup ? "Not connected"
+          : grant ? approvalStatus(grant, initialProject)
+          : restricted ? "Not approved" : a.live ? "Connected" : a.lastUsed ? "Last used " + ago(a.lastUsed) : "Configured";
         const namesakes = visible.filter(row => row.name === a.name && !!row.manual === !!a.manual);
         const name = namesakes.length > 1 ? a.name + " " + (namesakes.indexOf(a) + 1) : a.name;
-        const repair = !a.manual && a.available && !a.problem && a.outdated;
         return <div className="connect-tile" key={a.id} data-agent={a.manual ? "manual" : a.id}>
           <div className="agents-row">
             <AgentLogo name={a.name} native={nativeIcon(a.name)} />
-            <strong title={name}>{name}{grant && identify(grant) && reference(grant.slot) && <span className="permission-id">{reference(grant.slot)}</span>}{a.manual && managed.some(m => m.connected && m.name === a.name) ? " · Session" : ""}</strong>
-            <small role="status" data-status={status} title={
-              status === "Configured" ? "Existing setup. Optional activity tracking is available in Options." :
-              status === "Open or restart" ? "Open " + a.name + " or restart it if already running." :
-              status === "Ready" ? "Set up. Use NamiCut in your agent to connect." :
-              status === "Connected" ? "Active session with a successful NamiCut tool call" : undefined}>{status}</small>
-            {canSet && !a.manual && <button className="permission-role" disabled={working} onClick={() => choose(managedChoice(a))}>Set access</button>}
-            {grant && <button className="permission-role" disabled={working || !enabled} onClick={() => choose(grant)}>
-              {grant.role ? roleLabels[grant.role] : "Review access"}</button>}
-            {repair && <button disabled={working} onClick={() => open({action: "Repair", app: a})}>Repair</button>}
-            <button className="connect-more" aria-label={`Options for ${name}`} aria-expanded={details === a.id}
-              onClick={() => setDetails(details === a.id ? "" : a.id)}>•••</button>
+            <ConnectionLabel name={name} status={status} reference={grant && identify(grant) ? reference(grant.slot) : undefined}>{badge(name,a.id,grant?.sessions ?? a.sessions)}</ConnectionLabel>
+            {needsHelp ? <button className="permission-role" disabled={working} onClick={() => open({action:"Connection details",key:a.id,name})}>Resolve</button>
+            : needsSetup || repair ? <button className="permission-role" disabled={unavailable || !workspace}
+                onClick={() => open({action:repair ? "Reconnect" : "Connect", app:a})}>{repair ? "Reconnect" : "Connect"}</button>
+            : grant ? <button className="permission-role" disabled={unavailable || !enabled}
+                onClick={() => choose(!grant.role && !a.manual && a.pairSlot && a.available
+                  ? { ...managedChoice(a), id:grant.id } : grant)}>
+                {grant.role ? "Manage access" : "Review access"}</button>
+            : !a.manual && restricted && a.pairSlot && <button className="permission-role" disabled={unavailable || !enabled}
+                onClick={() => choose(managedChoice(a))}>Give access</button>}
+            {controls(name,a.id,grant,a)}
           </div>
-          {details === a.id && <div className="connect-details">
-            {grant && permissionActions(grant)}
-            {(status === "Open or restart" || status === "Ready" || status === "No access") &&
-              <span>Ask {a.name} to list your NamiCut projects.</span>}
-            {a.manual ? <span>{a.name === "Claude Desktop" ? "Manage this connection in Claude Desktop." : "Manage this connection in your agent’s MCP settings."}</span> :
-              a.problem ? <>
-                <span>{a.problem}</span>
-                {(a.id === "opencode" || a.id === "muse") &&
-                  <button onClick={() => open({ action: "Manual setup", host: { name: a.name } })}>Advanced setup</button>}
-              </> : (!a.available ? "Command unavailable. Check the app’s MCP settings." :
-                <>
-                  {!a.tracked && !a.outdated && <button disabled={working} onClick={() => open({action:restricted?"Repair":"Track activity",app:a})}>{restricted?"Reconnect":"Track activity"}</button>}
-                  <button disabled={working} onClick={() => open({action: "Remove setup", app: a})}>Remove setup</button>
-                </>)}
-            {a.sessions.map((id, i) => <button key={id} disabled={working} onClick={() => void run(async () => {
-              await send("agentStop", {id});
-            })}>Stop session{a.sessions.length > 1 ? " " + (i + 1) : ""}</button>)}
-          </div>}
         </div>;
       })}
       <button className="connect-add" ref={add} disabled={working} onClick={() => workspace ? open({action:"Add agent"}) : chooseWorkspace()}>
@@ -792,7 +839,30 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
           {restricted && config?.env.NAMICUT_SETUP_ID && <span className="permission-id">Setup {reference(config.env.NAMICUT_SETUP_ID)}</span>}
         </div>
           <button className="connect-more" aria-label="Close" disabled={working} onClick={close}>{mark("close")}</button></header>
-        {action === "Limit agent access" ? <>
+        {info ? <>
+          <strong>{info.name}</strong>
+          {info.action === "Active sessions" ? <>
+            {!sessions.length && <p>No active sessions</p>}
+            {sessions.map((id,i) => {
+              const row = agents.find(r => r.id === id);
+              return <div className="agents-row" key={id}>{mark("pair")}
+                <div className="session-description"><strong>{row?.label || info.name + " " + (i+1)}</strong>
+                  <small>{row ? [row.host,row.projectName,stateLine(row)].filter(Boolean).join(" · ") : "Connected"}</small></div>
+                <button disabled={working} onClick={() => void run(async () => { await send("agentStop",{id}); })}>Stop</button>
+              </div>;
+            })}
+          </> : <>
+            {policy && reference(policy.slot) && <small className="permission-id">Setup {reference(policy.slot)}</small>}
+            <p>{(current && !current.manual && current.problem) || (current && !current.manual && !current.available ? "Command unavailable. Check the app’s MCP settings." :
+              policy?.role && !policy.live ? "Ask " + info.name + " to list your NamiCut projects. If tools are missing, start a new session there." :
+              current && !current.manual && !current.connected ? "Connect to choose access in " + label + "." :
+              "Workspace · " + label)}</p>
+            {(current && !current.manual && current.problem) && <div className="connect-actions">
+              <button onClick={() => open({action:"Manual setup",host:{name:current.name}})}>Advanced setup</button>
+              <button onClick={() => { refresh(); close(); }}>Check again</button>
+            </div>}
+          </>}
+        </> : action === "Limit agent access" ? <>
           <p>This ends shared access to <strong>{label}</strong>. Each app will need your approval to reconnect. Older connectors may need a new setup.</p>
           {visible.map(a => <div className="agents-row" key={a.id}><AgentLogo name={a.name}/><strong>{a.name}</strong><small>Reconnect</small></div>)}
           <p>This mode supports viewing, editing and agent teams. You can’t switch back to shared access.</p>
@@ -804,11 +874,11 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
             <button className="primary" disabled={working} onClick={() => change("revoke")}>Revoke access</button></div>
         </> : permission ? <>
           <div className="permission-picker">
-            <strong>Projects</strong>
-            <button className="permission-scope" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            <strong title={workspace}>Projects · {label}</strong>
+            {!all && <button className="permission-scope" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
               {mark("folder")}<span>{projectScopeLabel(all, selected, permission.rules ?? [], role === "full" && allowCreate, projects)}</span>{mark("next")}
-            </button>
-            {expanded && <>{!all && projects.length > 0 && <div className="permission-new">
+            </button>}
+            {expanded && !all && <>{projects.length > 0 && <div className="permission-new">
               <input type="search" placeholder="Search projects" aria-label="Search projects" value={search} onChange={e=>{setSearch(e.target.value);anchor.current=""}}/>
               <button disabled={!matches.length} onClick={()=>setSelected([...new Set([...selected,...matches.map(p=>p.id)])])}>Select {matches.length}</button>
               <button disabled={!selected.length} onClick={()=>setSelected([])}>Clear</button>
@@ -824,7 +894,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
                 <span title={p.name}>{p.name}</span></label>)}
               {!projects.length && <small>No projects yet</small>}
             </div>
-            {!all && <div className="permission-new">
+            <div className="permission-new">
               <input aria-label="New project name" placeholder="New project name" maxLength={100}
                 value={newName} onChange={e => setNewName(e.target.value)}/>
               <button disabled={!newName.trim() || working} onClick={() => void run(async () => {
@@ -834,8 +904,10 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
                 setSelected([created.id]);
                 setExpanded(false);
               })}>Create project</button>
-            </div>}
-            <label><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)}/>All current and future projects</label></>}
+            </div>
+            </>}
+            <label><input type="checkbox" checked={all} onChange={e => { setAll(e.target.checked); setExpanded(true); }}/>
+              {all ? projectScopeLabel(true, [], permission.rules ?? [], false, projects) : "All current and future projects"}</label>
             {!!permission.rules?.length && <details className="permission-more"><summary>Project exceptions ({permission.rules.length}){mark("next")}</summary>
               {permission.rules.map(r=><small key={r.id} style={{display:"block"}}>{projects.find(p=>p.id===r.id)?.name ?? "Unavailable video"} · {r.role === "none" ? "No access" : roleLabels[r.role]}</small>)}</details>}
             <strong>Role</strong>
@@ -848,7 +920,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
               <small>This also limits higher project roles to {roleLabels[role]}.</small>}
             {role === "full" && <label><input type="checkbox" checked={allowCreate} onChange={e => setAllowCreate(e.target.checked)}/>Allow new projects</label>}
             {role === "full" && <details className="permission-more">
-              <summary>{mark("settings")}Sources and permissions{mark("next")}</summary>
+              <summary>{mark("settings")}Additional permissions{mark("next")}</summary>
               <button title={options.folder} onClick={() => void run(async () => {
                 const folder = await window.nami.call("agentPermissions", { action: "folder", workspace });
                 if (folder) setOptions(v => ({ ...v, folder }));
@@ -862,7 +934,7 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
           </div>
           <p>{permission.slot === "cli" && "All local NamiCut CLI calls share this permission. "}Helpers share this access. Project content may reach the app’s AI provider.</p>
           <div className="connect-actions">
-            {!permission.managed && <button className="permission-revoke" disabled={working} onClick={() => permission.role ? open({action:"Revoke access",permission}) : change("revoke")}>{permission.role ? "Revoke" : "Decline"}</button>}
+            {(!permission.managed || permission.id) && <button className="permission-revoke" disabled={working} onClick={() => permission.role ? open({action:"Revoke access",permission}) : change("revoke")}>{permission.role ? "Revoke" : "Decline"}</button>}
             <button disabled={working} onClick={close}>Cancel</button>
             <button className="primary" disabled={working || (!requestOnly && !all && !selected.length && !permission.rules?.length && !(role === "full" && allowCreate))} onClick={() => change("approve")}>{permission.role ? "Save" : requestOnly ? "Connect only" : "Allow access"}</button>
           </div>
@@ -918,11 +990,13 @@ export function ConnectAgents({ enabled, workspace, send, chooseWorkspace, initi
           <div className="connect-actions"><button disabled={working} onClick={() => void run(() => copy(sheet.text,"Setup"))}>{mark("copy")}Copy again</button>
             <button className="primary" onClick={close}>Done</button></div>
         </> : <>
-          {install && <p>Review and approve {host?.installer === "claude" ? "the NamiCut extension" : "NamiCut"} in {host?.name}.</p>}
+          {install && host?.needsExtensionUpdate && <p>This extension can’t request access. Approve the update in Claude Desktop, then start a new chat and ask for your NamiCut projects.</p>}
+          {install && !host?.needsExtensionUpdate && <p>Review and approve {host?.installer === "claude" ? "the NamiCut extension" : "NamiCut"} in {host?.name}.</p>}
 
           {action === "Manual setup" && <p>Copy the local MCP configuration for {host?.name}.</p>}
           {action === "Track activity" && <p>Add a non-secret label to the NamiCut entry in {target?.name}. Your existing setup works without it.</p>}
-          {target && action !== "Track activity" && <p>{remove ? "Remove NamiCut from " : (action === "Repair" ? "Replace the NamiCut entry in " : "Add NamiCut to ")}{target.name}’s settings.</p>}
+          {target && !enabled && restricted && !remove && <p>Turn on agent access for {label}.</p>}
+          {target && action !== "Track activity" && <p>{remove ? "Remove NamiCut from " : (action === "Reconnect" ? "Replace the NamiCut entry in " : "Add NamiCut to ")}{target.name}’s settings.</p>}
           {action === "Connect via MCP" && <p>For agents that support a local MCP server (stdio). Paste the setup in your agent’s MCP settings.</p>}
           {restricted ? <p>{remove ? "This revokes access for this setup." : "Choose access after setup."}</p> : remove ? <p>Running sessions can still use NamiCut. Turn off agent access to stop all sessions.</p> :
             <p>{!enabled && "Enable shared access. "}Agents can read and edit all videos in <strong>{label}</strong> and may send text or images to their AI provider.

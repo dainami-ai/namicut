@@ -89,11 +89,13 @@ const SPECS: Record<AgentAppId, Spec> = {
 };
 export const AGENT_APP_IDS = Object.keys(SPECS) as AgentAppId[];
 
-function location(id: AgentAppId, deps: AppDeps) {
+async function location(id: AgentAppId, deps: AppDeps) {
   const spec = SPECS[id];
   if (id === "opencode" || id === "muse") {
     const dir = deps.configHome && path.isAbsolute(deps.configHome) ? deps.configHome : path.join(deps.home, ".config");
-    return { file: path.join(dir, spec.file), marker: path.join(dir, spec.marker) };
+    const json = path.join(dir, spec.file);
+    const file = id === "opencode" && await exists(json + "c") ? json + "c" : json;
+    return { file, marker: path.join(dir, spec.marker) };
   }
   const profile = id === "codex" ? deps.codexHome : id === "claude" ? deps.claudeDir : undefined;
   return profile
@@ -119,8 +121,15 @@ function toml(text: string) {
     const line = lines[i].trim();
     if (!line || line.startsWith("#")) continue;
     if (line.includes('"""') || line.includes("'".repeat(3))) {
-      // A table-looking line inside multi-line TOML text must never be rewritten.
-      throw new Error(custom);
+      // Other servers may embed a script as the last argument. Skip the
+      // whole literal, including any example NamiCut tables inside it.
+      const start = line.match(/^([\w-]+)\s*=\s*(\[\s*(?:"(?:[^"\\]|\\.)*"\s*,\s*)?)?("""|'{3})$/);
+      if (table || !start || /^(mcp_servers|namicut)$/.test(start[1])) throw new Error(custom);
+      const delimiter = start[3];
+      const end = delimiter + (start[2] ? "]" : "");
+      while (++i < lines.length && !lines[i].includes(delimiter)) { /* literal */ }
+      if (lines[i]?.trim() !== end) throw new Error(custom);
+      continue;
     }
     const header = line.match(/^\[([^\]]+)\]\s*(?:#.*)?$/);
     if (header || line.startsWith("[")) {
@@ -233,11 +242,20 @@ function parse(id: AgentAppId, file: string, text: string | null) {
   } catch { throw new Error(custom); }
 }
 
+async function checkSettingsFile(file: string) {
+  // A lone .jsonc often contains strict JSON. Never guess precedence,
+  // strip comments or create a second file beside an existing profile.
+  if (/^opencode\.jsonc?$/i.test(path.basename(file))) {
+    const sibling = file.endsWith(".jsonc") ? file.slice(0, -1) : file + "c";
+    const other = await fs.lstat(sibling).catch(e => { if (e.code !== "ENOENT") throw new Error(custom); });
+    if (other) throw new Error("OpenCode uses a custom configuration. Your settings are unchanged.");
+  }
+  const prior = await fs.lstat(file).catch(e => { if (e.code !== "ENOENT") throw new Error(custom); });
+  if (prior && !prior.isFile()) throw new Error(custom);
+}
+
 async function readSettings(id: AgentAppId, file: string) {
-  if (id === "opencode" && await exists(file + "c"))
-    throw new Error("OpenCode uses a custom configuration. Your settings are unchanged.");
-  if ((id === "opencode" || id === "muse") && (await exists(file)) && !(await fs.lstat(file)).isFile())
-    throw new Error(custom);
+  if (id === "opencode" || id === "muse") await checkSettingsFile(file);
   return read(file);
 }
 
@@ -277,7 +295,7 @@ function entryRevision(file: string, entry: unknown, binary: string) {
 export async function listApps(deps: AppDeps, c: Connector): Promise<AgentApp[]> {
   return Promise.all(AGENT_APP_IDS.map(async id => {
     const spec = SPECS[id];
-    const { file, marker } = location(id, deps);
+    const { file, marker } = await location(id, deps);
     const [binary, seen] = await Promise.all([deps.which(spec.command), exists(marker)]);
     let entry, problem;
     try { entry = parse(id, file, await readSettings(id, file)).entry; }
@@ -304,6 +322,7 @@ async function replace(file: string, original: string | null, text: string) {
   const tmp = file + "." + randomUUID() + ".tmp";
   try {
     await fs.writeFile(tmp, text, { flag: "wx", mode: 0o600 });
+    await checkSettingsFile(file);
     if ((await read(file)) !== original || (original !== null && !(await fs.lstat(file)).isFile()))
       throw new Error(changed);
     await fs.rename(tmp, file);
@@ -312,7 +331,7 @@ async function replace(file: string, original: string | null, text: string) {
 
 export async function connectApp(id: AgentAppId, deps: AppDeps, c: Connector, expected?: string) {
   const spec = SPECS[id];
-  const { file } = location(id, deps);
+  const { file } = await location(id, deps);
   const text = await readSettings(id, file);
   const config = parse(id, file, text);
   const binary = await deps.which(spec.command);
@@ -333,7 +352,7 @@ export async function connectApp(id: AgentAppId, deps: AppDeps, c: Connector, ex
 
 export async function disconnectApp(id: AgentAppId, deps: AppDeps, c: Connector, expected?: string) {
   const spec = SPECS[id];
-  const { file } = location(id, deps);
+  const { file } = await location(id, deps);
   const text = await readSettings(id, file);
   const config = parse(id, file, text);
   const binary = await deps.which(spec.command);

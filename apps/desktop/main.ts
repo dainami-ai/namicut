@@ -84,7 +84,9 @@ import { emptyParts, readParts } from "../../packages/project-core/parts";
 import { scenesOverview } from "../../packages/project-core/scenes";
 import { Pairings, approvals, migrate } from "./agent-pairing";
 import { includesProject, writesStylePrefs } from "../../packages/mcp/permissions";
-import { scopedTools, pairedExample, accessHelp, teamGuide } from "../../packages/mcp/paired";
+import { readLocalDraft, writeLocalDraft } from "./agent-drafts";
+import { AccessProblem, accessSummary, explainAccess, sessionTools } from "./agent-access-help";
+import { pairedExample, accessHelp, teamGuide } from "../../packages/mcp/paired";
 import { handoff } from "../../packages/project-core/handoff";
 import { pairedOnly, TOOLS, TOOL_METHODS, PROJECT_METHODS } from "../../packages/mcp/tools";
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
@@ -691,7 +693,7 @@ let pairings: Pairings | null = null;
 let sharedCalls = 0;
 let changingAccess = false;
 const pairedSession = (id: string, raw: string) => "paired-" + id + "-" + createHash("sha256").update(raw).digest("hex").slice(0, 24);
-function closePaired(id: string, projectId?: string) {
+function closePaired(id: string, projectId?: string, keepPin = false) {
   audioProcessing.revoke(id, projectId);
   transcriptionQueue.detach(id, projectId);
   cutouts.detach(id, projectId);
@@ -703,7 +705,7 @@ function closePaired(id: string, projectId?: string) {
     void exportJobs.cancel(job.id, store.root).catch(() => {});
 
   for (const sessionId of agents.ids()) if (sessionId.startsWith("paired-" + id + "-") && (!projectId || agents.get(sessionId)?.projectId === projectId)) {
-    agents.close(sessionId);
+    agents.close(sessionId, keepPin);
     frames.cancel(sessionId);
     connectionActivity.release(sessionId);
   }
@@ -4757,7 +4759,7 @@ async function dispatch(
       if (agent || !store.root || a.enabled !== !!mcp || store.root !== a.workspace || !a.installer)
         throw new Error("Check your workspace and agent access.");
       const host = (await desktopAgents()).find(row => row.installer === a.installer);
-      if (!host?.installer || host.installedExtension || a.enabled !== !!mcp || store.root !== a.workspace)
+      if (!host?.installer || (host.installedExtension && !(host.needsExtensionUpdate && a.update === true)) || a.enabled !== !!mcp || store.root !== a.workspace)
         throw new Error("Setup changed. Reopen Add agent and try again.");
       const id = randomUUID();
       if (host.installer === "claude") {
@@ -4840,7 +4842,10 @@ async function dispatch(
         } else {
           const pairs = pairings;
           if (!pairs || pairs.workspace !== a.workspace) throw new Error("Turn on agent access first.");
-          if (["link","resetLink","decide","share"].includes(a.action)) {
+          if (a.action === "reconnect") {
+            if (a.confirm !== true) throw new Error("Confirm this connection first.");
+            await pairs.reconnect(a.id, a.slot);
+          } else if (["link","resetLink","decide","share"].includes(a.action)) {
             if (!(await store.list()).some(p => p.id === a.projectId && !p.unavailable) || pairs !== pairings || store.root !== a.workspace)
               throw new Error("Project unavailable.");
             if (a.action === "link" || a.action === "resetLink") return await pairs.links.link(a.projectId,a.action==="resetLink");
@@ -4855,6 +4860,8 @@ async function dispatch(
               if (!appRow?.setupId || appRow.setupId !== a.slot || apps.filter(r => r.setupId === a.slot).length !== 1 ||
                   pairs !== pairings || pairs.reconcile().some(r => r.slot === a.slot))
                 throw new Error("Setup changed. Refresh Agent connections.");
+              if (a.id && pairs.pending.get(appRow.setupId)?.id !== a.id)
+                throw new Error("Request changed. Refresh Agent connections.");
               pairs.request(appRow.setupId, appRow.name);
               a.id = pairs.pending.get(appRow.setupId)?.id;
             }
@@ -5329,10 +5336,9 @@ async function teamworkCall(method: string, view: ProjectStore, session: AgentSe
 async function pairedCall(pairs: Pairings, authorization: string, rawId: string, name: string, a: any) {
   const reject = () => { throw new ToolFailure("denied", "This connection cannot perform that action."); };
   const credential = pairs.grants.authenticate(authorization);
-  const row = pairs.lookup(credential.id);
-  const sessionId = pairedSession(row.id, credential.id + ":" + rawId);
-  const available = scopedTools(resolvedAccess(row));
-  const tools = available.map(t => t.name);
+  const approval = pairs.lookup(credential.id);
+  const row = { ...approval, createProjects: canCreate(approval) };
+  const sessionId = pairedSession(row.id, pairs.sessionScope + ":" + rawId);
   const current = () => {
     if (pairs !== pairings || pairs.workspace !== store.root ||
         pairs.grants.authenticate(authorization) !== credential || pairs.lookup(credential.id).id !== row.id) reject();
@@ -5343,8 +5349,10 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
     return {};
   }
   if (name === "agent_loaded") return {};
-  if (name === "agent_tools") return available;
-  if (!tools.includes(name) || !rawId || rawId === "legacy") return reject();
+  if (name === "agent_tools") return sessionTools(row, agents.get(sessionId)?.projectId);
+  if (!rawId || rawId === "legacy") return reject();
+  explainAccess(row, agents.get(sessionId)?.projectId, name, a);
+  if (!Object.hasOwn(TOOL_METHODS, name) || !permitsMethod(resolvedAccess(row), TOOL_METHODS[name])) return reject();
   const session = agents.touch(sessionId, row.name);
   const owned = typeof a?.jobId === "string"
     ? exportJobs.list(store.root).find(job => job.id === a.jobId && job.approvalId === row.id) : undefined;
@@ -5357,16 +5365,18 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
     if (agents.get(sessionId) !== session || session.stopped || session.closed) reject();
   };
   const run = async () => {
-    const access = { mode: "restricted", role: grant.role, canCreate: canCreate(row), scope: grant.projects === "workspace" ? "workspace" : "projects" };
+    const access = accessSummary(row, grant.role);
+    const help = () => accessHelp({ ...row, role: grant.role });
     if (name === "editor_discover") {
-      const available = scopedTools(grant);
-      if (canCreate(row) && !available.some(t=>t.name==="editor_create"))
-        available.push(scopedTools(row).find(t=>t.name==="editor_create")!);
+      const available = sessionTools(row, session.projectId);
       const tools = available.map(t => t.name);
       if (a.tool !== undefined) {
         const tool = available.find(t => t.name === a.tool);
-        if (!tool) return reject();
-        return { ...tool, example: pairedExample(tool.name), ...accessHelp({ ...row, role: grant.role, createProjects:canCreate(row) }), access };
+        if (!tool) {
+          explainAccess(row, session.projectId, a.tool, {}, true);
+          throw new AccessProblem("unknown");
+        }
+        return { ...tool, example: pairedExample(tool.name), ...help(), access };
       }
       const p = ui.sessions.find(s => s.id === session.projectId)?.project;
       return { access, tools, ...accessHelp({ ...row, role: grant.role }), editorVersion: __NAMI_VERSION__, timeUnit: "microseconds",
@@ -5380,7 +5390,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
     if (name === "editor_guide") return { guide: "Choose a video with editor_projects and editor_open. Read editor_state for the revision. Times are in microseconds. Use editor_discover for your permitted tools." +
       (grant.role !== "viewer" ? " " + teamGuide : "") +
       (grant.role === "full" ? " Use copy imports from media/ or, when shared, source/clip.mp4. Export to the project’s exports folder. Posting requires separate access and review." : "") +
-      " " + [...(accessHelp(row).production ?? []), ...accessHelp(row).choices].join(" "), access };
+      " " + [...(help().production ?? []), ...help().choices].join(" "), access };
     if (name === "editor_projects") return (await ui.list()).filter(p => includesProject(grant, p.id))
       .map(({id, name}) => ({ id, name, role: projectRole(row, id), pinned: id === session.projectId }));
     check();
@@ -5583,14 +5593,34 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
           const done = jobReceipt(await exportJobs.wait(job.id, store.root));
           return { jobId: done.id, projectId, file: done.result?.file, exportId: done.result?.exportId };
         }
-        if (method === "publishRead" && !grant.posting) {
-          const { pack } = await readPack(view.directory, (await readPage(view.directory)).madeFor);
-          return projectResult({ projectId, version: pack.version, titles: pack.titles, videoExportId: pack.videoExportId });
-        }
-        if (method === "publishWrite") {
+        if (method === "publishRead" || method === "publishWrite") {
           await queueReady;
-          if (queue.waiting().some(r => r.projectId === projectId)) return reject();
-          if (!grant.posting && (a.stage === "Posted" || a.ops?.some((op: any) => op.op.startsWith("app.")))) return reject();
+          verify();
+          const waiting = () => queue.waiting().some(r => r.projectId === projectId);
+          if (method === "publishWrite" && waiting()) throw new AccessProblem("review");
+          if (!grant.posting) {
+            const draft = {
+              directory: view.directory, projectId, client: row.name, verify, waiting, frame: coverFrame,
+              roots: (useFolder: boolean) => inputRoots(view.directory, useFolder ? row : { ...row, folder: undefined },
+                store.root, app.getPath("userData")),
+              pick: async () => {
+                const selected = await dialog.showOpenDialog(win, {
+                  title: `Choose covers for ${s.project.name}`, message: `${row.name} will copy only these images into this video.`,
+                  properties: ["openFile", "multiSelections"],
+                  filters: [{ name: "Cover images", extensions: ["png", "jpg", "jpeg", "webp"] }],
+                });
+                return selected.canceled ? [] : selected.filePaths;
+              },
+            };
+            if (method === "publishRead") return projectResult(await readLocalDraft(draft));
+            const saved = await writeLocalDraft(draft, a);
+            if ("version" in saved) {
+              emit({ type: "pack", projectId, version: saved.version });
+              emit({ type: "picture", projectId });
+            }
+            if (saved.stage) emit({ type: "stage", projectId });
+            return saved;
+          }
         }
         if (grant.posting && ["postRecord", "publishReviewStatus", "postManage", "posts"].includes(method))
           await queueReady;
@@ -5725,7 +5755,11 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
     const operation = operationScope.run({ check: verify }, write);
     return request ? agentRequests.remember(request.key, operation, request.signature) : operation;
   };
-  const result = await run();
+  const result = await run().catch(error => {
+    if (error instanceof Error && /^(Folder access required for |Use a (visible )?file in a shared source folder|File unavailable:|Expected a file:|Select a source folder in Manage access)/.test(error.message))
+      throw new AccessProblem("source");
+    throw error;
+  });
   check();
   if (connectionActivity.record(row.id, sessionId, row.name)) emit({ type: "agentConnection" });
   return result;
@@ -5738,8 +5772,8 @@ async function enableMcp() {
   const workspace = store.root;
   const saved = await approvals(mcpFile, workspace);
   if (mcp || store.root !== workspace) throw new Error("Agent access changed.");
-  const pairs = pairings = saved ? new Pairings(mcpFile, workspace, saved, (id, projectId) => {
-    closePaired(id, projectId);
+  const pairs = pairings = saved ? new Pairings(mcpFile, workspace, saved, (id, projectId, keepPin) => {
+    closePaired(id, projectId, keepPin);
     emit({ type: "agentConnection" });
   }, () => emit({type:"agentConnection"})) : null;
   const token = randomBytes(32).toString("hex");
@@ -5784,9 +5818,19 @@ async function enableMcp() {
             res.end("{}");
             return;
           }
-          const result = await pairedCall(pairs, provided, sessionId, name, args ?? {});
+          const result = await pairedCall(pairs, provided, sessionId, name, args ?? {}).catch(error => {
+            if (error instanceof AccessProblem) return error;
+            throw error;
+          });
           if (pairs !== pairings || workspace !== store.root) throw new ToolFailure("denied", "Agent access changed.");
-          pairs.lookup(pairs.grants.authenticate(provided).id);
+          const setupOwner = pairs.lookup(pairs.grants.authenticate(provided).id);
+          if (result instanceof AccessProblem) {
+            res.statusCode = 400;
+            res.end(JSON.stringify(failure(result)));
+            return;
+          }
+          if (name === "agent_tools" && setupProgress.loaded(workspace, setupOwner.name, setupOwner.slot))
+            emit({ type: "agentConnection" });
           res.end(JSON.stringify(result));
           return;
         }

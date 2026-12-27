@@ -764,11 +764,22 @@ Read the current project’s publishing pack and destination choices.
 
 **Editor** · publishing
 
-Update a project draft with its current version. Account changes need publishing access. Resolve waiting reviews first.
+Update the pack with the current version. Resolve waiting reviews first. Never sends.
 
 ```json
 {
-  "stage": "Editing"
+  "version": 0,
+  "ops": [
+    {
+      "op": "app.set",
+      "app": "youtube",
+      "text": "Description #video",
+      "extra": {
+        "tags": "video,editing",
+        "comment": "First comment"
+      }
+    }
+  ]
 }
 ```
 
