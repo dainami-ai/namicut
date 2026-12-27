@@ -4,6 +4,16 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.15.1 — 2026-12-27 — Smoother timeline and layout changes
+
+1. The camera stays on screen while a layout moves from full camera to the corner.
+2. The timeline line runs from where it is when you press play, without jumping back.
+3. Dragging clip edges is quicker, with less waiting after you let go.
+4. Footage you drag back out keeps the layout of its clip.
+5. Backgrounds fade when a layout changes, in the preview and in exports.
+
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.15.1)
+
 ## 0.15.0 — 2026-12-27 — Clearer agent access and more precise editing
 
 1. See which agents are ready or connected, manage project access and stop individual sessions.
