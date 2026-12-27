@@ -1673,38 +1673,50 @@ export function ConnectAgents({
                   ? "Different setup"
                   : approvalStatus(p, initialProject);
             const signal = rawStatus.split(" · ")[0];
+            const sessionCount = p.sessions?.length ?? 0;
             return (
               <div className="sx-app-card" key={p.id}>
                 <div className="sx-app-card-top">
                   <span className="sx-logo">
                     <AgentLogo name={p.name} native={nativeIcon(p.name)} />
                   </span>
-                  <span className="sx-state" title={rawStatus}>
-                    <i className={`sx-dot ${statusTone(signal)}`} />
-                    {signal}
-                  </span>
+                  <div className="sx-card-meta">
+                    <span className="sx-state" title={rawStatus}>
+                      <i className={`sx-dot ${statusTone(signal)}`} />
+                      {signal}
+                    </span>
+                    {sessionCount > 1 && (
+                      <button
+                        className="sx-session-pill"
+                        onClick={() => open({ action: "Active sessions", key: p.id, name: p.name })}
+                      >
+                        {sessionCount} sessions
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="sx-app-card-foot">
                   <b title={identify(p) && reference(p.slot) ? `${p.name} · ${reference(p.slot)}` : p.name}>{p.name}</b>
-                  {p.slot === "desktop" && upgrade ? (
-                    <button
-                      className="sx-btn"
-                      disabled={working || !enabled || loadError}
-                      onClick={() => open({ action: "Open installer", host: upgrade })}
-                    >
-                      Update
-                    </button>
-                  ) : !p.role ? (
-                    <button
-                      className="sx-btn is-main"
-                      disabled={unavailable || !enabled}
-                      onClick={() => choose(p)}
-                    >
-                      Review
-                    </button>
-                  ) : (
-                    controls(p.name, p.id, p)
-                  )}
+                  <div className="sx-card-actions">
+                    {p.slot === "desktop" && upgrade ? (
+                      <button
+                        className="sx-btn"
+                        disabled={working || !enabled || loadError}
+                        onClick={() => open({ action: "Open installer", host: upgrade })}
+                      >
+                        Update
+                      </button>
+                    ) : !p.role ? (
+                      <button
+                        className="sx-btn is-main"
+                        disabled={unavailable || !enabled}
+                        onClick={() => choose(p)}
+                      >
+                        Review
+                      </button>
+                    ) : null}
+                    {controls(p.name, p.id, p)}
+                  </div>
                 </div>
               </div>
             );
@@ -1796,6 +1808,7 @@ export function ConnectAgents({
             const signal = fullStatus.split(" · ")[0];
             const namesakes = visible.filter((row) => row.name === a.name && !!row.manual === !!a.manual);
             const displayName = namesakes.length > 1 ? a.name + " " + (namesakes.indexOf(a) + 1) : a.name;
+            const sessionCount = (grant?.sessions ?? a.sessions)?.length ?? 0;
 
             return (
               <div className="sx-app-card" key={a.id} data-agent={a.manual ? "manual" : a.id}>
@@ -1803,54 +1816,65 @@ export function ConnectAgents({
                   <span className="sx-logo">
                     <AgentLogo name={a.name} native={nativeIcon(a.name)} />
                   </span>
-                  {!needsSetup && (
-                    <span className="sx-state" title={fullStatus}>
-                      <i className={`sx-dot ${statusTone(signal)}`} />
-                      {signal}
-                    </span>
-                  )}
+                  <div className="sx-card-meta">
+                    {!needsSetup && (
+                      <span className="sx-state" title={fullStatus}>
+                        <i className={`sx-dot ${statusTone(signal)}`} />
+                        {signal}
+                      </span>
+                    )}
+                    {sessionCount > 1 && (
+                      <button
+                        className="sx-session-pill"
+                        onClick={() => open({ action: "Active sessions", key: a.id, name: displayName })}
+                      >
+                        {sessionCount} sessions
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="sx-app-card-foot">
                   <b title={displayName}>{displayName}</b>
-                  {needsHelp ? (
-                    <button
-                      className="sx-btn"
-                      disabled={working}
-                      onClick={() => open({ action: "Connection details", key: a.id, name: displayName })}
-                    >
-                      Fix
-                    </button>
-                  ) : needsSetup || repair ? (
-                    <button
-                      className="sx-btn"
-                      disabled={unavailable || !workspace}
-                      onClick={() => open({ action: repair ? "Reconnect" : "Connect", app: a })}
-                    >
-                      {repair ? "Reconnect" : "Connect"}
-                    </button>
-                  ) : grant && !grant.role ? (
-                    <button
-                      className="sx-btn is-main"
-                      disabled={unavailable || !enabled}
-                      onClick={() =>
-                        choose(
-                          !a.manual && a.pairSlot && a.available ? { ...managedChoice(a), id: grant.id } : grant,
-                        )
-                      }
-                    >
-                      Review
-                    </button>
-                  ) : !a.manual && restricted && a.pairSlot && !grant ? (
-                    <button
-                      className="sx-btn"
-                      disabled={unavailable || !enabled}
-                      onClick={() => choose(managedChoice(a))}
-                    >
-                      Allow
-                    </button>
-                  ) : (
-                    controls(displayName, a.id, grant, a)
-                  )}
+                  <div className="sx-card-actions">
+                    {needsHelp ? (
+                      <button
+                        className="sx-btn"
+                        disabled={working}
+                        onClick={() => open({ action: "Connection details", key: a.id, name: displayName })}
+                      >
+                        Fix
+                      </button>
+                    ) : needsSetup || repair ? (
+                      <button
+                        className="sx-btn"
+                        disabled={unavailable || !workspace}
+                        onClick={() => open({ action: repair ? "Reconnect" : "Connect", app: a })}
+                      >
+                        {repair ? "Reconnect" : "Connect"}
+                      </button>
+                    ) : grant && !grant.role ? (
+                      <button
+                        className="sx-btn is-main"
+                        disabled={unavailable || !enabled}
+                        onClick={() =>
+                          choose(
+                            !a.manual && a.pairSlot && a.available ? { ...managedChoice(a), id: grant.id } : grant,
+                          )
+                        }
+                      >
+                        Review
+                      </button>
+                    ) : !a.manual && restricted && a.pairSlot && !grant ? (
+                      <button
+                        className="sx-btn"
+                        disabled={unavailable || !enabled}
+                        onClick={() => choose(managedChoice(a))}
+                      >
+                        Allow
+                      </button>
+                    ) : null}
+                    {controls(displayName, a.id, grant, a)}
+                  </div>
                 </div>
               </div>
             );
