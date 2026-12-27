@@ -1,3 +1,4 @@
+import "./release-windows.test";
 import "./windows-files.test";
 import "./platform-words.test";
 import "./network-paths.test";
