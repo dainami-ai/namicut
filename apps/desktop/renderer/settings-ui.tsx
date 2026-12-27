@@ -17,7 +17,8 @@ export const NAMICUT_URLS = {
   website: "https://namicut.tech",
   changelog: "https://namicut.tech/changelog",
   guides: "https://namicut.tech/docs",
-  cloud: "https://namicut.tech/cloud",
+  cloud: "https://namicut.tech/cloud?src=settings",
+  cloudShare: "https://namicut.tech/cloud?src=share",
   github: "https://github.com/dainami-ai/namicut",
 } as const;
 

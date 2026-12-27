@@ -131,7 +131,7 @@ export function ProjectSharing({ workspace, project, enabled, close, connect }: 
     <div className="share-cloud-waitlist">
       <SettingsIcon name="link" size={18} strokeWidth={1.8} />
       <b>Send a link to anyone</b>
-      <button className="primary" onClick={() => openExternalLink(NAMICUT_URLS.cloud)}>
+      <button className="primary" onClick={() => openExternalLink(NAMICUT_URLS.cloudShare)}>
         Join Cloud waitlist
         <SettingsIcon name="out" size={12} strokeWidth={2} />
       </button>
