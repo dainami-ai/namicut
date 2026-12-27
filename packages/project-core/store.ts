@@ -1,4 +1,4 @@
-import { inside, moveFile, moveFileChecked } from "./files";
+import { inside, moveFile, moveFileChecked, samePath } from "./files";
 import { words } from "./platform-words";
 import { importBrowserTake, type BrowserTakeRequest } from "./browser-import";
 import { finishPlacement, type PartsFile } from "./parts";
@@ -113,7 +113,7 @@ export async function projectCacheDirectory(directory: string, create = false) {
     if (e.code === "ENOENT") return null;
     throw e;
   });
-  return info?.isDirectory() && (await fs.realpath(cache)) === cache ? cache : null;
+  return info?.isDirectory() && samePath(await fs.realpath(cache), cache) ? cache : null;
 }
 /**
  * Like `confined`, for an export snapshot folder: a big source file on another drive (a cloud folder) is pointed to by a

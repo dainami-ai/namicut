@@ -2,6 +2,7 @@ import { promises as fs, constants } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { atomic, confined, publishNewDirectory } from "../project-core/store";
+import { samePath } from "../project-core/files";
 import { connectRoot, libraryRoots } from "./catalogue";
 import { readLibraryInstruction } from "./instruction-source";
 import { validateRequirements, type Requirement } from "../project-core/library-context";
@@ -25,7 +26,7 @@ export async function libraryDestination(workspace:string,id:string) {
   const config=JSON.parse(await fs.readFile(await confined(workspace,configFile(workspace)),"utf8"));
   const root=(await libraryRoots(workspace)).find(r=>r.id===id&&!r.hidden);
   if(!root||!config.libraryWriteRoots?.includes(id))throw new Error("Choose a writable library folder in NamiCut first");
-  if(await fs.realpath(root.path)!==root.path)throw new Error("Save folder moved. Choose it again.");
+  if(!samePath(await fs.realpath(root.path),root.path))throw new Error("Save folder moved. Choose it again.");
   return root;
 }
 export type InstructionSaveRequest = {destinationRootId:string;collectionId:string;itemId:string;name:string;version:string;expectedIndexDigest:string|null;text:string;sourceId?:string;requirements?:Requirement[]};

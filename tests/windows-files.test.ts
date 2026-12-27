@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import { copyWithProgress, inside, retryBusy } from "../packages/project-core/files";
+import { copyWithProgress, inside, retryBusy, samePath } from "../packages/project-core/files";
 import { fileHash } from "../packages/project-core/linked-media";
 import { plainNames } from "../apps/desktop/speech-audio";
 import { pointTo } from "../packages/export/snapshot";
@@ -20,6 +20,12 @@ test("a whole drive can be a workspace, and its neighbours stay outside", () => 
   assert.ok(!inside("D:\\Videos", "\\\\server\\share\\film.mp4", path.win32));
   assert.ok(inside("/", "/film.mp4", path.posix));
   assert.ok(!inside("/videos", "/videos2/film.mp4", path.posix));
+});
+
+test("big and small letters name the same folder on Windows only", () => {
+  assert.ok(samePath("C:\\Programs\\NamiCut", "c:\\programs\\namicut", path.win32));
+  assert.ok(!samePath("C:\\Programs\\NamiCut", "C:\\Programs\\NamiCut2", path.win32));
+  assert.ok(!samePath("/apps/NamiCut", "/apps/namicut", path.posix));
 });
 
 test("saving waits for a busy file, but not for other errors or on a Mac", async () => {

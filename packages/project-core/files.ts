@@ -9,6 +9,8 @@ export function inside(root: string, file: string, p: Pick<typeof path, "relativ
   const rel = p.relative(root, file);
   return !p.isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + p.sep);
 }
+/** The same place? Windows does not tell big and small letters apart: a shortcut may say NamiCut where the disk says namicut. */
+export const samePath = (a: string, b: string, p: Pick<typeof path, "relative"> = path) => p.relative(a, b) === "";
 
 const BUSY = new Set(["EPERM", "EACCES", "EBUSY"]);
 /** Windows refuses a rename while a virus scanner, the search index or OneDrive holds the file open. That passes, so try again for about two seconds. */

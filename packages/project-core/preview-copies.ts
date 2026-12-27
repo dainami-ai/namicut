@@ -1,4 +1,4 @@
-import { moveFile } from "./files";
+import { moveFile, samePath } from "./files";
 import { backgroundProcess, pauseBackground } from "./background-process";
 import { type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -500,7 +500,7 @@ async function previewFolder(directory: string, create = false) {
   const folder = path.join(cache, "previews");
   if (create) await fs.mkdir(folder).catch((e: NodeJS.ErrnoException) => { if (e.code !== "EEXIST") throw e; });
   const info = await fs.lstat(folder).catch(() => undefined);
-  return info?.isDirectory() && await fs.realpath(folder) === folder ? folder : null;
+  return info?.isDirectory() && samePath(await fs.realpath(folder), folder) ? folder : null;
 }
 
 /** Per-project soft limit. Protect ready copies and today's work. Only
