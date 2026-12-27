@@ -53,6 +53,9 @@ export function backgroundAsset(
     canvas.backgroundAssetId
   );
 }
+/** Both canvases draw the same background. */
+export const sameBackground = (a: Project["canvas"], b: Project["canvas"]) =>
+  backgroundFields.every((k) => a[k] === b[k] || JSON.stringify(a[k] ?? null) === JSON.stringify(b[k] ?? null));
 export function validateGradient(g: Gradient): void {
   if (
     !g ||

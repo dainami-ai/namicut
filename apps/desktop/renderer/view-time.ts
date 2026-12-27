@@ -2,7 +2,8 @@ import { seconds, ticks } from "../../../packages/project-core/index";
 
 /** Who moved the shared view time:
  * - "timeline" / "transcript": a person scrolled that side; the other side puts the same time at its anchor.
- * - "play": playing (or Back to playhead); both sides put the time at their anchor, so they glide together.
+ * - "play": playing; the transcript keeps the time at its anchor, the timeline stands still while the line runs across
+ *   it (followLine). Back to playhead also brings the timeline to its anchor.
  * - "seek": a jump while paused; each side scrolls only if the time is out of its view. */
 export type ViewFrom = "timeline" | "transcript" | "play" | "seek";
 type Listener = (t: number, from: ViewFrom) => void;
@@ -38,6 +39,17 @@ export const scrollForTime = (t: number, zoom: number) => Math.max(0, TRACK_LABE
 export const timeForScroll = (left: number, zoom: number) => Math.max(0, ticks((left + TIMELINE_ANCHOR_PX - TRACK_LABEL_PX) / zoom));
 /** Content x `x` is out of a view that starts at `left` and is `width` wide (track labels cover the first 144 px). */
 export const outOfView = (x: number, left: number, width: number) => x < left + TRACK_LABEL_PX || x > left + width - 60;
+
+/** Playing: the line runs across a still timeline from wherever it is. Near the right edge it holds its place and the
+ * timeline moves under it, so the line never jumps back. `hold` is where it stops (px from the viewport's left), null when
+ * playing starts or a person moved the view; a line that is out of view then is brought to the anchor. */
+export const LINE_HOLD = 0.8;
+export function followLine(x: number, left: number, width: number, hold: number | null): { left: number; hold: number } {
+  const edge = Math.max(TIMELINE_ANCHOR_PX, width * LINE_HOLD);
+  if (x < left + TRACK_LABEL_PX || (hold === null && outOfView(x, left, width))) return { left: Math.max(0, x - TIMELINE_ANCHOR_PX), hold: edge };
+  const stop = hold ?? Math.max(edge, x - left);
+  return { left: Math.max(left, x - stop), hold: stop };
+}
 
 /** Transcript: the view time's word sits this far down the panel. */
 export const TRANSCRIPT_ANCHOR = 0.3;

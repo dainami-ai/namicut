@@ -3,6 +3,7 @@ import { previousHome, rememberHome } from "./home-index";
 import type { WallpaperDraft } from "./background-picker";
 import { canvasBackground } from "./canvas-background";
 import { ClipFilmstrip } from "./clip-filmstrip";
+import { holdFilm } from "./film-tiles";
 import {motionSourceKey} from "../../../packages/project-core/index";
 import { sceneLengthIssue, type SceneLength, type SceneLengthPlan } from "../../../packages/project-core/scene-length";
 import { SceneLengthDialog } from "./scene-length-dialog";
@@ -10,8 +11,8 @@ import {MotionBindings} from "./motion-bindings";
 import { graphicFootage, resolveMotion } from "../../../packages/project-core/motion-bindings";
 import { ReviewMarkers } from "./review-list";
 import { ReviewWorkspace } from "./review-ui";
-import { PlaybackClock, LiveTime, SmoothTime, useClockValue, useClockEffect, usePainter, ClockDigits, cutTimes, cutAhead } from "./playback-clock";
-import { viewTime, scrollForTime, timeForScroll, outOfView, scrollRenderBucket, SCROLL_RENDER_STEP } from "./view-time";
+import { PlaybackClock, LiveTime, SmoothTime, useClockValue, useClockEffect, usePainter, writeStyle, ClockDigits, cutTimes, cutAhead } from "./playback-clock";
+import { viewTime, scrollForTime, timeForScroll, outOfView, followLine, scrollRenderBucket, SCROLL_RENDER_STEP } from "./view-time";
 import {
   anchoredZoom,
   PLAYHEAD_CLIP_LEFT,
@@ -42,6 +43,7 @@ import {
   evaluateLayout,
   evaluatedClip,
   evaluatedCanvas,
+  canvasFade,
 } from "../../../packages/project-core/layouts";
 import { layoutStateAt, snapBubble, glideStarts, bubbleSpots, kindLabel, isPortrait } from "../../../packages/project-core/layout-kinds";
 import { SettingsDialog, UpdateDot } from "./settings-ui";
@@ -119,7 +121,7 @@ import "./panel-controls.css";
 import "./editor-layout.css";
 import "./media-flow.css";
 import "./controls.css";
-import { trimGesture, rippleSpan, rippleStart, rippleEnd, rippleGroupValue, rippleTails, rippleLead, type RippleSpan } from "../../../packages/project-core/gestures";
+import { trimGesture, rippleSpan, rippleStart, rippleSection, layoutJoint, rippleGroupValue, rippleTails, rippleLead, type RippleSpan } from "../../../packages/project-core/gestures";
 import { viewerTime } from "../../../packages/project-core/frames";
 import { FrameSteps } from "./frame-steps";
 import { visualRunKeys } from "../../../packages/project-core/visual-runs";
@@ -135,7 +137,7 @@ import "./timeline-look.css";
 import { PagePanel } from "./page-blocks";
 import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, ToggleRow, ChoiceRow, TimecodeBox } from "./panel-controls";
 import { units, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, layerChoices, clipSettings, type InKind, type InDir } from "./panel-values";
-import { AgentGroupBar, AgentLightRuler, AgentLightTimeline, agentsOnVideo } from "./agent-light";
+import { AgentGroupBar, AgentLightRuler, AgentLightTimeline, agentsOnVideo, useAgentLightItems } from "./agent-light";
 import { ProjectSharing, RequestNotice } from "./project-sharing";
 import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, TakeoverNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent, type TakeoverNoticeEvent } from "./agents-ui";
 import { DEFAULT_PARTS } from "../pointer";
@@ -718,6 +720,7 @@ function App() {
   // Ripple trim drag (main footage or its linked audio): later clips, graphics, captions and layouts slide live while the
   // edge moves; the edit itself runs once on release (one undo step).
   const rippleUpdate = useRef<(v: RippleDrag) => void>(() => {});
+  const agentItems = useAgentLightItems(p?.id);
   const rippleIds = useMemo(() => {
     if (!p) return new Set<string>();
     const main = mainFootageTrack(p);
@@ -1565,8 +1568,11 @@ function App() {
     if (bucket !== shownScrollBucket.current) setTimelineScrollLeft(shownScrollBucket.current = bucket);
     for (const fn of timelineScrolled) fn();
   }
+  /** Where the line holds near the right edge while playing (view-time.ts); null: decide again. */
+  const lineHold = useRef<number | null>(null);
   /** A person scrolled the timeline: stop following and bring the transcript to the same time. */
   function handScrollTimeline(left: number) {
+    lineHold.current = null;
     viewTime.follow(false);
     scrollTimeline(left);
     viewTime.set(timeForScroll(timelineView.current.scrollLeft, timelineView.current.zoom), "timeline");
@@ -1588,6 +1594,7 @@ function App() {
   }
   useLayoutEffect(() => {
     timelineView.current.zoom = zoom;
+    lineHold.current = null;
     scrollTimeline(pendingZoomScroll.current ?? timelineView.current.scrollLeft);
     pendingZoomScroll.current = null;
   }, [zoom, timelineViewportWidth, total, hasVisualClips]);
@@ -1620,24 +1627,37 @@ function App() {
     viewport.addEventListener("wheel", wheel, {passive: false});
     return () => { viewport.removeEventListener("wheel", wheel); cancelAnimationFrame(frame); };
   }, [home, overview]);
-  // One view time for the timeline and the transcript (view-time.ts). Playing: both keep the playhead at their anchor
-  // on every painted frame. Paused jumps: each side scrolls only if the time left its view.
+  // One view time for the timeline and the transcript (view-time.ts). Playing: the line runs across the timeline and the
+  // transcript keeps the word at its anchor, on every painted frame. Paused jumps: each side scrolls only if the time left its view.
   useEffect(() => viewTime.subscribe((t, from) => {
     const el = timelineScroll.current;
     if (from === "timeline" || !el) return;
-    const { zoom, scrollLeft } = timelineView.current;
-    if (from === "seek" && !outOfView(144 + seconds(t) * zoom, scrollLeft, el.clientWidth)) return;
+    const { zoom, scrollLeft } = timelineView.current, x = 144 + seconds(t) * zoom;
+    if (from === "play") {
+      const next = followLine(x, scrollLeft, el.clientWidth, lineHold.current);
+      lineHold.current = next.hold;
+      if (next.left !== scrollLeft) scrollTimeline(next.left);
+      return;
+    }
+    if (from === "seek" && !outOfView(x, scrollLeft, el.clientWidth)) return;
     scrollTimeline(scrollForTime(t, zoom));
   }), []);
   const followsNow = () => viewTime.following() && performance.now() >= manualTimelineUntil.current;
   useEffect(() => clock.onPaint(t => { if (playingRef.current && followsNow()) viewTime.set(t, "play"); }), [clock]);
   useClockEffect(clock, t => { if (!playingRef.current && followsNow()) viewTime.set(t, "seek"); });
-  useEffect(() => { if (playing) backToPlayhead(); }, [playing]);
-  /** Pill, F or play: follow again and bring the playhead (timeline) and current word (transcript) to their anchor. */
-  function backToPlayhead() {
+  useEffect(() => { if (playing) followPlayhead(); }, [playing]);
+  /** Play: follow again. The timeline only moves if the line is out of view. */
+  function followPlayhead() {
     manualTimelineUntil.current = 0;
+    lineHold.current = null;
     viewTime.follow(true);
     viewTime.set(now(), "play");
+  }
+  /** Pill or F: also bring the playhead (timeline) and current word (transcript) to their anchor. */
+  function backToPlayhead() {
+    followPlayhead();
+    scrollTimeline(scrollForTime(now(), timelineView.current.zoom));
+    lineHold.current = null;
   }
   function finishScrub(kind: "pointer" | "keys") {
     if (clock.finishScrub(kind) && !playingRef.current && engine?.state === "paused") engine.seek(now());
@@ -2423,6 +2443,7 @@ function App() {
                       background: `${canvasBackground(evaluatedCanvas(p, time), wallpaperDraft?.url, wallpaperDraft ? evaluateLayout(p, time) : undefined)} center / cover no-repeat`,
                     }}
                   >
+                    <BackgroundFade project={p} clock={clock} draft={wallpaperDraft?.url} />
                     {engine && <EngineCanvas engine={engine} canvas={p.canvas} />}
                     {engine && <MaskFileLabel engine={engine} />}
                     <Preview
@@ -3077,9 +3098,15 @@ function App() {
               const rippleTailCuts = rippleDrag && p ? rippleTails(p.clips, rippleDrag.span) : null;
               const rippleShift = (c: { id: string; start: number }) =>
                 rippleDrag && !rippleDrag.ids.has(c.id) ? rippleStart(rippleDrag.span, c.start) - c.start : 0;
-              const rippleRange = <T extends { start: number; duration: number }>(r: T): T => rippleDrag
-                ? { ...r, start: rippleStart(rippleDrag.span, r.start), duration: rippleEnd(rippleDrag.span, r.start + r.duration) - rippleStart(rippleDrag.span, r.start) }
-                : r;
+              const joint = rippleDrag ? layoutJoint(p?.layouts, rippleDrag.span.at, p?.canvas.fps) : 0;
+              const rippleRange = <T extends { start: number; duration: number }>(r: T): T => rippleDrag ? rippleSection(rippleDrag.span, rippleDrag.mode, joint, r) : r;
+              // Only blocks near the view are drawn. The selected and dragged ones stay (a drag must not lose its clip),
+              // and so do the ones an agent is working on (its cursor sits on them).
+              const drawn = (c: { id: string; start: number; duration: number; motionId?: string }) => {
+                if (c.id === selected || rippleDrag?.ids.has(c.id) || agentItems.has(c.id) || (c.motionId && agentItems.has(c.motionId))) return true;
+                const x = seconds(c.start + rippleShift(c)) * zoom;
+                return x < drawnFrom + drawnWidth + SCROLL_RENDER_STEP && x + Math.max(8, seconds(c.duration) * zoom) > drawnFrom - SCROLL_RENDER_STEP;
+              };
               return <div className="timeline-viewport" ref={timelineViewport}>
             <div
               className="timeline-scroll"
@@ -3128,7 +3155,7 @@ function App() {
                     onChoose={id => revealGroupedClip(id, "captions")}>
                   <div className={"track track-captions" + (litTracks.has("captions") ? " lane-lit" : "")} data-lane="caption">
                     <div className="track-label"><Icon name="text" size={14} /><span>Captions</span></div>
-                    {p.captions.map((c) => (
+                    {p.captions.filter(drawn).map((c) => (
                       <TimelineClip
                         key={c.id}
                         cutMode={timelineTool === "blade"}
@@ -3340,7 +3367,7 @@ function App() {
                           )}
                         </div>
                       </div>
-                      {row.map((c) => {
+                      {row.filter(c => drawn(c) || agentItems.has(attachedAudio.byPicture.get(c.id)?.id ?? "")).map((c) => {
                         const asset = p?.assets.find(a => a.id === c.assetId);
                         const soundClip = attachedAudio.byPicture.get(c.id) ?? (asset?.hasAudio && c.sourceStream !== "picture" ? c : undefined);
                         const soundAsset = soundClip === c ? asset : p?.assets.find(a => a.id === soundClip?.assetId);
@@ -3573,7 +3600,7 @@ function App() {
                 ))}
                 {glideMarks.map((t) => (
                   <i key={t} className="layout-glide-marker" title="Glides in" aria-hidden="true"
-                    style={{ left: 144 + seconds(rippleDrag ? rippleStart(rippleDrag.span, t) : t) * zoom }}>⟿</i>
+                    style={{ left: 144 + seconds(rippleRange({ start: t, duration: 1 }).start) * zoom }}>⟿</i>
                 ))}
               </div>
               </div>
@@ -3942,6 +3969,17 @@ function StageTime({ clock, project, live, children }: { clock: PlaybackClock; p
   const ready = useSyncExternalStore(clock.ready.subscribe, clock.ready.get);
   return <>{children(clock.get(), ready)}</>;
 }
+/** The background before a glide, over the new one, fading out as the boxes glide (the export draws the same). */
+function BackgroundFade({ project, clock, draft }: { project: Project; clock: PlaybackClock; draft?: string }) {
+  const el = useRef<HTMLDivElement>(null), last = useRef(new Map<string, string>());
+  usePainter(clock, (time) => {
+    const fade = canvasFade(project, time);
+    writeStyle(el.current, fade
+      ? { display: "block", opacity: String(1 - fade.progress), background: `${canvasBackground(fade.from, draft, draft ? evaluateLayout(project, fade.start - 1) : undefined)} center / cover no-repeat` }
+      : { display: "none" }, last.current);
+  });
+  return <div ref={el} aria-hidden="true" style={{ position: "absolute", inset: 0, display: "none", pointerEvents: "none" }} />;
+}
 /** Graphics warm up this long before they enter. */
 const MOTION_WARMUP_US = 2_000_000;
 /** One layer per split run; falls back to the clip id if a run key is already on screen. */
@@ -4175,6 +4213,7 @@ function TimelineClipBody({
     // Screen and camera clips stay on their own lane (layouts place them by role); overlays move freely.
     const laneUnder = (event: MouseEvent) => document.elementFromPoint(event.clientX, event.clientY)
       ?.closest<HTMLElement>("[data-track-id]")?.dataset.trackId;
+    const releaseFilm = holdFilm();
     const blocked = (target?: string) => kind === "move" && !!target && target !== clip.trackId && !laneMoveAllowed(clip.trackId, target);
     function move(event: MouseEvent) {
       if (rippling) onTrimDrag?.(kind, ticks((event.clientX - origin) / zoom));
@@ -4182,6 +4221,7 @@ function TimelineClipBody({
       document.documentElement.classList.toggle("lane-blocked", blocked(laneUnder(event)));
     }
     function clear() {
+      releaseFilm();
       document.documentElement.classList.remove("lane-blocked");
       window.removeEventListener("mousemove", move, true);
       window.removeEventListener("mouseup", finish, true);
@@ -4305,6 +4345,7 @@ function TimelineClipBody({
           assetId={sound.id}
           audio={soundClip.id === clip.id ? preview : heardClip!}
           muted={!!soundMuted || !!soundClip.muted || soundClip.volume === 0}
+          trimming={!!rippleEdit || delta !== 0}
           start={waveStart}
           duration={Math.round(len * (soundClip.speed ?? 1))}
           clipLeft={clipLeftPx}

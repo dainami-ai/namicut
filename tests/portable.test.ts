@@ -19,6 +19,7 @@ import "./playback-clock.test";
 import "./paint-loop.test";
 import "./playback-transport.test";
 import "./view-time.test";
+import "./smooth-timeline.test";
 import "./frame-step.test";
 import "./composition-blocks.test";
 import "./preview-budget.test";

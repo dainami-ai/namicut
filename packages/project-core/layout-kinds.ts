@@ -3,7 +3,7 @@
 // glide between two layouts is the same on screen and in the exported file, frame for frame.
 import type { Clip, LayoutSegment, Project, Rect } from "./index";
 import { springResponse } from "./spring";
-import { cameraHideAt, screenClipAt, timelineCursor, zoomStateAt, zoomTargetAt, zoomStyleOf, zoomedCrop, cursorTrack } from "./zooms";
+import { cameraHideAt, screenClips, timelineCursor, zoomStateAt, zoomTargetAt, zoomStyleOf, zoomedCrop, cursorTrack } from "./zooms";
 
 export type LayoutKind = "screen" | "bubble" | "side" | "camera";
 export const layoutKinds: LayoutKind[] = ["screen", "bubble", "side", "camera"];
@@ -248,17 +248,27 @@ function withCameraEffects(p: Project, time: number, state: LayoutState): Layout
   const camera = { x: ax - a.x * b.w * k, y: ay - a.y * b.h * k, w: b.w * k, h: b.h * k, r: b.r * k, o: b.o * hide };
   return { ...state, frame: { ...state.frame, camera }, gliding: state.gliding };
 }
-/** Where the drawn cursor and the bubble are (canvas px) at a timeline time, for hiding the camera. */
-const hideSampler = (p: Project) => (t: number) => {
-  const s = baseLayoutStateAt(p, t), clip = screenClipAt(p, t);
-  if (s?.kind !== "bubble" || !clip || !cursorTrack(clip.assetId)) return undefined;
-  const cursor = timelineCursor(p, clip, t, true), box = s.frame.screen;
-  if (!cursor) return { bubble: s.frame.camera };
-  // 20 Hz and a 12 px margin: the view's target is close enough here (the spring is ~0.3 s behind it).
-  const crop = zoomedCrop(placeClip(p, clip, box, "screen").crop || { x: 0, y: 0, width: 1, height: 1 }, zoomTargetAt(p, t));
-  return {
-    bubble: s.frame.camera,
-    cursor: { x: box.x + ((cursor.x - crop.x) / crop.width) * box.w, y: box.y + ((cursor.y - crop.y) / crop.height) * box.h },
+/** Where the drawn cursor and the bubble are (canvas px) at a timeline time, for hiding the camera. While the boxes
+ * glide nothing is under the cursor yet: a full-screen face on its way to the corner must stay on screen. */
+const hideSampler = (p: Project) => {
+  // Sampled in time order over the whole video after every edit: the clips are listed once and walked along.
+  let clips: Clip[] | undefined, i = 0;
+  return (t: number) => {
+    clips ??= screenClips(p);
+    while (i < clips.length && clips[i].start + clips[i].duration <= t) i++;
+    const clip = clips[i]?.start <= t ? clips[i] : undefined;
+    if (!clip || !cursorTrack(clip.assetId)) return undefined;
+    const cursor = timelineCursor(p, clip, t, true);
+    if (!cursor) return undefined;
+    const s = baseLayoutStateAt(p, t);
+    if (s?.kind !== "bubble" || s.gliding) return undefined;
+    const box = s.frame.screen;
+    // 20 Hz and a 12 px margin: the view's target is close enough here (the spring is ~0.3 s behind it).
+    const crop = zoomedCrop(placeClip(p, clip, box, "screen").crop || { x: 0, y: 0, width: 1, height: 1 }, zoomTargetAt(p, t));
+    return {
+      bubble: s.frame.camera,
+      cursor: { x: box.x + ((cursor.x - crop.x) / crop.width) * box.w, y: box.y + ((cursor.y - crop.y) / crop.height) * box.h },
+    };
   };
 };
 function baseLayoutStateAt(p: Project, time: number, depth = 0): LayoutState | undefined {
@@ -294,7 +304,7 @@ export function glideStarts(p: Project, end: number) {
   for (const l of p.layouts || []) {
     for (const t of [l.start, l.start + l.duration])
       if (t > 0 && t < end) {
-        const s = layoutStateAt(p, t);
+        const s = layoutStateAt(p, t, 0, false);
         if (s?.gliding && s.start === t) starts.add(t);
       }
   }
@@ -308,7 +318,7 @@ export function glideWindows(p: Project, from: number, to: number) {
   for (const l of p.layouts || []) candidates.add(l.start), candidates.add(l.start + l.duration);
   for (const t of candidates) {
     if (t <= 0 || t + GLIDE <= from || t >= to) continue;
-    const s = layoutStateAt(p, t);
+    const s = layoutStateAt(p, t, 0, false);
     if (!s?.gliding || s.start !== t) continue;
     const next = [...candidates].filter((v) => v > t).reduce((n, v) => Math.min(n, v), Infinity);
     windows.push({ start: t, end: Math.min(t + GLIDE, next) });
