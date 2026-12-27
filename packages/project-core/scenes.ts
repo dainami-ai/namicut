@@ -1,3 +1,4 @@
+import { newId } from "./ids";
 import { placeRecordingLayout } from "./recording-layout";
 /**
  * Scenes and takes on the timeline. Pure helpers used by the reducer in index.ts.
@@ -8,7 +9,7 @@ import type { Caption, Clip, Comment, LayoutSegment, Project, Scene, Take, TakeE
 import type { Block, Page } from "./page";
 
 const clone = <T>(v: T): T => structuredClone(v);
-const uid = () => globalThis.crypto.randomUUID();
+const uid = newId;
 const end = (v: { start: number; duration: number }) => v.start + v.duration;
 
 /** Clips of the scene's active take instance. */

@@ -302,6 +302,7 @@ export async function exportProject(
       return options.output ?? "";
     }
   }
+  const captionProject = p;
   p = withCompositionAudio(structuredClone(p));
   if (options.fps) p.canvas.fps = options.fps;
   // Recorded cursor data drives the redrawn cursor, zoom follow and the camera bubble.
@@ -720,7 +721,7 @@ export async function exportProject(
         ? cachedFrameSeek(offset, fps)
         : Math.max(0, Math.round((rangeStart - options.captionOrigin) * fps / 1e6) / fps - 1e-6);
       args.push(...(seek ? ["-ss", String(seek)] : []), "-i",
-        options.preparedCaptions ?? await renderCaptions(p, cache, options.signal));
+        options.preparedCaptions ?? await renderCaptions({ ...captionProject, canvas: p.canvas }, cache, options.signal));
       filters.push(
         `[${layer}][${input++}:v]overlay=y=${options.captionTop ?? 0}:eof_action=pass:repeatlast=0[captioned]`,
       );

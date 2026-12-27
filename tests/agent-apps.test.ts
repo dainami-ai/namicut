@@ -6,7 +6,7 @@ import path from "node:path";
 import { connectApp, disconnectApp, listApps, type AppDeps } from "../apps/desktop/agent-apps";
 import { AgentSetup } from "../apps/desktop/agent-setup";
 import { agentDirectory, installLink } from "../apps/desktop/agent-directory";
-import { manualSetup } from "../apps/desktop/agent-formats";
+import { agentSetupAction, manualSetup } from "../apps/desktop/agent-formats";
 import { agentName, connector } from "../apps/desktop/agent-access";
 
 const c = connector("/Applications/NamiCut.app/Contents/MacOS/NamiCut", "/Applications/NamiCut.app/Contents/Resources/mcp.cjs", "/U/mcp-connection.json");
@@ -227,6 +227,7 @@ test("manual setup keeps the same connector and activity label in each client's 
     type: "local", command: [entry.command, ...entry.args], environment: entry.env,
   });
   assert.match(setup("Codex"), /\[mcp_servers\.namicut\.env\][^]*NAMICUT_SETUP_ID = "example"/);
+  assert.equal(setup("Grok"), setup("Codex"));
   assert.deepEqual(JSON.parse(setup("Muse Code")).mcpServers.namicut, { type: "stdio", ...entry });
   for (const client of ["Cursor", "Antigravity", "Unlisted"])
     assert.deepEqual(JSON.parse(setup(client)).mcpServers.namicut, entry);
@@ -477,4 +478,18 @@ test("a relocated Windows installation needs its paired resource and the same pr
   assert.equal(await readFile(file, "utf8"), other + manualSetup("Codex", to).text);
   await writeFile(file, manualSetup("Codex", { ...from, args: to.args }).text);
   assert.ok((await listApps(deps, to))[1].problem);
+});
+
+test("Fix rescans offer only safe actions for each setup", () => {
+  const old = { connected: true, available: false, tracked: false, outdated: true };
+  assert.equal(agentSetupAction(old, true, false), "Fix");
+  const installed = { ...old, available: true };
+  assert.equal(agentSetupAction(installed, true, false), "Reconnect");
+  assert.equal(agentSetupAction({ ...installed, problem: "custom" }, true, false), "Fix");
+  assert.equal(agentSetupAction({ ...installed, connected: false }, true, false), "Connect");
+  const current = { ...installed, outdated: false };
+  assert.equal(agentSetupAction(current, false, false), undefined);
+  assert.equal(agentSetupAction(current, true, false), "Reconnect");
+  assert.equal(agentSetupAction({ ...current, tracked: true }, true, true), undefined);
+  assert.equal(agentSetupAction({ ...current, available: false, tracked: true }, true, true), undefined);
 });

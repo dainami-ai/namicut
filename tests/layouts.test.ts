@@ -287,7 +287,7 @@ test("blade uses clip-local pixels at all zooms, frame boundaries, and rejects e
   assert.equal(bladeTime(0, ticks(1), 55 * 0.106, 55, 60), 100000);
   assert.equal(bladeTime(0, ticks(1), NaN, 55, 30), null);
 });
-test("Ctrl+A selects and Ctrl+S splits from anywhere; Cmd+A and ⌘B are not tool keys", () => {
+test("V or Ctrl+A selects and B or Ctrl+S splits from anywhere; Cmd+A and ⌘B are not tool keys", () => {
   const key = { key: "a", ctrlKey: true, metaKey: false, shiftKey: false, altKey: false };
   assert.equal(timelineToolShortcut(key), "select");
   assert.equal(timelineToolShortcut({ ...key, key: "s" }), "blade");
@@ -296,6 +296,9 @@ test("Ctrl+A selects and Ctrl+S splits from anywhere; Cmd+A and ⌘B are not too
   assert.equal(timelineToolShortcut({ ...key, key: "b", ctrlKey: false, metaKey: true }), null);
   assert.equal(timelineToolShortcut({ ...key, key: "s", shiftKey: true }), null);
   assert.equal(timelineToolShortcut({ ...key, key: "s", ctrlKey: false }), null);
+  assert.equal(timelineToolShortcut({ ...key, key: "v", ctrlKey: false }), "select");
+  assert.equal(timelineToolShortcut({ ...key, key: "b", ctrlKey: false }), "blade");
+  assert.equal(timelineToolShortcut({ ...key, key: "b" }), null);
   // Windows: Ctrl+A and Ctrl+S mean Select all and Save there, so they never pick a tool.
   assert.equal(timelineToolShortcut(key, false), null);
   assert.equal(timelineToolShortcut({ ...key, key: "s" }, false), null);

@@ -4,8 +4,10 @@ on:
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review]
-  push:
-    branches: [main]
+    # Text-only changes need no run. The tool list is generated and has a test.
+    paths: ['**', '!*.md', '!docs/**', 'docs/mcp/tools.md']
+  # Once per change, before the merge. Start it by hand when main holds something no pull request tested.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,7 +20,7 @@ jobs:
   portable:
     # Match the trusted owner and same-repository policy used for desktop review.
     if: >-
-      github.event_name == 'push' ||
+      github.event_name == 'workflow_dispatch' ||
       (github.event.pull_request.draft == false &&
        github.event.pull_request.head.repo.id == github.event.repository.id &&
        github.event.pull_request.user.id == 167511299 &&

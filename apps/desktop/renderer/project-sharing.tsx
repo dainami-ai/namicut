@@ -3,7 +3,10 @@ import { projectRole, type AgentRole } from "../../../packages/mcp/roles";
 import { AgentLogo, roleLabels, useConnections, type Permission } from "./agents-ui";
 import { setupReference } from "../agent-formats";
 import { ActionIcon } from "./project-menu";
+import { SettingsIcon } from "./settings-icons";
+import { NAMICUT_URLS, openExternalLink } from "./settings-ui";
 import "./project-sharing.css";
+import { onApp } from "./app-events";
 
 function editorDetails(row: Permission) {
   return [row.folder && "Source folder", row.library && "Library", row.posting && "Publishing requests"].filter(Boolean).join(" · ");
@@ -126,6 +129,14 @@ export function ProjectSharing({ workspace, project, enabled, close, connect }: 
         await call("resetLink");setFallback("");return "Link disabled. Existing access stays the same.";
       })}>Disable previous link</button></details>
     </section>}
+    <div className="share-cloud-waitlist">
+      <SettingsIcon name="link" size={18} strokeWidth={1.8} />
+      <b>Send a link to anyone</b>
+      <button className="primary" onClick={() => openExternalLink(NAMICUT_URLS.cloudShare)}>
+        Join Cloud waitlist
+        <SettingsIcon name="out" size={12} strokeWidth={2} />
+      </button>
+    </div>
     </>}
     {notice && <small role="status">{notice}</small>}
     </>}
@@ -143,7 +154,7 @@ function useRequests(workspace:string) {
       if(sequence===n)set(pending);
     };
     void load();
-    const off=window.nami.subscribe(e=>{if(e.type==="agentConnection")void load()});
+    const off=onApp(e=>{if(e.type==="agentConnection")void load()});
     const timer=setInterval(load,30000);
     return ()=>{sequence++;off();clearInterval(timer)};
   },[workspace]);
@@ -200,7 +211,7 @@ function useHandoff(workspace:string, projectId:string, active:boolean) {
         if(id===sequence)setError("Couldn’t load the shared note.");
       }
     }
-    const off=window.nami.subscribe(e=>{
+    const off=onApp(e=>{
       if(e.projectId===projectId && (e.type==="handoff" || e.type==="changes"))void load();
     });
     void load();

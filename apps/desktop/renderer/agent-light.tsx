@@ -1,21 +1,23 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { seconds, type Project } from "../../../packages/project-core/index";
+import { planMoves, traceBlock, type CursorPoint, type Act, type Job, type Moves } from "./agent-moves";
 import { AgentLogo, isWorking, type AgentRow } from "./agents-ui";
 import "./agent-light.css";
 
 /**
- * Agent light: where each agent is working. One small cursor per agent (logo + name) riding the edge
- * of the last thing it touched, and a thin line under the ruler for its area. Transcript words
- * it reads or changes get its colour. Settings → Agent light turns it all off.
+ * Agent light: an agent's edit plays on the timeline as if its cursor made it. The cursor lands, the block grows out of
+ * it, a cut is sliced, a deleted block shrinks away. The edit itself is already saved and in the project: the blocks
+ * are drawn in their new place and only arrive with an animation, so nothing ever waits for it.
+ * Settings → Agent light turns it off.
  */
 
 /** Eight agent colours, bright enough on the dark editor and apart from the clip colours (gold, coral, mustard, green, blue, violet). */
 export const AGENT_COLORS = ["#ff9f5a", "#6cb4ff", "#5ee0a0", "#ff7ad9", "#ffe066", "#b79cff", "#4ee6e6", "#ff6b6b"];
 export const agentColor = (index?: number) => AGENT_COLORS[(((index ?? 0) % 8) + 8) % 8];
+/** One agent alone (or helpers that share its connection, which the app can't tell apart): the colour is the job. */
+const JOB_COLORS: Record<Job, string> = { Graphics: AGENT_COLORS[0], "B-roll": AGENT_COLORS[1], Cuts: AGENT_COLORS[2], Captions: AGENT_COLORS[3], Layout: AGENT_COLORS[4], Sound: AGENT_COLORS[5], Effects: AGENT_COLORS[6] };
 
-type Target = { kind: "clip" | "layout" | "zoom" | "motion" | "caption" | "word" | "range"; id?: string; start?: number; end?: number; trackId?: string; gone?: boolean };
-type Light = { key: number; projectId: string; sessionId: string; label: string; color: number; phase: "reading" | "changed"; targets: Target[]; at: number };
 /** Agent rows as the app sends them (03a adds label/colour; 03b adds area, team and helper name). */
 export type LightRow = AgentRow & {
   label?: string;
@@ -24,42 +26,6 @@ export type LightRow = AgentRow & {
   team?: { code: string; name: string; lead: boolean };
   helperName?: string;
 };
-
-const READ_MS = 4000, CHANGED_MS = 3200;
-
-// ---- Store: activity events from the app, kept outside React so a busy swarm never re-renders the editor.
-let lights: Light[] = [];
-/** Each agent's newest light (for its cursor) and the seconds of its last change (fallback area until 03b's editor_focus). */
-const last = new Map<string, Light>();
-const lastRange = new Map<string, { projectId: string; start: number; end: number }>();
-/** Changes whose ruler seconds were taken from their marked boxes. */
-const ranged = new Set<number>();
-let version = 0, seq = 0, subscribed = false;
-const listeners = new Set<() => void>();
-const bump = () => { version++; for (const l of listeners) l(); };
-function ingest(e: any) {
-  if (e?.type !== "agentActivity" || !Array.isArray(e.targets)) return;
-  const light: Light = { key: ++seq, projectId: e.projectId, sessionId: e.sessionId, label: e.label || "Agent", color: e.color ?? 0, phase: e.phase, targets: e.targets, at: Date.now() };
-  // A new call replaces what this agent was reading.
-  lights = lights.filter((l) => !(l.sessionId === light.sessionId && l.phase === "reading")).concat(light);
-  last.set(light.sessionId, light);
-  const range = light.targets.find((t) => t.kind === "range");
-  if (light.phase === "changed" && range?.start !== undefined) lastRange.set(light.sessionId, { projectId: light.projectId, start: range.start, end: Math.max(range.start, range.end ?? range.start) });
-  setTimeout(() => { lights = lights.filter((l) => l !== light); bump(); }, light.phase === "reading" ? READ_MS : CHANGED_MS);
-  bump();
-}
-function subscribe(fn: () => void) {
-  if (!subscribed) { subscribed = true; window.nami.subscribe(ingest); }
-  listeners.add(fn);
-  return () => { listeners.delete(fn); };
-}
-const useLights = () => useSyncExternalStore(subscribe, () => version);
-/** Items (clip, caption or graphic IDs) an agent on this video last read or changed: the timeline keeps them drawn. */
-export function useAgentLightItems(projectId?: string): Set<string> {
-  const ver = useLights();
-  return useMemo(() => new Set([...lights, ...last.values()].filter((l) => l.projectId === projectId)
-    .flatMap((l) => l.targets.flatMap((t) => (t.id ? [t.id] : [])))), [ver, projectId]);
-}
 
 // ---- Setting (Settings → Agent light), default on. Kept per Mac in this window's storage.
 const SETTING = "agentLight";
@@ -85,13 +51,79 @@ export function AgentLightSetting() {
   );
 }
 
+// ---- Edits: who made them comes with the project they are in (main.ts `made`), what they did is read from the project.
+export type MadeEdit = { projectId: string; revision: number; by: { id: string; client: string; name: string; color: number; named: boolean } | null; items: string[] };
+type Who = { key: string; name: string; client: string; color: string };
+type Batch = { projectId: string; who: Who; moves: Moves; ghosts: Map<string, Ghost> };
+/** A block as it looked before the edit, for what an edit takes away. */
+type Ghost = { node: HTMLElement; lane: HTMLElement; width: number };
+let heard: MadeEdit[] = [], waiting: Batch[] = [], stages = 0;
+/** Blocks one edit animates; the rest of a big one is just there. */
+const MOST = 60;
+
+/** User edits are already visible under the pointer. Keep external edits until the saved project reaches the screen. */
+export function hearEdits(made: MadeEdit | undefined) {
+  if (made && (made.by || navigator.userActivation?.isActive === false)) heard.push(made);
+}
+const whoFor = (m: MadeEdit, job: Job): Who =>
+  m.by?.named ? { key: m.by.id, name: m.by.name, client: m.by.client, color: agentColor(m.by.color) }
+    : { key: (m.by?.id ?? "app") + ":" + job, name: job, client: m.by?.client ?? "", color: JOB_COLORS[job] };
+/** The project on screen changes from `before` to `after`: called just before React draws it. */
+export function edited(before: Project | null | undefined, after: Project | null | undefined) {
+  if (before === after || !heard.length) return;
+  heard = heard.filter((m) => m.projectId === after?.id);
+  const made = after ? heard.filter((m) => m.revision <= after.revision) : heard;
+  heard = after ? heard.filter((m) => m.revision > after.revision) : [];
+  if (!made.length || !before || !after || before.id !== after.id || !stages || !lightOn()) return;
+  const { acts, slides, words } = planMoves(before, after);
+  const groups = new Map<string, Batch>();
+  const owners = new Map<string, MadeEdit>();
+  if (made.length > 1) for (const edit of made) for (const id of edit.items) owners.set(id, edit);
+  for (const act of acts) {
+    // Edits that arrived together: each block belongs to the last one that touched it.
+    let by: MadeEdit | undefined;
+    for (const id of act.ids) {
+      const owner = owners.get(id);
+      if (owner && (!by || owner.revision > by.revision)) by = owner;
+    }
+    const who = whoFor(by ?? made.at(-1)!, act.job);
+    const batch: Batch = groups.get(who.key) ?? { projectId: after.id, who, moves: { acts: [], slides: new Map(), words: [] }, ghosts: new Map() };
+    groups.set(who.key, batch);
+    batch.moves.acts.push(act);
+    if (act.kind === "remove" || act.gone) { const g = batch.ghosts.size < 12 ? copyBlock(act.ids[0]) : null; if (g) batch.ghosts.set(act.ids[0], g); }
+  }
+  const list = [...groups.values()];
+  if (list.length) list[0].moves.slides = slides;
+  if (words.length) markWords(words, whoFor(made.at(-1)!, "Captions").color);
+  waiting.push(...list);
+}
+/** What a block looks like now, pictures and all. */
+function copyBlock(id: string): Ghost | null {
+  const el = [...document.querySelectorAll<HTMLElement>(`.timeline-viewport [data-clip-id="${CSS.escape(id)}"]`)].find((e) => e.offsetHeight);
+  if (!el?.parentElement) return null;
+  const node = el.cloneNode(true) as HTMLElement, from = el.querySelectorAll("canvas"), to = node.querySelectorAll("canvas");
+  from.forEach((c, i) => { if (c.width && c.height) { to[i].width = c.width; to[i].height = c.height; to[i].getContext("2d")?.drawImage(c, 0, 0); } });
+  for (const a of ["data-clip-id", "data-agent-item", "role", "tabindex", "title", "aria-label", "aria-pressed"]) node.removeAttribute(a);
+  node.querySelectorAll(".al-wash, .al-edge").forEach((n) => n.remove());
+  node.classList.remove("selected");
+  node.classList.add("al-ghost");
+  node.setAttribute("aria-hidden", "true");
+  node.inert = true;
+  return { node, lane: el.parentElement, width: el.offsetWidth };
+}
+/** Transcript words an agent changed take its colour for a moment (the transcript scrolls on its own). */
+function markWords(ids: string[], color: string) {
+  requestAnimationFrame(() => {
+    for (const id of ids.slice(0, 200)) document.querySelectorAll<HTMLElement>(`.transcript [data-word-id="${CSS.escape(id)}"]`).forEach((w) => {
+      w.style.setProperty("--al", color);
+      w.dataset.agentLight = "";
+      setTimeout(() => { delete w.dataset.agentLight; w.style.removeProperty("--al"); }, 3200);
+    });
+  });
+}
+
 // ---- Who is on this video
-const shows = (r: LightRow) => !r.stopped && !r.closed && r.state !== "stopped" && (isWorking(r) || r.state === "ready" || Date.now() - r.lastContact < 10 * 60_000);
 const nameOf = (r: LightRow) => r.label || r.client;
-const tagOf = (r: LightRow | undefined, l: Light) => {
-  const where = r?.helperName || r?.area?.name;
-  return where ? `${r?.label || l.label} · ${where}` : r?.label || l.label;
-};
 /** Agents shown on a video's bar: working first, then the rest that are still around. */
 export function agentsOnVideo(rows: LightRow[] | undefined, projectId: string | undefined) {
   const on = (rows || []).filter((r) => r.projectId === projectId && !r.stopped && !r.closed && r.state !== "stopped" && (isWorking(r) || r.state === "ready"));
@@ -124,218 +156,216 @@ export function AgentGroupBar({ rows, lastChange, onChanges, onStopAll }: { rows
   );
 }
 
-type Mark = { id: string; color: string; start: number; end: number };
-type RulerLine = { key: string; left: number; width: number; lane: number; colors: string[] };
-/**
- * Ruler layout, in ruler pixels: one thin line per agent area. Agents with the same area share one line (striped
- * in their colours). Different areas that overlap stack their lines (3 px apart). Names ride on the cursors.
- */
-export function rulerLayout(marks: Mark[], zoom: number) {
-  const groups = new Map<string, Mark[]>();
-  for (const m of [...marks].sort((a, b) => a.start - b.start || a.end - b.end || (a.id < b.id ? -1 : 1))) {
-    const k = `${m.start}:${m.end}`;
-    groups.set(k, [...(groups.get(k) || []), m]);
-  }
-  const lanes: number[] = [], lines: RulerLine[] = [];
-  for (const [key, ms] of groups) {
-    const left = 144 + seconds(ms[0].start) * zoom, width = Math.max(4, seconds(ms[0].end - ms[0].start) * zoom);
-    let lane = lanes.findIndex((end) => end <= left + 0.5);
-    if (lane < 0) lane = lanes.length;
-    lanes[lane] = left + width;
-    lines.push({ key, left, width, lane: Math.min(lane, 2), colors: ms.map((m) => m.color) });
-  }
-  return lines;
-}
+// ---- Player
+const FLY = 200, GROW = 260, FADE = 480, STAY = 900, LEAVE = 240, MARKER = 1900;
+const OUT = "cubic-bezier(.22, 1, .36, 1)", BOTH = "cubic-bezier(.65, 0, .35, 1)";
 
-// ---- Ruler: each agent's area as a thin line.
-export function AgentLightRuler({ projectId, zoom, rows }: { projectId?: string; zoom: number; rows?: LightRow[] }) {
-  useLights();
-  const on = useAgentLightOn();
-  if (!on || !projectId) return null;
-  const marks = (rows || []).filter((r) => r.projectId === projectId && shows(r)).flatMap((r): Mark[] => {
-    const fallback = lastRange.get(r.id);
-    const area = r.area ?? (fallback?.projectId === projectId ? fallback : undefined);
-    return area && area.end > area.start ? [{ id: r.id, color: agentColor(r.color), start: area.start, end: area.end }] : [];
-  });
-  const stripes = (c: string[]) => (c.length === 1 ? c[0] : `repeating-linear-gradient(90deg, ${c.map((x, i) => `${x} ${i * 10}px ${(i + 1) * 10}px`).join(", ")})`);
-  return <>{rulerLayout(marks, zoom).map((l) => (
-    <i key={l.key} className="al-ruler-mark" aria-hidden="true" style={{ left: l.left, width: l.width, bottom: l.lane * 3, background: stripes(l.colors) }} />
-  ))}</>;
-}
+/** One cursor's trip. Points are in its scrolling strip, so it scrolls with the blocks. */
+type Flight = { id: number; who: Who; host: HTMLElement; points: CursorPoint[]; tagY: number; flip: boolean; from?: { x: number; y: number }; free: number; gone: number };
+type Marker = { key: string; who: Who; side: "left" | "right"; count: number; start: number; until: number; beat: number };
+let flights = 0;
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const wash = (el: HTMLElement, color: string, delay: number, hold: number, edge = 0) => {
+  const w = document.createElement("i");
+  w.className = "al-wash";
+  w.style.setProperty("--al", color);
+  el.append(w);
+  w.animate([{ opacity: 1 }, { opacity: 1, offset: hold / (hold + FADE) }, { opacity: 0 }], { delay, duration: hold + FADE }).finished.catch(() => {}).then(() => w.remove());
+  if (!edge) return;
+  const e = document.createElement("i");
+  e.className = "al-edge";
+  e.style.setProperty("--al", color);
+  el.append(e);
+  e.animate([{ opacity: 1, translate: "0" }, { opacity: 1, translate: `${edge}px 0` }], { delay, duration: hold, easing: OUT }).finished.catch(() => {}).then(() => e.remove());
+};
 
-// ---- Timeline layer: one small cursor per agent, riding the right edge of the item it last touched.
-// host is the clip itself, or the scrolling lane/content for a deletion or a time range.
-type Box = { host: HTMLElement; localLeft: number; localTop: number; inView: boolean; key: string; left: number; top: number; width: number; height: number; gone?: boolean; range?: boolean; x0?: number };
-type Cursor = { box: Box; id: string; color: string; tag: string; client: string; phase: Light["phase"]; pulse: number };
-const esc = (s: string) => CSS.escape(s);
-function laneFor(view: HTMLElement, trackId?: string) {
-  if (trackId === "captions") return view.querySelector<HTMLElement>(".track-captions");
-  if (trackId === "layouts") return view.querySelector<HTMLElement>(".track-layouts:not(.track-zooms)");
-  return trackId ? view.querySelector<HTMLElement>(`.track[data-track-id="${esc(trackId)}"]`) : null;
-}
-/** Full item bounds for pin placement, plus visibility inside the scroll strip for choosing a name. */
-function bounds(view: HTMLElement, el: HTMLElement, r: DOMRect = el.getBoundingClientRect()) {
-  const strip = el.closest(".timeline-scroll, .timeline-layout-scroll") as HTMLElement | null;
-  const s = (strip ?? view).getBoundingClientRect(), v = view.getBoundingClientRect();
-  const ruler = strip?.classList.contains("timeline-scroll") ? strip.querySelector<HTMLElement>(".ruler")?.offsetHeight ?? 30 : 0;
-  const top = Math.max(r.top, s.top + ruler), bottom = Math.min(r.bottom, s.bottom);
-  const left = Math.max(r.left, s.left + 144), right = Math.min(r.right, s.right);
-  const inView = bottom - top >= 2 && right - left >= 2;
-  // Keep the true left/right when only the label column hides part (the box still reads as the clip).
-  // x0: where it starts in the timeline's own coordinates (for its seconds).
-  return { inView, left: r.left - v.left, top: r.top - v.top, width: r.width, height: r.height, x0: r.left - s.left + (strip?.scrollLeft ?? 0) };
-}
-function measure(view: HTMLElement, project: Project, zoom: number, list: Light[]) {
-  const boxes: Box[] = [];
-  const v = view.getBoundingClientRect();
+/** Plays the waiting edits on the blocks React just drew. Reads the layout once, then only starts animations. */
+function play(view: HTMLElement, zoom: number, batches: Batch[], flying: Flight[]) {
+  const now = performance.now(), still = calm(), out: Flight[] = [], far: Marker[] = [];
   const scroll = view.querySelector<HTMLElement>(".timeline-scroll");
-  const scrollLeft = scroll?.scrollLeft ?? 0;
-  for (const l of list) {
-    const marked = new Set<HTMLElement>();
-    const hasItem = l.targets.some(t => t.kind !== "range" && t.kind !== "word");
-    for (const t of l.targets) {
-      if (t.kind === "word" || t.kind === "range") continue;
-      if (t.gone) {
-        const lane = laneFor(view, t.trackId);
-        if (!lane || t.start === undefined || t.end === undefined) continue;
-        const lr = lane.getBoundingClientRect();
-        const x = lr.left + 144 + seconds(t.start) * zoom;
-        const r = new DOMRect(x, lr.top + 6, Math.max(8, seconds(t.end - t.start) * zoom), Math.max(10, lr.height - 12));
-        boxes.push({ key: `${l.key}:${t.id}`, ...bounds(view, lane, r), host: lane, localLeft: x - lr.left, localTop: 6, gone: true });
+  if (!scroll) return { flights: out, far };
+  const blocks = new Map<string, HTMLElement>();
+  view.querySelectorAll<HTMLElement>("[data-clip-id], [data-zoom-id], [data-agent-item]").forEach((el) => {
+    for (const id of [el.dataset.clipId, el.dataset.zoomId, el.dataset.agentItem]) if (id && !blocks.has(id) && el.offsetHeight) blocks.set(id, el);
+  });
+  const strips = new Map<HTMLElement, { host: HTMLElement; box: DOMRect; top: number; hostBox: DOMRect }>();
+  const stripOf = (el: HTMLElement) => {
+    const scroll = el.closest<HTMLElement>(".timeline-scroll, .timeline-layout-scroll");
+    if (!scroll) return null;
+    let s = strips.get(scroll);
+    if (!s) {
+      const host = scroll.querySelector<HTMLElement>(".timeline-content, .layout-timeline-content") ?? scroll, box = scroll.getBoundingClientRect();
+      strips.set(scroll, s = { host, box, top: box.top + (scroll.querySelector<HTMLElement>(".ruler")?.offsetHeight ?? 0), hostBox: host.getBoundingClientRect() });
+    }
+    return s;
+  };
+  const px = (us: number) => seconds(us) * zoom, slid = new Set<string>();
+  for (const { who, moves, ghosts } of batches) {
+    // Where each act shows. One that is out of view only counts on the marker at that side.
+    const seen: { act: Act; els: HTMLElement[]; ghost?: Ghost; left: number; right: number; y: number; h: number; host: HTMLElement }[] = [];
+    const hidden = { left: 0, right: 0 }, near = { left: { start: 0 }, right: { start: 0 } };
+    for (const act of moves.acts) {
+      const ghost = ghosts.get(act.ids[0]), els = [...new Set(act.ids.flatMap((id) => blocks.get(id) ?? []))];
+      const lead = els[0] ?? ghost?.lane, strip = lead ? stripOf(lead) : null;
+      const wide = act.gone ?? 0;
+      let left = act.start === null ? 0 : 144 + px(act.start), right = act.end === null ? 0 : 144 + px(act.end + wide);
+      const box = els[0]?.getBoundingClientRect();
+      if (strip && box && act.start === null) { left = box.left - strip.hostBox.left; right = box.right - strip.hostBox.left; }
+      const shift = scroll.scrollLeft, side = right <= shift + 146 ? "left" : left >= shift + scroll.clientWidth - 2 ? "right" : null;
+      const row = box ?? ghost?.lane.getBoundingClientRect();
+      if (side || !strip || !row) {
+        if (side) { if (!hidden[side]++ || side === "left") near[side] = { start: act.start ?? 0 }; }
         continue;
       }
-      const ids = t.kind === "motion" ? project.clips.filter((c) => c.motionId === t.id).map((c) => c.id) : [t.id!];
-      const attr = t.kind === "zoom" ? "data-zoom-id" : "data-clip-id";
-      for (const id of ids)
-        view.querySelectorAll<HTMLElement>(`[${attr}="${esc(id)}"], [data-agent-item="${esc(id)}"]`).forEach((el, i) => {
-          if (!el.offsetHeight || marked.has(el)) return;
-          marked.add(el);
-          boxes.push({ key: `${l.key}:${id}:${i}`, ...bounds(view, el), host: el, localLeft: 0, localTop: 0 });
-        });
+      if (seen.length < MOST) seen.push({ act, els, ghost, left, right, y: row.top - strip.hostBox.top, h: row.height, host: strip.host });
     }
-    // Only range-only activity spans lanes. An offscreen or collapsed item stays in its own lane.
-    const range = l.targets.find((t) => t.kind === "range");
-    const content = scroll?.querySelector<HTMLElement>(".timeline-content");
-    if (!hasItem && range?.start !== undefined && scroll && content) {
-      const s = scroll.getBoundingClientRect(), ruler = scroll.querySelector<HTMLElement>(".ruler")?.offsetHeight ?? 30;
-      const left = s.left - v.left + 144 + seconds(range.start) * zoom - scrollLeft;
-      const width = Math.max(3, seconds((range.end ?? range.start) - range.start) * zoom);
-      const localLeft = 144 + seconds(range.start) * zoom;
-      boxes.push({ key: `${l.key}:range`, left, top: content.getBoundingClientRect().top - v.top + ruler,
-        width, height: content.offsetHeight - ruler, host: content, localLeft, localTop: ruler,
-        inView: left + width > s.left - v.left + 144 && left < s.right - v.left, range: true });
+    for (const side of ["left", "right"] as const) if (hidden[side])
+      far.push({ key: who.key + side, who, side, count: hidden[side], ...near[side], until: now + MARKER, beat: 1 });
+
+    const few = seen.length <= 6, grow = seen.length < 2 ? GROW : Math.max(150, GROW - 20 * seen.length), gap = Math.min(grow * .6, 480 / Math.max(1, seen.length));
+    const land = still ? 0 : FLY, trips = new Map<HTMLElement, CursorPoint[]>();
+    let first = Infinity;
+    seen.forEach(({ act, els, ghost, left, right, y, h, host }, i) => {
+      const at = land + i * gap, color = who.color, mid = y + h * .5, trip = trips.get(host) ?? [];
+      trips.set(host, trip);
+      const go = (from: number, to: number, time = grow) => traceBlock(trip, { x: from, y: mid, at, press: true }, { x: to, y: mid, at: at + time });
+      const shrink = (ghost: Ghost, a: number, b: number, delay: number) => {
+        // Only the part that goes, a..b (px in the block), closes to its left.
+        ghost.lane.append(ghost.node);
+        const rest = Math.max(0, ghost.width - b);
+        const box = (r: number) => `inset(0 ${r}px 0 ${a}px round 5px)`;
+        ghost.node.animate([{ clipPath: box(rest) }, { clipPath: box(rest + b - a) }], { delay, duration: still ? 1 : GROW, easing: BOTH, fill: "both" })
+          .finished.catch(() => {}).then(() => ghost.node.remove());
+        const w = document.createElement("i");
+        w.className = "al-wash";
+        w.style.setProperty("--al", color);
+        ghost.node.append(w);
+        w.animate([{ opacity: 0 }, { opacity: 1 }], { delay: delay - 90, duration: 90, fill: "both" });
+      };
+      if (act.kind !== "change" && act.kind !== "move" && act.kind !== "add") first = Math.min(first, at + (act.kind === "cut" ? 120 : 0));
+      else if (act.kind === "add") first = Math.min(first, at);
+      if (act.kind === "add" || (act.kind === "trim" && !act.gone)) {
+        const head = act.edge === "start", part = act.was ? Math.min(1, act.was / Math.max(1, act.end! - act.start!)) : 0;
+        for (const el of els) {
+          const start = `${(1 - part) * 100}%`;
+          if (!still) el.animate([{ clipPath: head ? `inset(-1px -1px -1px ${start} round 5px)` : `inset(-1px ${start} -1px -1px round 5px)` }, { clipPath: "inset(-1px -1px -1px -1px round 5px)" }], { delay: at, duration: grow, easing: OUT, fill: "backwards" });
+          wash(el, color, at, grow, few && !part && !still ? right - left : 0);
+        }
+        if (head) go(left + (right - left) * (1 - part), left); else go(left + (right - left) * part, right);
+      } else if (act.kind === "remove" || act.kind === "trim") {
+        if (ghost) {
+          const whole = ghost.width, gone = act.gone ? px(act.gone) : whole;
+          shrink(ghost, act.kind === "remove" ? 0 : act.edge === "start" ? 0 : whole - gone, act.kind === "remove" || act.edge !== "start" ? whole : gone, at);
+          const to = act.kind === "remove" || act.edge === "start" ? left : right - gone;
+          go(to + gone, to, GROW);
+        } else go(left, left);
+      } else if (act.kind === "cut") {
+        const line = document.createElement("i"), lane = els[0]?.parentElement;
+        line.className = "al-slice";
+        line.style.cssText = `--al:${color};left:${left - 1}px;top:${(els[0]?.offsetTop ?? 0) - 3}px;height:${h + 6}px`;
+        lane?.append(line);
+        line.animate([{ opacity: 1, scale: "1 0" }, { opacity: 1, scale: "1 1", offset: .3, easing: "linear" }, { opacity: 0, scale: "1 1" }], { delay: at, duration: 500, easing: OUT }).finished.catch(() => {}).then(() => line.remove());
+        if (!still) els.forEach((el, k) => el.animate([{ translate: "0" }, { translate: `${k ? 3 : -3}px 0`, offset: .25 }, { translate: "0" }], { delay: at + 120, duration: GROW, easing: "ease-out", composite: "add" }));
+        if (act.gone && ghost) { const a = left - parseFloat(ghost.node.style.left); shrink(ghost, a, a + px(act.gone), at + 120); }
+        traceBlock(trip, { x: left, y, at, press: true }, { x: left, y: mid, at: at + 150 });
+      } else {
+        if (act.kind === "move" && !still) for (const el of els) el.animate([{ translate: `${px(act.was! - act.start!)}px 0`, zIndex: 4 }, { translate: "0 0", zIndex: 4 }], { delay: at, duration: grow, easing: BOTH, fill: "backwards", composite: "add" });
+        for (const el of els) wash(el, color, at, act.kind === "move" ? grow : 120);
+        if (act.kind === "move") go(144 + px(act.was!) + Math.min(24, (right - left) / 2), left + Math.min(24, (right - left) / 2));
+        else { const x = Math.max(left + Math.min(24, (right - left) / 2), 150 + scroll.scrollLeft); go(x, x, 120); }
+      }
+    });
+    // What comes after an edit waits for it, then closes up (or makes room) with it.
+    if (!still && Number.isFinite(first)) for (const [id, was] of moves.slides) {
+      const el = blocks.get(id), d = px(was);
+      if (!el || slid.has(id) || Math.abs(d) < .5 || Math.abs(d) > scroll.clientWidth) continue;
+      slid.add(id);
+      el.animate([{ translate: `${d}px 0` }, { translate: "0 0" }], { delay: first, duration: GROW, easing: BOTH, fill: "backwards", composite: "add" });
+    }
+    for (const [host, points] of trips) {
+      const last = points.at(-1)!.at, free = now + last;
+      // The same cursor goes on if it is done; an edit that lands while it works gets a cursor of its own.
+      const same = flying.find((f) => f.who.key === who.key && f.host === host && f.free <= now && f.gone - LEAVE > now && !out.some((o) => o.id === f.id));
+      const rest = same?.points.at(-1);
+      // Keep adjacent name tags apart and put the tag beside the arrow on a short fixed lane.
+      const tip = points.at(-1)!, strip = stripOf(host)!;
+      const flip = tip.x > strip.box.right - strip.hostBox.left - 134;
+      const low = strip.top - strip.hostBox.top, high = strip.box.bottom - strip.hostBox.top;
+      const occupied = [...flying, ...out].filter(f => f.host === host && f.id !== same?.id && f.gone > now);
+      const tagY = [12, -22, 31, -41].find(offset => {
+        const y = tip.y + offset;
+        return y >= low && y + 16 <= high && occupied.every(f => {
+          const other = f.points.at(-1)!;
+          return Math.abs(other.y + f.tagY - y) >= 18 || Math.abs(other.x - tip.x) >= 112;
+        });
+      }) ?? Math.max(low - tip.y, Math.min(12, high - tip.y - 18));
+      out.push({ id: same?.id ?? ++flights, who, host, points, tagY, flip, ...(rest ? { from: { x: rest.x, y: rest.y } } : {}), free, gone: free + STAY + LEAVE });
     }
   }
-  return boxes;
+  return { flights: out, far };
 }
 
-export function AgentLightTimeline({ project, zoom, rows }: { project?: Project | null; zoom: number; rows?: LightRow[] }) {
-  const ver = useLights();
-  const on = useAgentLightOn();
-  const root = useRef<HTMLDivElement>(null);
-  const [cursors, setCursors] = useState<Cursor[]>([]);
-  const projectId = project?.id;
-  const mine = useMemo(() => (on && projectId ? lights.filter((l) => l.projectId === projectId) : []), [ver, on, projectId]);
-  // Cursors: agents still on this video, at their newest target.
-  const cursorLights = useMemo(() => {
-    if (!on || !projectId) return [];
-    return (rows || []).filter((r) => r.projectId === projectId && shows(r)).flatMap((r) => {
-      const l = last.get(r.id);
-      return l && l.projectId === projectId ? [{ r, l }] : [];
-    });
-  }, [ver, on, projectId, rows]);
-  const paint = useRef<() => void>(() => {});
-  paint.current = () => {
-    const el = root.current?.parentElement;
-    if (!el || !project) return;
-    // A change with no seconds of its own (a zoom is in source time): its items give the ruler line.
-    let grew = false;
-    for (const l of mine) {
-      if (l.phase !== "changed" || ranged.has(l.key) || l.targets.some((t) => t.kind === "range")) continue;
-      const own = measure(el, project, zoom, [l]).filter((b) => b.x0 !== undefined);
-      if (!own.length) continue;
-      ranged.add(l.key); grew = true;
-      const us = (x: number) => Math.max(0, Math.round(((x - 144) / zoom) * 1e6));
-      lastRange.set(l.sessionId, { projectId: l.projectId, start: us(Math.min(...own.map((b) => b.x0!))), end: us(Math.max(...own.map((b) => b.x0! + b.width))) });
-    }
-    const next: Cursor[] = [];
-    for (const { r, l } of [...cursorLights].sort((a, b) => (a.r.id < b.r.id ? -1 : 1))) {
-      const targets = measure(el, project, zoom, [l]);
-      const box = targets.findLast(x => x.inView) ?? targets.at(-1);
-      if (box) next.push({ box, id: r.id, color: agentColor(r.color ?? l.color), tag: tagOf(r, l), client: r.client, phase: l.phase, pulse: l.key });
-    }
-    if (grew) queueMicrotask(bump);
-    setCursors((old) => (!next.length && !old.length ? old : next));
-  };
-  useLayoutEffect(() => paint.current(), [ver, mine, cursorLights, zoom, project?.revision, rows]);
-  // Follow lanes being added, folded or resized, but only while an agent is on this video.
-  const active = cursorLights.length > 0;
+export function AgentLightTimeline({ project, zoom, onJump }: { project?: Project | null; zoom: number; onJump: (start: number) => void }) {
+  const on = useAgentLightOn(), root = useRef<HTMLDivElement>(null);
+  const [cursors, setCursors] = useState<Flight[]>([]);
+  const [markers, setMarkers] = useState<Marker[]>([]);
+  const flying = useRef(cursors);
+  flying.current = cursors;
+  useEffect(() => { stages++; return () => { if (!--stages) { waiting = []; heard = []; } }; }, []);
+  // Another zoom or video: the trips' places no longer fit.
+  useLayoutEffect(() => { setCursors([]); setMarkers([]); }, [zoom, project?.id, on]);
+  useLayoutEffect(() => {
+    const view = root.current?.parentElement, now = performance.now();
+    const batches = waiting.filter((b) => b.projectId === project?.id);
+    waiting = [];
+    if (!view || !batches.length || !on) return;
+    const { flights: next, far } = play(view, zoom, batches, flying.current);
+    if (next.length) setCursors((old) => [...old.filter((f) => f.gone > now && !next.some((n) => n.id === f.id)), ...next]);
+    if (far.length) setMarkers((old) => far.reduce((list, m) => {
+      const same = list.find((x) => x.key === m.key && x.until > now);
+      return [...list.filter((x) => x.key !== m.key && x.until > now), same ? { ...m, count: same.count + m.count, beat: same.beat + 1 } : m];
+    }, old));
+  }, [project]);
+  const ends = Math.min(...cursors.map((f) => f.gone), ...markers.map((m) => m.until));
   useEffect(() => {
-    const el = root.current?.parentElement;
-    if (!el || !active) return;
-    let frame = 0;
-    const again = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; paint.current(); }); };
-    el.addEventListener("scroll", again, true);
-    window.addEventListener("resize", again);
-    const ro = new ResizeObserver(again);
-    ro.observe(el);
-    const items = ".track, .timeline-clip, .group-mark";
-    const lanes = new MutationObserver(records => {
-      if (records.some(r => r.type === "attributes" || [...r.addedNodes, ...r.removedNodes]
-        .some(n => n instanceof Element && (n.matches(items) || n.querySelector(items))))) again();
-    });
-    lanes.observe(el, { childList: true, subtree: true, attributeFilter: ["hidden"] });
-    return () => { lanes.disconnect(); el.removeEventListener("scroll", again, true); window.removeEventListener("resize", again); ro.disconnect(); cancelAnimationFrame(frame); };
-  }, [active]);
-  // Transcript words: marked in place (the transcript scrolls on its own).
-  useEffect(() => {
-    const marked = [...document.querySelectorAll<HTMLElement>("[data-agent-light]")];
-    for (const el of marked) { delete el.dataset.agentLight; el.style.removeProperty("--al"); }
-    for (const l of mine)
-      for (const t of l.targets)
-        if (t.kind === "word" && t.id)
-          document.querySelectorAll<HTMLElement>(`.transcript [data-word-id="${esc(t.id)}"]`).forEach((w) => {
-            w.dataset.agentLight = l.phase;
-            w.style.setProperty("--al", agentColor(l.color));
-          });
-  }, [mine]);
+    if (!Number.isFinite(ends)) return;
+    const t = setTimeout(() => { const now = performance.now(); setCursors((old) => old.filter((f) => f.gone > now)); setMarkers((old) => old.filter((m) => m.until > now)); }, Math.max(0, ends - performance.now()) + 10);
+    return () => clearTimeout(t);
+  }, [ends, cursors, markers]);
   if (!on || !project) return null;
+  const taken = { left: 0, right: 0 };
   return (
-    <div className="al-layer" ref={root} aria-hidden="true">
-      {cursors.map(c => <TimelineCursor key={c.id} cursor={c} zoom={zoom} />)}
+    <div className="al-layer" ref={root}>
+      {cursors.map((f) => createPortal(<Cursor key={f.id} flight={f} />, f.host, String(f.id)))}
+      {markers.map((m) => {
+        const y = 44 + 24 * taken[m.side]++;
+        return <button key={m.key} className={`al-far al-far-${m.side}`} style={{ "--al": m.who.color, top: y - 10 } as React.CSSProperties}
+          aria-label={`Show ${m.count} ${m.count === 1 ? "edit" : "edits"} by ${m.who.name}`} onClick={() => { setMarkers((old) => old.filter((x) => x.key !== m.key)); onJump(m.start); }}>
+          {m.who.client && <AgentLogo name={m.who.client} />}<span>{m.who.name}</span><b key={m.beat}>{m.count}</b>
+          <svg viewBox="0 0 6 10" aria-hidden="true"><path d="M1 1l4 4-4 4" /></svg>
+        </button>;
+      })}
     </div>
   );
 }
 
-// Pin the cursor on its item's right edge (a clip being drawn in grows under it). The anchor lives in the
-// item and the cursor in the lane, so Chromium keeps both in the same scroll frame, including during drags.
-function TimelineCursor({ cursor: c, zoom }: { cursor: Cursor; zoom: number }) {
-  const { host, localLeft, localTop, width } = c.box;
-  const lane = host.closest<HTMLElement>(".track, .group-overview") ?? host;
-  const anchor = `--agent-pin-${esc(c.id)}`;
-  const pin = useRef<HTMLSpanElement>(null);
-  const previous = useRef<{ host: HTMLElement; x: number; y: number } | null>(null);
-  const onItem = !c.box.range && !c.box.gone;
-  const x = onItem ? 0 : localLeft + width, y = localTop;
-  const left = onItem ? "calc(100% - 1px)" : x;
+function Cursor({ flight: f }: { flight: Flight }) {
+  const el = useRef<HTMLSpanElement>(null), arrow = useRef<SVGSVGElement>(null);
   useLayoutEffect(() => {
-    const old = previous.current;
-    previous.current = { host, x, y };
-    if (!old || old.host === host || !old.host.isConnected || !pin.current || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const from = old.host.getBoundingClientRect(), to = pin.current.getBoundingClientRect();
-    const slide = pin.current.animate([
-      { translate: `${from.left + old.x - to.left}px ${from.top + old.y - to.top}px` }, { translate: "0 0" },
-    ], { duration: 220, easing: "ease-out" });
-    const cancel = () => slide.cancel();
-    window.addEventListener("scroll", cancel, true);
-    return () => { window.removeEventListener("scroll", cancel, true); slide.cancel(); };
-  }, [host, x, y, zoom]);
-  return <>
-    {createPortal(<i aria-hidden="true" className="al-pin-anchor" style={{ anchorName: anchor, left, top: y + 4 }} />, host)}
-    {createPortal(<span ref={pin} aria-hidden="true" className={`al-cursor al-${c.phase}`}
-      style={{ positionAnchor: anchor, "--al": c.color } as React.CSSProperties}>
-      <svg key={c.pulse} className="al-arrow" viewBox="0 0 16 16"><path d="M2 1.5 13.5 8 8 9.2 5.4 14.2Z" /></svg>
-      <span className="al-tag"><AgentLogo name={c.client} />{c.tag}</span>
-    </span>, lane)}
-  </>;
+    const node = el.current;
+    if (!node) return;
+    const last = f.points.at(-1)!, first = f.points[0], total = last.at + STAY + LEAVE;
+    const spot = (p: { x: number; y: number }) => `${p.x}px ${p.y}px`, from = f.from ?? { x: first.x - 64, y: first.y - 46 };
+    const still = calm();
+    const steps: Keyframe[] = still ? [{ translate: spot(last), opacity: 1, offset: 0 }]
+      : [{ translate: spot(from), opacity: f.from ? 1 : 0, offset: 0, easing: BOTH }, ...f.points.map((p) => ({ translate: spot(p), opacity: 1, offset: p.at / total, easing: p.press ? OUT : BOTH }))];
+    const trip = node.animate([...steps, { translate: spot(last), opacity: 1, offset: (total - LEAVE) / total }, { translate: spot(last), opacity: 0, offset: 1 }], { duration: total, fill: "both" });
+    const taps = still ? [] : f.points.filter((p) => p.press).slice(0, 8).map((p) =>
+      arrow.current!.animate([{ scale: 1 }, { scale: .72 }, { scale: 1 }], { delay: p.at, duration: 150 }));
+    return () => { trip.cancel(); taps.forEach((t) => t.cancel()); };
+  }, [f]);
+  return <span ref={el} aria-hidden="true" className="al-cursor" style={{ "--al": f.who.color } as React.CSSProperties}>
+    <svg ref={arrow} className="al-arrow" viewBox="0 0 16 16"><path d="M2 1.5 13.5 8 8 9.2 5.4 14.2Z" /></svg>
+    <span className="al-tag" style={{ top: f.tagY, ...(f.flip ? { left: "auto", right: 6 } : {}) }}>{f.who.client && <AgentLogo name={f.who.client} />}{f.who.name}</span>
+  </span>;
 }

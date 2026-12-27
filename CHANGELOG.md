@@ -4,6 +4,20 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.15.3 — 2026-12-27 — Frame capture on Windows
+
+1. Fixes frame capture on Windows when folder names are very long.
+
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.15.3)
+
+## 0.15.2 — 2026-12-27 — Faster Review Notes on large cloud projects
+
+1. Review Notes capture frames quickly on large cloud projects without copying full video files.
+2. Adding a review note no longer waits behind background agent checks, and cancelling or moving frames stops the old capture immediately.
+3. Review drafts notify you right away if the video changes while preparing a frame, with inline Retry and Stop waiting options.
+
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.15.2)
+
 ## 0.15.1 — 2026-12-27 — Smoother timeline and layout changes
 
 1. The camera stays on screen while a layout moves from full camera to the corner.

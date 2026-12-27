@@ -272,6 +272,7 @@ async function checkPermissions(call, project) {
     await run(desktop, "editor_edit", edit, true);
     await run(desktop, "editor_preview", { start: 0, end: 500000, show: ["video"] }, true);
     const frame = await desktop.callTool({ name: "editor_frame", arguments: { time: 0, revision: edit.revision } });
+    assert.ok(!frame.isError, frame.content[0]?.text);
     assert.equal(frame.content[1]?.type, "image");
     const kept = await run(manual, "editor_edit", {
       revision: edit.revision, command: { type: "rename", name: "Keep this edit" },
@@ -544,6 +545,27 @@ async function checkPermissions(call, project) {
     };
     await editPicture({ type: "gradeCopy", sourceProjectId: "unshared" }, true);
     await editPicture({ type: "gradeSave", name: "Outside", cubePath: "unshared.cube" }, true);
+    const mix = { action: "mix", revision, clipIds: [ids[1]], denoise: 85 };
+    await run(manual, "editor_process_audio", { ...mix, revision: revision - 1 }, true);
+    let mixJob = await run(manual, "editor_process_audio", mix);
+    const mixDeadline = Date.now() + 16000;
+    while (["queued", "running"].includes(mixJob.state) && Date.now() < mixDeadline) {
+      await new Promise(resolve => setTimeout(resolve, 200));
+      mixJob = await run(manual, "editor_process_audio", { action: "status", jobId: mixJob.id });
+    }
+    assert.equal(mixJob.state, "ready", JSON.stringify(mixJob));
+    const mixed = (await run(manual, "editor_state")).project;
+    assert.deepEqual(mixed.sound.map(r => r.denoise), [0, 85]);
+    assert.ok(mixed.sound[1].agent);
+    assert.equal(mixed.revision, revision + 1);
+    const all = await run(manual, "editor_process_audio", { ...mix, revision: mixed.revision, clipIds: ids, denoise: 60 });
+    assert.equal(all.state, "ready");
+    assert.deepEqual((await run(manual, "editor_state")).project.sound.map(r => r.denoise), [60]);
+    await run(manual, "editor_history", { action: "undo", changeIds: [all.changeId] });
+    const restoredMix = (await run(manual, "editor_state")).project;
+    assert.deepEqual(restoredMix.sound.map(r => r.denoise), [0, 85]);
+    revision = restoredMix.revision;
+    console.log("Paired Sound mix, stale revision, cached apply to all and undo verified");
     const job = await run(manual, "editor_process_audio", { action: "denoise", revision, assetId, reductionDb: 6 });
     let report = job;
     const deadline = Date.now() + 16000;
@@ -990,7 +1012,10 @@ async function exercise(win) {
     project = await edit({ type: "canvas", value: { width: 320, height: 180 } });
     project = await edit({ type: "cutRange", start: 500000, end: 1000000, ripple: true });
     assert.equal(project.clips.length, 2);
-    assert.equal((await call("history", { direction: "undo" })).project.clips.length, 1);
+    // An undo intended for a different project must leave this cut alone.
+    await assert.rejects(call("history", { projectId: "another-project", direction: "undo" }), /open project changed/);
+    assert.equal((await call("state")).project.revision, project.revision);
+    assert.equal((await call("history", { projectId: project.id, direction: "undo" })).project.clips.length, 1);
     ({ project } = await call("history", { direction: "redo" }));
   }
   await checkManualConnection(call, project);

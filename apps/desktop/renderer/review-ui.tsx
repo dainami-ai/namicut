@@ -42,6 +42,7 @@ import { Menu } from "./materials-grid";
 import type { AgentRow } from "./agents-ui";
 
 import { ReviewCards, imageURL, stamp, type ReviewMenu } from "./review-list";
+import { onApp } from "./app-events";
 type Draft = {
   id: string;
   version: number;
@@ -330,7 +331,7 @@ export function ReviewWorkspace({
   }, [key]);
   useEffect(
     () =>
-      window.nami.subscribe((e) => {
+      onApp((e) => {
         if (e.type === "review-seek") setShowFrozen(false);
       }),
     [],
@@ -411,20 +412,48 @@ export function ReviewWorkspace({
   // The placeholder describes the displayed frame and may be drawn on. Only
   // its matching completed capture can be saved. A late result can't revive a draft.
   const pending = stored?.pending ? stored.capture : null;
+  const [slowCapture, setSlowCapture] = useState(false);
+  const retryForce = useRef(false);
   useEffect(() => {
-    if (!pending) return;
+    if (!pending || pending.revision === p.revision) return;
+    setDraft((d) =>
+      d?.capture.id === pending.id && d.pending
+        ? {
+            ...d,
+            pending: false,
+            queued: false,
+            failure: "The video changed while preparing this frame.",
+          }
+        : d,
+    );
+  }, [pending, p.revision]);
+  useEffect(() => {
+    setSlowCapture(false);
+    if (!pending || pending.revision !== p.revision) return;
     let alive = true;
+    let settled = false;
+    const force = retryForce.current;
+    retryForce.current = false;
+    const slowTimer = window.setTimeout(() => {
+      if (alive && !settled) setSlowCapture(true);
+    }, 4000);
     const finishCapture = (patch: Partial<Draft>) => {
-      if (alive)
+      settled = true;
+      window.clearTimeout(slowTimer);
+      if (alive) {
+        setSlowCapture(false);
         setDraft((d) =>
           d?.capture.id === pending.id ? { ...d, pending: false, ...patch } : d,
         );
+      }
     };
     window.nami
       .call("reviewCapture", {
         projectId: p.id,
         time: pending.time,
         revision: pending.revision,
+        requestId: pending.id,
+        ...(force ? { force: true } : {}),
       })
       .then((capture: ReviewCapture) => finishCapture({ capture }))
       .catch((e: Error) =>
@@ -435,6 +464,12 @@ export function ReviewWorkspace({
       );
     return () => {
       alive = false;
+      window.clearTimeout(slowTimer);
+      if (!settled) {
+        void window.nami
+          .call("reviewCaptureCancel", { requestId: pending.id })
+          .catch(() => {});
+      }
     };
   }, [pending, p.id]);
   useEffect(() => {
@@ -1232,13 +1267,35 @@ export function ReviewWorkspace({
                 <p className="review-muted" role="status">
                   {draft.queued
                     ? "Draft saved here. Finishing frame…"
-                    : "Preparing frame…"}
+                    : slowCapture
+                      ? "Still preparing frame…"
+                      : "Preparing frame…"}{" "}
+                  {draft.queued && (
+                    <button onClick={() => change({ queued: false })}>
+                      Stop waiting
+                    </button>
+                  )}
+                  {slowCapture && !draft.queued && (
+                    <button
+                      onClick={() => {
+                        retryForce.current = true;
+                        capture(true, draft.capture.time);
+                      }}
+                    >
+                      Retry
+                    </button>
+                  )}
                 </p>
               )}
               {draft.failure && (
                 <p role="alert" className="review-error">
                   {draft.failure}{" "}
-                  <button onClick={() => capture(true, draft.capture.time)}>
+                  <button
+                    onClick={() => {
+                      retryForce.current = true;
+                      capture(true, draft.capture.time);
+                    }}
+                  >
                     Retry at {stamp(draft.capture.time)}
                   </button>
                 </p>

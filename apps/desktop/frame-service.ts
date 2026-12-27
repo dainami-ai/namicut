@@ -19,13 +19,15 @@ export type FrameRequest = {
 
 /**
  * Draws frame pictures in hidden workers so agents never need the visible editor and never move
- * the user's playhead. Two lines: single frames (one at a time, never behind a preview) and
- * previews (up to two at once). Requests from a stopped agent can be cancelled.
+ * the user's playhead. Three lines: single frames (one at a time, never behind a preview),
+ * interactive review captures (one dedicated slot, never behind agent frames) and previews (up to
+ * two at once). Requests from a stopped agent or cancelled draft can be cancelled.
  */
 export class FrameService {
   /** Free slots per line; a job waits for a slot in its own line only. */
   private lines = {
     frame: { free: [0], next: [] as ((slot: number) => void)[] },
+    review: { free: [3], next: [] as ((slot: number) => void)[] },
     preview: { free: [1, 2], next: [] as ((slot: number) => void)[] },
   };
   private running = new Map<string, AbortController>();
@@ -49,7 +51,7 @@ export class FrameService {
       catch (e: any) { return e.code === "ESRCH"; }
     };
     for (const entry of await fs.readdir(this.workRoot, { withFileTypes: true }).catch(() => [])) {
-      const match = /^slot-(\d+)-[a-f0-9-]{36}$/.exec(entry.name);
+      const match = /^slot-(\d+)-(?:[a-f0-9]{8}|[a-f0-9-]{36})$/.exec(entry.name);
       if (!entry.isDirectory() || !match || !stopped(Number(match[1]))) continue;
       const root = path.join(this.workRoot, entry.name);
       try {
@@ -71,28 +73,38 @@ export class FrameService {
     const prior = this.idle.get(slot);
     this.idle.delete(slot);
     if (prior) clearTimeout(prior.timer);
-    const discard = (root: string) => fs.rm(root, { recursive: true, force: true }).catch(() => {});
+    const discard = (dir: string) => fs.rm(dir, { recursive: true, force: true }).catch(() => {});
     const retiring = prior && prior.key !== key ? discard(prior.root) : undefined;
-    const root = prior?.key === key ? prior.root : path.join(this.workRoot, `slot-${process.pid}-${uid()}`);
+    // Keep this name short: Windows image tools fail once a whole path reaches 260 characters.
+    const slotDir = prior?.key === key ? prior.root : path.join(this.workRoot, `slot-${process.pid}-${uid().slice(0, 8)}`);
+    const snapshotRoot = path.join(slotDir, "snapshot");
     try {
-      const result = await work(root);
+      const result = await work(snapshotRoot);
       await retiring;
       const timer = setTimeout(() => {
-        if (this.idle.get(slot)?.root !== root) return;
+        if (this.idle.get(slot)?.root !== slotDir) return;
         this.idle.delete(slot);
-        void discard(root);
+        void discard(slotDir);
       }, this.idleMs).unref();
-      this.idle.set(slot, { key, root, timer });
+      this.idle.set(slot, { key, root: slotDir, timer });
       return result;
     } catch (error) {
       // A stopped worker might have left an incomplete copy or an old manifest.
-      await discard(root);
+      await discard(slotDir);
       throw error;
     }
   }
 
-  render(request: Omit<FrameRequest, "output">, owner = ""): Promise<Buffer> {
-    return this.enqueue("frame", owner, (slot) => this.withRoot(slot, request.root, root => this.run({ ...request, root }, owner)));
+  render(
+    request: Omit<FrameRequest, "output">,
+    owner = "",
+    options: { line?: "frame" | "review"; timeoutMs?: number } = {},
+  ): Promise<Buffer> {
+    const line = options.line ?? "frame";
+    const timeoutMs = options.timeoutMs ?? this.timeoutMs;
+    return this.enqueue(line, owner, (slot) =>
+      this.withRoot(slot, request.root, (root) => this.run({ ...request, root }, owner, timeoutMs)),
+    );
   }
 
   /** A preview (frame sheet, sound facts, small video) waits in the preview line, never in front of single frames. */
@@ -128,7 +140,7 @@ export class FrameService {
     });
   }
 
-  private enqueue<T>(lineName: "frame" | "preview", owner: string, job: (slot: number) => Promise<T>): Promise<T> {
+  private enqueue<T>(lineName: "frame" | "review" | "preview", owner: string, job: (slot: number) => Promise<T>): Promise<T> {
     const line = this.lines[lineName];
     const queuedAt = Date.now();
     let waiter!: { owner: string; reject: (e: Error) => void };
@@ -154,12 +166,14 @@ export class FrameService {
       }
     });
     void cancelled.catch(() => {});
+    void work.catch(() => {});
     return Promise.race([work, cancelled]);
   }
 
-  /** Cancels queued and running frames for one owner (for example a stopped agent). */
+  /** Cancels queued and running frames for one owner (for example a stopped agent or discarded draft). */
   cancel(owner: string) {
     this.cancelled.set(owner, Date.now());
+    if (this.cancelled.size > 200) this.cancelled.delete(this.cancelled.keys().next().value!);
     for (const w of this.waiting)
       if (w.owner === owner) {
         this.waiting.delete(w);
@@ -168,11 +182,11 @@ export class FrameService {
     for (const [id, c] of this.running) if (id.startsWith(owner + ":")) c.abort();
   }
 
-  private async run(request: Omit<FrameRequest, "output">, owner: string) {
+  private async run(request: Omit<FrameRequest, "output">, owner: string, timeoutMs: number) {
     const dir = path.join(this.workRoot, "jobs", uid());
     const output = path.join(dir, "frame.png");
     try {
-      await this.spawnWorker({ ...request, output }, dir, owner, this.timeoutMs, "Drawing the frame took too long. Try again, or try a shorter project.");
+      await this.spawnWorker({ ...request, output }, dir, owner, timeoutMs, "Drawing the frame took too long. Try again, or try a shorter project.");
       return await fs.readFile(output);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });

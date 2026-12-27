@@ -5,6 +5,8 @@ import type { WallpaperDraft } from "./background-picker";
 import { canvasBackground } from "./canvas-background";
 import { ClipFilmstrip } from "./clip-filmstrip";
 import { forgetFilm, holdFilm } from "./film-tiles";
+import { isInstant, PendingEdits } from "./pending-edits";
+import { nearestSnap, snapDrag, snapTargets } from "./timeline-snap";
 import {motionSourceKey} from "../../../packages/project-core/index";
 import { sceneLengthIssue, type SceneLength, type SceneLengthPlan } from "../../../packages/project-core/scene-length";
 import { SceneLengthDialog } from "./scene-length-dialog";
@@ -47,7 +49,7 @@ import {
   canvasFade,
 } from "../../../packages/project-core/layouts";
 import { layoutStateAt, snapBubble, glideStarts, bubbleSpots, kindLabel, isPortrait } from "../../../packages/project-core/layout-kinds";
-import { SettingsDialog, UpdateDot } from "./settings-ui";
+import { SettingsDialog, UpdateDot, type SettingsTab } from "./settings-ui";
 import { LibraryBrowser } from "./library-browser";
 import { TimelineMenu } from "./timeline-menu";
 import { seamNear, type Seam } from "../../../packages/project-core/seams";
@@ -68,7 +70,7 @@ import {
   captionSegments,
   captionSVG,
 } from "../../../packages/project-core/captions";
-import { TranscriptionTools, useTranscriptionState } from "./transcription-ui";
+import { useTranscriptionState } from "./transcription-ui";
 import { CanvasLayer, type LayerFrame } from "./canvas-tools";
 import { EngineCanvas } from "./engine/engine-canvas";
 import { EnginePlayer, engineUnsupported } from "./engine/engine-player";
@@ -90,8 +92,12 @@ import {
   timelineToolShortcut,
 } from "../../../packages/project-core/layout-presets";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import "./sound-pane.css";
+import { denoisePercent } from "../../../packages/project-core/sound";
+import { SoundPane, Speaker, NoiseIcon, useSoundJob } from "./sound-pane";
 import { createRoot } from "react-dom/client";
 import {
+  captionGaps, captionSize,
   Project,
   Clip,
   Command,
@@ -138,10 +144,11 @@ import "./timeline-look.css";
 import { PagePanel } from "./page-blocks";
 import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, ToggleRow, ChoiceRow, TimecodeBox } from "./panel-controls";
 import { units, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, layerChoices, clipSettings, type InKind, type InDir } from "./panel-values";
-import { AgentGroupBar, AgentLightRuler, AgentLightTimeline, agentsOnVideo, useAgentLightItems } from "./agent-light";
+import { AgentGroupBar, AgentLightTimeline, agentsOnVideo, edited, hearEdits } from "./agent-light";
 import { ProjectSharing, RequestNotice } from "./project-sharing";
-import { AgentsPanel, AgentBar, ConnectAgents, BesideMenu, BesideAsk, BesideNotice, TakeoverNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent, type TakeoverNoticeEvent } from "./agents-ui";
+import { AgentsPanel, AgentBar, BesideMenu, BesideAsk, BesideNotice, TakeoverNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent, type TakeoverNoticeEvent } from "./agents-ui";
 import { DEFAULT_PARTS } from "../pointer";
+import { onApp } from "./app-events";
 declare global {
   interface Window {
     nami: {
@@ -207,6 +214,25 @@ function TimelinePlayhead({ clock, view, scrolled }: { clock: PlaybackClock; vie
   useLayoutEffect(() => clock.subscribe(() => write()), [clock]);
   useLayoutEffect(() => { const fn = () => write(); scrolled.add(fn); return () => { scrolled.delete(fn); }; }, [scrolled]);
   return <div ref={el} className="playhead timeline-playhead"><span /></div>;
+}
+type TimelineMarks = { snap: (at: number | null) => void; blade: (at: number | null) => void };
+const NO_MARKS: TimelineMarks = { snap: () => {}, blade: () => {} };
+/** The snap line and the blade's time tag: moved straight in the page, so a drag or a hover draws nothing else. */
+function TimelineMarkLayer({ marks, view, fps }: { marks: { current: TimelineMarks }; view: { current: { zoom: number; scrollLeft: number } }; fps: number }) {
+  const snap = useRef<HTMLElement>(null), blade = useRef<HTMLSpanElement>(null), text = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const put = (el: HTMLElement | null, at: number | null, centred = "") => {
+      if (!el) return;
+      el.hidden = at === null;
+      if (at !== null) el.style.transform = `translateX(${144 + seconds(at) * view.current.zoom - view.current.scrollLeft}px)${centred}`;
+    };
+    marks.current = {
+      snap: (at) => put(snap.current, at),
+      blade: (at) => { if (at !== null && text.current) text.current.textContent = timecode(at); put(blade.current, at, " translateX(-50%)"); },
+    };
+    return () => { marks.current = NO_MARKS; };
+  }, [marks, view, fps]);
+  return <><i ref={snap} className="timeline-snap" hidden /><span ref={blade} className="blade-tag" hidden><Icon name="cut" size={12} /><span ref={text} /></span></>;
 }
 /** One Back to playhead pill for the timeline and the transcript: shown while following is off. */
 function FollowPill({ clock, onBack }: { clock: PlaybackClock; onBack: () => void }) {
@@ -385,7 +411,11 @@ function App() {
   const [state, setState] = useState<State>(empty),
     stateRef = useRef(state);
   stateRef.current = state;
-  const [showSettings, setShowSettings] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
+  const openSettings = (tab: SettingsTab = "general") => {
+    if (tab !== "agents") setInviteProject(undefined);
+    setSettingsTab(tab);
+  };
   const [showLibrary, setShowLibrary] = useState<null | {
     key?: string; ids?: string[]; context?: boolean; projectId?: string | null;
   }>(null);
@@ -398,9 +428,6 @@ function App() {
     window.addEventListener("namicut-share",share);
     return () => window.removeEventListener("namicut-share",share);
   }, []);
-  const [settingsPanel, setSettingsPanel] = useState<
-    "models" | "agents" | null
-  >(null);
   // Per project: folded by default when the project has a screen recording (set once the project is known, below).
   const [transcriptCollapsed,setTranscriptCollapsed]=useState(false);
   const [transcriptRange,setTranscriptRange]=useState<TranscriptRange|null>(null);
@@ -450,6 +477,7 @@ function App() {
   const pendingZoomScroll = useRef<number | null>(null);
   const manualTimelineUntil = useRef(0);
   const timelineRef = useRef<HTMLElement>(null);
+  const timelinePress = useRef<EventTarget | null>(null);
   const inspectorRef = useRef<HTMLElement>(null);
   const [timelineTool, setTimelineTool] = useState<"select" | "blade">(
     "select",
@@ -566,6 +594,7 @@ function App() {
     [selected, setSelected] = useState(""),
     [playing, setPlaying] = useState(false),
     [error, setError] = useState(""),
+    [saveError, setSaveError] = useState(""),
     [projects, setProjects] = useState<ProjectRow[]>([]),
     [record, setRecord] = useState(false),
     [reviewTake, setReviewTake] = useState(""),
@@ -715,13 +744,12 @@ function App() {
     return () => clearTimeout(t);
   }, [p?.id, pointerClips.join(","), words.join(","), reviewNotes.join(","), state.mcpEnabled]);
   const timelineWordsByClip = useMemo(() => p ? timelineWordIndex(p) : new Map<string, TimelineWord[]>(), [p]);
-  const attachedAudio = useMemo(() => p ? recordingAudio(p) : { byPicture: new Map<string,Clip>(), folded: new Set<string>() }, [p]);
+  const attachedAudio = useMemo(() => p ? recordingAudio(p) : { byPicture: new Map<string,Clip>(), owner: new Map<string,string>(), folded: new Set<string>() }, [p]);
   const takeNames = useMemo(() => new Map(p?.takes.map(t => [t.id,p.scenes?.find(s => s.id === t.sceneId)?.name]) ?? []), [p]);
   const timelineRows = useMemo(() => new Map(p?.tracks.map(t => [t.id, packTimelineRows(p.clips.filter(c => c.trackId === t.id && !attachedAudio.folded.has(c.id)))]) ?? []), [p, attachedAudio]);
   // Ripple trim drag (main footage or its linked audio): later clips, graphics, captions and layouts slide live while the
   // edge moves; the edit itself runs once on release (one undo step).
   const rippleUpdate = useRef<(v: RippleDrag) => void>(() => {});
-  const agentItems = useAgentLightItems(p?.id);
   const rippleIds = useMemo(() => {
     if (!p) return new Set<string>();
     const main = mainFootageTrack(p);
@@ -741,9 +769,52 @@ function App() {
     const last = trimNext.current;
     if (span && last && last.mode === mode && last.span.at === span.at && last.span.shift === span.shift) return;
     trimLanded.current = landed;
+    // The red line stays on its picture while the left edge moves under it (cut away: it waits at the edge).
+    const line = timelineViewport.current?.querySelector(".timeline-playhead"), follows = mode === "left" && now() > c.start;
+    line?.classList.toggle("on-footage", !!span && follows);
+    if (landed && last && follows) seek(Math.max(c.start, now() + last.span.shift));
     trimNext.current = span && p ? { ids: new Set(linkedClips(p, c).map((v) => v.id)), mode, span, lead: rippleLead(c, mode, span) } : null;
     if (!trimNext.current) { cancelAnimationFrame(trimFrame.current); trimFrame.current = 0; rippleUpdate.current(null); return; }
     if (!trimFrame.current) trimFrame.current = requestAnimationFrame(() => { trimFrame.current = 0; rippleUpdate.current(trimNext.current); });
+  }
+  const marks = useRef<TimelineMarks>(NO_MARKS);
+  const showBlade = (at: number | null) => marks.current.blade(at);
+  const snapOff = (e: MouseEvent | React.MouseEvent) => (shortcuts.mac ? e.metaKey : e.ctrlKey);
+  /** Starts a drag: gives back what turns the pointer's move into a snapped one (null = the drag is over). */
+  function startSnap(c: Clip, kind: string, ripple: boolean) {
+    const group = new Set(p ? [c.id, ...linkedClips(p, c).map((v) => v.id)] : [c.id]);
+    const zoomNow = timelineView.current.zoom, end = c.start + c.duration;
+    // A ripple trim slides everything after the edge: only what stays put (inside the clip) and the red line can be met.
+    const targets = !p ? [] : snapTargets(p, group, now()).filter((t) => !ripple || (t > c.start && t < end) || (kind === "right" && t === now()));
+    return (delta: number | null, e?: MouseEvent) => {
+      if (delta === null) { marks.current.snap(null); return 0; }
+      const hit = e && snapOff(e) ? { delta, at: null } : snapDrag(c, kind, delta, targets, zoomNow);
+      marks.current.snap(hit.at);
+      return hit.delta;
+    };
+  }
+  /** Press and drag in the ruler moves the red line; it snaps to clip edges on the way. */
+  function scrubRuler(e: React.MouseEvent<HTMLDivElement>) {
+    if (e.button !== 0 || !p || (e.target as HTMLElement).closest("button")) return;
+    e.preventDefault();
+    const ruler = e.currentTarget, from = e.clientX, targets = snapTargets(p, new Set());
+    const at = (x: number) => ticks((x - ruler.getBoundingClientRect().left - 144) / timelineView.current.zoom);
+    if (at(e.clientX) < 0) return;
+    let dragging = false;
+    seek(at(e.clientX), "pointer");
+    const move = (event: MouseEvent) => {
+      if (!dragging && Math.abs(event.clientX - from) < 3) return;
+      dragging = true;
+      const raw = Math.max(0, at(event.clientX)), hit = snapOff(event) ? null : nearestSnap(raw, targets, timelineView.current.zoom);
+      marks.current.snap(hit);
+      seekRef.current(hit ?? raw, "pointer");
+    };
+    const stop = () => {
+      window.removeEventListener("mousemove", move, true); window.removeEventListener("mouseup", stop, true); window.removeEventListener("blur", stop);
+      marks.current.snap(null);
+      finishScrub("pointer");
+    };
+    window.addEventListener("mousemove", move, true); window.addEventListener("mouseup", stop, true); window.addEventListener("blur", stop);
   }
   const leadPx = useRef(0), leadBack = useRef<Animation | null>(null);
   /** Move the timeline under a held left edge. On release the scroll takes over, so nothing jumps; what it cannot take
@@ -884,7 +955,7 @@ function App() {
   function transcribeSingleAsset(assetId: string) {
     if (!transcription.modelReady) {
       foldTranscript(false);
-      setSettingsPanel("models");
+      openSettings("downloads");
       return;
     }
     if (p?.transcript.some(w=>w.assetId===assetId)) {
@@ -897,7 +968,7 @@ function App() {
   function transcribeLane(assetIds: string[]) {
     if (!transcription.modelReady) {
       foldTranscript(false);
-      setSettingsPanel("models");
+      openSettings("downloads");
       return;
     }
     void transcription.enqueue(assetIds, { onlyMissing: true });
@@ -1033,13 +1104,13 @@ function App() {
       node?.scrollIntoView({block:"nearest", inline:"nearest"}); node?.focus({preventScroll:true});
     });
   }
-  function openLayout(l?: LayoutSegment, at = now()) {
+  function openLayout(l?: LayoutSegment, at = now(), jump = true) {
     setRight("layout");
     setSelected(l?.id || "");
     setMulti([]);
     setLayoutCursor(at);
     setPlaying(false);
-    if (l && (now() < l.start || now() >= l.start + l.duration)) seek(l.start);
+    if (l && jump && (now() < l.start || now() >= l.start + l.duration)) seek(l.start);
     else if (!l) seek(at);
     if (inspectorRef.current) inspectorRef.current.scrollTop = 0;
   }
@@ -1131,7 +1202,7 @@ function App() {
       wallpaperDraft.cancel();
     }
     setPlaying(false);
-    setShowExport(true);
+    void pending.idle().then(() => setShowExport(true));
   }
   useEffect(() => {
     let alive = true;
@@ -1159,8 +1230,9 @@ function App() {
   // Screen/camera are placed by Layout; Clip opens on the first tab that does something for this clip.
   const layoutPlaced = !!clip && !motion && !clip.freePlacement && (clip.trackId === "video" || clip.trackId === "camera");
   const clipLayers = clip && p ? layerChoices(clip, lanesFrontToBack(p), p.assets.find(a => a.id === clip.assetId)?.kind) : null;
-  const clipHasSound = !!clip && !!p && clipSettings(clip, p.assets, p.motions).sound;
-  useEffect(() => { setClipPane(motion || clip?.adjust || clip?.effects?.length || clip?.masks?.length ? "design" : clipIsVisual && !layoutPlaced ? "position" : "timing"); }, [clip?.id]);
+  const audioTarget = clip && (attachedAudio.byPicture.get(clip.id) ?? clip);
+  const clipHasSound = !!audioTarget && !!p && clipSettings(audioTarget, p.assets, p.motions).sound;
+  useEffect(() => { if (clipPane === "sound" && clipHasSound) return; setClipPane(motion || clip?.adjust || clip?.effects?.length || clip?.masks?.length ? "design" : clipIsVisual && !layoutPlaced ? "position" : "timing"); }, [clip?.id, clipHasSound]);
   // Right-click › Speed… / Transition…: Clip opens on Timing, scrolled so the section is fully in view (8 px under the
   // header), with a short soft highlight and the keyboard in the speed box / the In choice.
   const [clipJump, setClipJump] = useState<{ id: string; section: "speed" | "transitions" | "audio"; n: number; ready?: boolean } | null>(null);
@@ -1169,19 +1241,24 @@ function App() {
   };
   useEffect(() => {
     if (!clipJump || clip?.id !== clipJump.id || right !== "properties") return;
+    if (clipJump.section === "audio") {
+      openPanel("properties"); setClipPane("sound"); setClipJump(null);
+      requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.sd [aria-label="Volume percent"]')?.focus());
+      return;
+    }
     // First pass: pick Timing after the clip's default tab is chosen (same commit, so this one wins).
     if (!clipJump.ready || clipPane !== "timing") { setClipPane("timing"); setClipJump({ ...clipJump, ready: true }); return; }
     const jump = clipJump; setClipJump(null);
     requestAnimationFrame(() => {
       const body = document.querySelector<HTMLElement>("aside.inspector .pc-body");
-      const sec = body?.querySelector<HTMLElement>(`.pc-sec[aria-label="${jump.section === "speed" ? "Speed" : jump.section === "audio" ? "Audio" : "Transitions"}"]`);
+      const sec = body?.querySelector<HTMLElement>(`.pc-sec[aria-label="${jump.section === "speed" ? "Speed" : "Transitions"}"]`);
       if (!body || !sec) return;
       body.scrollTop += sec.getBoundingClientRect().top - body.getBoundingClientRect().top - 8;
       sec.classList.remove("pc-flash"); void sec.offsetWidth; sec.classList.add("pc-flash");
       window.setTimeout(() => sec.classList.remove("pc-flash"), 1400);
       const target = jump.section === "speed"
         ? sec.querySelector<HTMLElement>('input.pc-box[aria-label="Speed value"]')
-        : jump.section === "audio" ? sec.querySelector<HTMLElement>('input[aria-label="Volume value"]') : sec.querySelector<HTMLElement>('[role="group"][aria-label="In"] button[aria-pressed="true"]');
+        : sec.querySelector<HTMLElement>('[role="group"][aria-label="In"] button[aria-pressed="true"]');
       target?.focus({ preventScroll: true });
       // The value is selected, so typing replaces it (the box's own select can lose to the click that opened it).
       if (target instanceof HTMLInputElement) window.setTimeout(() => { if (document.activeElement === target) target.select(); }, 60);
@@ -1204,19 +1281,40 @@ function App() {
   }
   const projectListRequest = useRef(0);
   const listed = useRef(false);
+  /** A cut shows at once and is saved behind (pending-edits.ts). */
+  type EditView = { selected: string; multi: string[]; time: number };
+  const pendingRef = useRef<PendingEdits<EditView> | null>(null);
+  const pending = pendingRef.current ??= new PendingEdits<EditView>({
+    call: (method, args) => window.nami.call(method, args),
+    current: () => stateRef.current,
+    show: (next) => { edited(stateRef.current.project, next.project); stateRef.current = next as State; setState(next as State); },
+    failed: (reason, view, projectName) => {
+      if (view) { setSelected(view.selected); setMulti(view.multi); seekRef.current(view.time); }
+      const why = /\bENOSPC\b/.test(reason) ? "The disk is full." : /\b(EACCES|EPERM|EROFS|ENOENT)\b/.test(reason) ? "The project folder can't be written to."
+        : reason.replace(/^(Error: )?Error invoking remote method 'nami:call': (Error: )?/, "");
+      setSaveError("Couldn't save changes to “" + projectName + "”. " + why + " Check the timeline and retry the edit.");
+    },
+  });
+  /** Shows a state from the main process, keeping edits that are still being saved on screen. */
+  function accept(value: State) {
+    const next = pending.receive(value);
+    edited(stateRef.current.project, next.project);
+    stateRef.current = next;
+    setState(next);
+  }
+  const editView = (): EditView => ({ selected, multi, time: now() });
   async function send(method: string, args: any = {}) {
     const listRoot = stateRef.current.workspace;
     const listRequest = method === "projects" ? ++projectListRequest.current : 0;
     try {
       setError("");
       const value = await window.nami.call(method, args);
+      if ((method === "history" || method === "edit") && args.projectId && args.projectId !== stateRef.current.project?.id) return null;
       if (value?.state?.project !== undefined) {
-        stateRef.current = value.state;
-        setState(value.state);
+        accept(value.state);
       }
       if (value?.project !== undefined) {
-        stateRef.current = value;
-        setState(value);
+        accept(value);
       }
       if (listRequest && listRequest === projectListRequest.current && listRoot === stateRef.current.workspace) {
         listed.current=true;
@@ -1250,8 +1348,44 @@ function App() {
       return null;
     }
   }
-  const edit = (command: Command) =>
-    send("edit", { command, revision: stateRef.current.project?.revision });
+  async function edit(command: Command) {
+    if (isInstant(command)) {
+      try {
+        const next = pending.edit(command, editView());
+        if (next) { setError(""); return next; }
+      } catch (e) {
+        setError(String((e as Error)?.message ?? e));
+        return null;
+      }
+    }
+    const before = stateRef.current.project;
+    if (!before || (pending.waiting && !(await pending.confirmed(before.id, before.revision)))) return null;
+    const value = await send("edit", { command, projectId: before.id, revision: before.revision });
+    const after = stateRef.current.project;
+    if (value && after?.id === before.id && after.revision === before.revision + 1) pending.remember(before, after);
+    return value;
+  }
+  async function undoRedo(direction: "undo" | "redo") {
+    if (pending.history(direction, editView())) { setError(""); return; }
+    // An older undo can wait behind a cut. Never redirect it to a newly opened project.
+    const before = stateRef.current.project;
+    if (!before || (pending.waiting && !(await pending.confirmed(before.id, before.revision)))) return;
+    await send("history", { direction, projectId: before.id, revision: before.revision });
+  }
+  const soundJob = useSoundJob(p?.id, send, (id, revision) => pending.confirmed(id, revision));
+  const soundOpen = clipPane === "sound" && clipHasSound && right === "properties" &&
+    (narrow ? drawer : layout.side) && expanded !== "viewer" && expanded !== "transcript";
+  const captionsOn = !!p?.captions?.length && p.captionsEnabled !== false;
+  const captionSources = useMemo(() => p?.assets.filter(a => !transcription.excluded.includes(a.id)).map(a => a.id),
+    [p, transcription.excluded]);
+  const gaps = useMemo(() => captionsOn && p ? captionGaps(p, captionSources, timelineWordsByClip) : [], [p, captionsOn, captionSources, timelineWordsByClip]);
+  useEffect(() => {
+    if (!captionsOn && selectedCaption) setSelected("");
+  }, [captionsOn, selectedCaption]);
+  const addCaptions = (range: { start: number; end: number }) => p && edit({
+    type: "captions", wordsPerCaption: captionSize(p), mode: "fill", range,
+    assetIds: captionSources,
+  });
   /** The lane and time a dragged Materials card lands on: the lane under the pointer when the file fits it,
    * at the pointer's time, moved to the first free spot so it never covers a clip. */
   const materialLanding = (e: React.DragEvent<HTMLElement>, track: Project["tracks"][number], row: number) => {
@@ -1368,14 +1502,14 @@ function App() {
     if (!id) return;
     const read = () => void window.nami.call("pageRead", { projectId: id }).then((page) => { if (projectIdRef.current === id) setEditorPage(page); }).catch(() => {});
     read();
-    const off = window.nami.subscribe((e: any) => { if (e.type === "page" && e.projectId === id) read(); });
+    const off = onApp((e: any) => { if (e.type === "page" && e.projectId === id) read(); });
     window.addEventListener("focus", read);
     return () => { off(); window.removeEventListener("focus", read); };
   }, [p?.id]);
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     void send("state").then(() => setLoaded(true));
-    return window.nami.subscribe((e) => {
+    return onApp((e) => {
       if (e.type === "projectsChanged") void send("projects");
       if (e.type === "previews") setPreviewRows(e.previews, e.paused);
       if (e.type === "agents") setState((old: any) => { const next = { ...old, agents: e.rows }; stateRef.current = next; return next; });
@@ -1401,8 +1535,8 @@ function App() {
             .call("delivery")
             .then(setDelivery)
             .catch((err) => setError(String(err)));
-        stateRef.current = e.state;
-        setState(e.state);
+        hearEdits(e.made);
+        accept(e.state);
         setPreviewRows(e.state.previews);
       }
       // Stages, posts and waiting sends change Home's cards (stage dots, the Board's Approve).
@@ -1721,8 +1855,7 @@ function App() {
         record ||
         sceneChoice ||
         replaceFor ||
-        showSettings ||
-        settingsPanel
+        settingsTab
       )
         return;
       // Typing in a field keeps every key. A focused slider keeps its arrows; switches and checkboxes keep Space.
@@ -1803,10 +1936,7 @@ function App() {
       }
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "z") {
         e.preventDefault();
-        void send("history", {
-          direction: e.shiftKey ? "redo" : "undo",
-          revision: stateRef.current.project?.revision,
-        });
+        void undoRedo(e.shiftKey ? "redo" : "undo");
       }
       if ((e.key === "Backspace" || e.key === "Delete") && !selected && words.length &&
           timelineRef.current?.contains(e.target as Node)) {
@@ -1875,8 +2005,7 @@ function App() {
     record,
     sceneChoice,
     replaceFor,
-    showSettings,
-    settingsPanel,
+    settingsTab,
     right,
     hasVisualClips,
     hasScreenClips,
@@ -2008,85 +2137,30 @@ function App() {
         />
       )}
       {beside?.ask && <BesideAsk beside={beside} send={send} />}
-      {besideNotice && !settingsPanel && !showSettings && <BesideNotice notice={besideNotice} send={send} onClose={() => setBesideNotice(null)} />}
+      {besideNotice && !settingsTab && <BesideNotice notice={besideNotice} send={send} onClose={() => setBesideNotice(null)} />}
       {takeoverNotice && <TakeoverNotice notice={takeoverNotice} send={send} onClose={() => setTakeoverNotice(null)} />}
       {showLibrary && <LiveTime clock={clock}>{time => <LibraryBrowser projects={projects} workspace={state.workspace} key={showLibrary.key || state.workspace}
         initialStyles={showLibrary.ids} initialContext={showLibrary.context}
-        connectAgent={!state.mcpEnabled ? ()=>{setShowLibrary(null);setSettingsPanel("agents");} : undefined}
-        project={home || (showLibrary.key && showLibrary.projectId !== state.project?.id) ? null : state.project} start={time} trackId={overlayTrack} onAdded={value=>{setState(value);stateRef.current=value;if(home)enterProject(value);else if(value.project.clips.length){setSelected(value.project.clips.at(-1).id);setRight("properties");}setShowLibrary(null);}} onClose={()=>setShowLibrary(null)} onState={value=>{setState(value);stateRef.current=value;}} />}</LiveTime>}
+        connectAgent={!state.mcpEnabled ? ()=>{setShowLibrary(null);openSettings("agents");} : undefined}
+        project={home || (showLibrary.key && showLibrary.projectId !== state.project?.id) ? null : state.project} start={time} trackId={overlayTrack} onAdded={value=>{accept(value);if(home)enterProject(value);else if(value.project.clips.length){setSelected(value.project.clips.at(-1).id);setRight("properties");}setShowLibrary(null);}} onClose={()=>setShowLibrary(null)} onState={value=>{accept(value);}} />}</LiveTime>}
       {loaded && !state.workspace && <WorkspaceStep send={send} />}
-      {showSettings && (
+      {settingsTab && (
         <SettingsDialog
+          initialTab={settingsTab}
           workspace={state.workspace}
           busy={busy}
-          onClose={() => setShowSettings(false)}
+          transcription={transcription}
+          agents={state.agents || []}
+          mcpEnabled={state.mcpEnabled}
+          initialProject={inviteProject ?? (!home ? p?.id : undefined)}
+          send={send}
+          onClose={() => setSettingsTab(null)}
           onWorkspace={chooseWorkspace}
-          onModels={() => setSettingsPanel("models")}
-          onAgents={() => {setInviteProject(undefined);setSettingsPanel("agents")}}
         />
       )}
-      {!sharing && !settingsPanel && !showSettings && state.mcpEnabled && <RequestNotice workspace={state.workspace} open={setSharing}/>}
+      {!sharing && !settingsTab && state.mcpEnabled && <RequestNotice workspace={state.workspace} open={setSharing}/>}
       {sharing && <ProjectSharing key={state.workspace+sharing.id} workspace={state.workspace} project={sharing} enabled={state.mcpEnabled}
-        close={()=>setSharing(undefined)} connect={()=>{setInviteProject(sharing.id);setSharing(undefined);setSettingsPanel("agents")}}/>}
-      {settingsPanel && (
-        <div
-          className="modal-backdrop"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setSettingsPanel(null);
-          }}
-        >
-          <section
-            className={"modal settings-tools-modal"+(settingsPanel==="models"?" speech-settings":"")}
-            role="dialog"
-            aria-modal="true"
-            aria-label={
-              settingsPanel === "models"
-                ? "Transcription"
-                : "Agent connections"
-            }
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === "Escape") setSettingsPanel(null);
-              if (e.key==="Tab") {
-                const items=e.currentTarget.querySelectorAll<HTMLElement>("button:enabled,input:enabled,select:enabled");
-                const first=items[0],last=items[items.length-1];
-                if (e.shiftKey && e.target===first) { e.preventDefault(); last.focus(); }
-                else if (!e.shiftKey && e.target===last) { e.preventDefault(); first.focus(); }
-              }
-            }}
-          >
-            <div className="modal-heading">
-              {settingsPanel === "agents" && <button autoFocus aria-label="Back to settings" onClick={() => {
-                setSettingsPanel(null);
-                setShowSettings(true);
-              }}><PillIcon name="back" /></button>}
-              <h2>
-                {settingsPanel === "models"
-                  ? "Transcription"
-                  : "Agent connections"}
-              </h2>
-              <button
-                aria-label="Close settings"
-                onClick={() => setSettingsPanel(null)}
-              >
-                <Icon name="close" />
-              </button>
-            </div>
-            {settingsPanel === "models" ? (
-              <TranscriptionTools busy={busy} send={send} state={transcription} />
-            ) : (
-              <ConnectAgents agents={state.agents || []} initialProject={inviteProject ?? (!home ? p?.id : undefined)}
-                key={state.workspace}
-                chooseWorkspace={chooseWorkspace}
-                enabled={state.mcpEnabled}
-                workspace={state.workspace}
-                send={send}
-              />
-            )}
-            {settingsPanel==="models" && <footer><button autoFocus onClick={()=>setSettingsPanel(null)}>Done</button></footer>}
-          </section>
-        </div>
-      )}
+        close={()=>setSharing(undefined)} connect={()=>{setInviteProject(sharing.id);setSharing(undefined);setSettingsTab("agents")}}/>}
       <header className={`topbar ${home ? "is-home" : "is-project"}`}>
         <div className="tb-left">
           {(!home || !sidebarOpen || tight) && (
@@ -2157,13 +2231,13 @@ function App() {
           )}
           {!home && p && (
             <>
-              <button className="tb-icon" onClick={() => send("history", { direction: "undo", revision: p?.revision })}
+              <button className="tb-icon" onClick={() => undoRedo("undo")}
                 disabled={!state.canUndo || busy} aria-label="Undo"
                 data-tip={state.canUndo && state.undoStep ? `Undo ${state.undoStep.label}` : state.canUndo ? "Undo" : "Nothing to undo"}
                 data-keys={shortcuts.label("Z")} data-more={state.canUndo && state.undoStep?.agent ? `by ${state.undoStep.agent}` : undefined}>
                 <Icon name="undo" />
               </button>
-              <button className="tb-icon" onClick={() => send("history", { direction: "redo", revision: p?.revision })}
+              <button className="tb-icon" onClick={() => undoRedo("redo")}
                 disabled={!state.canRedo || busy} aria-label="Redo"
                 data-tip={state.canRedo && state.redoStep ? `Redo ${state.redoStep.label}` : state.canRedo ? "Redo" : "Nothing to redo"}
                 data-keys={shortcuts.label("Z", true)} data-more={state.canRedo && state.redoStep?.agent ? `by ${state.redoStep.agent}` : undefined}>
@@ -2192,7 +2266,7 @@ function App() {
               enterProject(await send("open", { id }));
             }}
             onNew={(kind, folderId) => beginNew(kind, folderId || null)}
-            onSettings={() => setShowSettings(true)}
+            onSettings={() => openSettings("general")}
             open={sidebarOpen && (home || !tight)}
             overlay={tight}
             onToggle={toggleSidebar}
@@ -2218,6 +2292,14 @@ function App() {
           />
         )}
         <div className={"document-area" + (layout.timeline ? "" : " timeline-hidden")}>
+          {saveError && (
+            <div className="error" role="alert">
+              <span>{saveError}</span>
+              <button aria-label="Dismiss save error" onClick={() => setSaveError("")}>
+                <Icon name="close" />
+              </button>
+            </div>
+          )}
           {error && (
             <div className="error" role="alert">
               <span>{error}</span>
@@ -2260,9 +2342,9 @@ function App() {
             <PostsPage key={state.workspace} busy={busy} shown={postShown} setShown={setPostShown}
               edit={async (id) => { const v = await send("open", { id }); if (v?.project) { enterProject(v); showTab("publish", v.project.id); } }} />
           )}
-          {home && libraryPage && <LibraryBrowser embedded projects={projects} suspended={!!showLibrary} connectAgent={!state.mcpEnabled ? ()=>setSettingsPanel("agents") : undefined} key={state.workspace} project={null} start={0} trackId={overlayTrack}
+          {home && libraryPage && <LibraryBrowser embedded projects={projects} suspended={!!showLibrary} connectAgent={!state.mcpEnabled ? ()=>openSettings("agents") : undefined} key={state.workspace} project={null} start={0} trackId={overlayTrack}
             workspace={state.workspace} onClose={()=>setHomeView("projects")} onAdded={enterProject}
-            onState={value=>{setState(value);stateRef.current=value;}} />}
+            onState={value=>{accept(value);}} />}
           {home && !postsPage && !libraryPage && (
             <WorkspaceHome
               key={state.workspace}
@@ -2353,7 +2435,7 @@ function App() {
                 className="rail-settings"
                 aria-label="Settings"
                 title="Settings"
-                onClick={() => setShowSettings(true)}
+                onClick={() => openSettings("general")}
               >
                 ⚙
                 <UpdateDot />
@@ -2365,7 +2447,7 @@ function App() {
                 {railTip.text && <small>{railTip.text}</small>}
               </div>
             )}
-            <TranscriptSidebar key={p?.id} project={p} openSettings={()=>setSettingsPanel("models")}
+            <TranscriptSidebar key={p?.id} project={p} openSettings={()=>openSettings(transcription.modelReady ? "general" : "downloads")}
               redoSource={redoSource} clearRedo={()=>setRedoSource(undefined)} clock={clock} selected={words} onSelect={ids=>{setWords(ids);if(ids.length){setSelected("");setMulti([]);}}}
               seek={seek} edit={edit} send={send} busy={busy} collapsed={transcriptFolded}
               expandButton={expandButton("transcript")}
@@ -2672,6 +2754,7 @@ function App() {
                       ["design", <Icon name="motion" size={16}/>, "Design", motion || clipIsPicture ? undefined : "Only for graphics"],
                       ["position", <Icon name="position" size={16}/>, "Position", !clipIsVisual ? "Audio has no picture" : layoutPlaced ? `Set in Layout (${shortcuts.label("2")})` : undefined],
                       ["timing", <Icon name="clock" size={16}/>, "Timing"],
+                      ...(clipHasSound ? [["sound", <Speaker off={false}/>, "Sound"] as [string, React.ReactNode, string]] : []),
                     ]} />
                     {!motion && !clipIsPicture && clipPane === "design" && <div className="pc-empty">Design is only for graphics. This clip has no design settings.</div>}
                     {clipIsPicture && p && (
@@ -2744,7 +2827,7 @@ function App() {
                     </label>
                     </Section>)}
                     </section>}
-                    <section className="clip-property-page" hidden={clipPane!=="timing"} aria-label="Timing and audio">
+                    <section className="clip-property-page" hidden={clipPane!=="timing"} aria-label="Timing">
                     {clipLayers && (
                       <label className="pc-row pc-field">
                         <span className="pc-l1"><span className="pc-label">Track</span></span>
@@ -2788,12 +2871,13 @@ function App() {
                     )}
                     </Section>
                     <ClipTransitions clip={clip} patch={(value) => edit({ type: "patch", id: clip.id, value })} />
-                    <Section title="Audio" reason={clipHasSound ? undefined : motion ? "Graphics have no sound." : "This clip has no sound."}>
-                    <NumberRow label="Volume" value={clip.volume} def={1} {...units.percent()} spec={{ min: 0, max: 2, step: 0.01 }}
-                      onCommit={(volume) => edit({ type: "patch", id: clip.id, value: { volume } })} />
-                    <ToggleRow label="Mute" checked={clip.muted} onChange={(muted) => edit({ type: "patch", id: clip.id, value: { muted } })} />
-                    </Section>
                     </section>
+                    {clipHasSound && audioTarget && p && clipPane === "sound" && <section className="clip-property-page" aria-label="Sound">
+                      <SoundPane key={audioTarget.id} project={p} clip={audioTarget} picked={multi.map(id => attachedAudio.byPicture.get(id)?.id ?? id)}
+                        edit={edit} job={soundJob} onGo={(c) => {
+                          setMulti([]); setSelected(attachedAudio.folded.has(c.id) ? attachedAudio.owner.get(c.id) ?? c.id : c.id); seek(c.start);
+                        }} />
+                    </section>}
                   </div>
                   </Panel>
                 ) : (
@@ -2958,8 +3042,8 @@ function App() {
                     setPlaying(false);
                     if (await send("open", { id })) setHome(false);
                   }}
-                  onUndo={() => send("history", { direction: "undo", revision: p?.revision })}
-                  onManage={() => setSettingsPanel("agents")}
+                  onUndo={() => undoRedo("undo")}
+                  onManage={() => openSettings("agents")}
                   besideSession={beside?.active ? beside.sessionId : ""}
                   onJump={(f) => {
                     if (!p) return;
@@ -2998,6 +3082,7 @@ function App() {
             ref={timelineRef}
             tabIndex={0}
             onMouseDownCapture={(e) => {
+              timelinePress.current = e.target;
               if (
                 !(e.target as HTMLElement).closest(
                   "input,select,textarea,button",
@@ -3014,13 +3099,6 @@ function App() {
                 <div className="tb-group">
                   <button className="tb-btn" disabled={!p || busy} onClick={() => edit({ type: "overlayTrack" })}>
                     <Icon name="plus" size={14} />Overlay
-                  </button>
-                  <button
-                    className={"tb-btn " + (p?.captionsEnabled !== false ? "cc-enabled" : "")}
-                    disabled={!p?.captions?.length || busy}
-                    onClick={() => edit({ type: "captionsEnabled", enabled: p?.captionsEnabled === false })}
-                  >
-                    {p?.captionsEnabled === false ? "Show captions" : "Hide captions"}
                   </button>
                 </div>
                 <i className="tb-sep" aria-hidden="true" />
@@ -3102,10 +3180,9 @@ function App() {
                 rippleDrag && !rippleDrag.ids.has(c.id) ? rippleStart(rippleDrag.span, c.start) - c.start : 0;
               const joint = rippleDrag ? layoutJoint(p?.layouts, rippleDrag.span.at, p?.canvas.fps) : 0;
               const rippleRange = <T extends { start: number; duration: number }>(r: T): T => rippleDrag ? rippleSection(rippleDrag.span, rippleDrag.mode, joint, r) : r;
-              // Only blocks near the view are drawn. The selected and dragged ones stay (a drag must not lose its clip),
-              // and so do the ones an agent is working on (its cursor sits on them).
+              // Only blocks near the view are drawn. The selected and dragged ones stay (a drag must not lose its clip).
               const drawn = (c: { id: string; start: number; duration: number; motionId?: string }) => {
-                if (c.id === selected || rippleDrag?.ids.has(c.id) || agentItems.has(c.id) || (c.motionId && agentItems.has(c.motionId))) return true;
+                if (c.id === selected || rippleDrag?.ids.has(c.id)) return true;
                 const x = seconds(c.start + rippleShift(c)) * zoom;
                 return x < drawnFrom + drawnWidth + SCROLL_RENDER_STEP && x + Math.max(8, seconds(c.duration) * zoom) > drawnFrom - SCROLL_RENDER_STEP;
               };
@@ -3123,16 +3200,7 @@ function App() {
               >
                 <div
                   className="ruler" data-review={review || undefined}
-                  onClick={(e) =>
-                    seek(
-                      ticks(
-                        (e.clientX -
-                          e.currentTarget.getBoundingClientRect().left -
-                          144) /
-                          zoom,
-                      ),
-                    )
-                  }
+                  onMouseDown={scrubRuler}
                 >
                   <span className="track-label">TRACKS</span>
                   {ticksShown.frames.map((t) => (
@@ -3146,17 +3214,15 @@ function App() {
                       {t.label}
                     </span>
                   ))}
-                  <AgentLightRuler projectId={p?.id} zoom={zoom} rows={state.agents} />
                   {markRange && <i className="ruler-range" aria-hidden="true" style={{left:144+seconds(markRange.start)*zoom,width:seconds(markRange.end-markRange.start)*zoom}}/>}
                   {review && p && <ReviewMarkers drafts={reviewDrafts} notes={p.reviews ?? []} zoom={zoom} onJump={reviewJump} />}
                 </div>
-                {!!p?.captions?.length && (
-                  <TimelineGroup id="captions" name="Captions" icon="text" zoom={zoom}
-                    items={p.captions.map(c => ({...c, name:c.text, kind:"caption"}))}
-                    collapsed={!!collapsedGroups.captions} onToggle={() => toggleGroup("captions")}
-                    onChoose={id => revealGroupedClip(id, "captions")}>
+                {captionsOn && p?.captions && (
                   <div className={"track track-captions" + (litTracks.has("captions") ? " lane-lit" : "")} data-lane="caption">
-                    <div className="track-label"><Icon name="text" size={14} /><span>Captions</span></div>
+                    <div className="track-label"><Icon name="text" size={14} /><span>Captions</span>
+                      <button aria-label="Turn captions off" data-tip="Turn captions off" onClick={(e) => { e.stopPropagation(); void edit({ type: "captionsEnabled", enabled: false }); }}>◉</button></div>
+                    {gaps.map((g) => <button key={g.start} type="button" disabled={busy} className="cap-gap" aria-label="Add captions here" data-tip="Add captions here"
+                      style={{ left: 144 + seconds(g.start) * zoom, width: seconds(g.end - g.start) * zoom }} onMouseDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); void addCaptions(g); }}><Icon name="plus" size={14} /></button>)}
                     {p.captions.filter(drawn).map((c) => (
                       <TimelineClip
                         projectId={p!.id}
@@ -3182,7 +3248,7 @@ function App() {
                           setSelected(c.id);
                           setRight("properties");
                         }}
-                        onSeek={seek}
+                        onSeek={seek} onSnap={startSnap} onBlade={showBlade}
                         onPatch={(v) =>
                           edit({
                             type: "caption",
@@ -3200,7 +3266,6 @@ function App() {
                       />
                     ))}
                   </div>
-                  </TimelineGroup>
                 )}
                 {(["visual", "audio"] as const).map(group => {
                   // Picture lanes front first (the top lane is the front layer); sound lanes in stored order.
@@ -3293,7 +3358,8 @@ function App() {
                         });
                       }}
                       onClick={(e) => {
-                        if (e.target === e.currentTarget) {
+                        // A cut or a drag that began on a clip can end over the bare lane: that is not a click on it.
+                        if (e.target === e.currentTarget && timelinePress.current === e.currentTarget) {
                           setSelectedGap(null);
                           seek(
                             ticks(
@@ -3370,7 +3436,7 @@ function App() {
                           )}
                         </div>
                       </div>
-                      {row.filter(c => drawn(c) || agentItems.has(attachedAudio.byPicture.get(c.id)?.id ?? "")).map((c) => {
+                      {row.filter(drawn).map((c) => {
                         const asset = p?.assets.find(a => a.id === c.assetId);
                         const soundClip = attachedAudio.byPicture.get(c.id) ?? (asset?.hasAudio && c.sourceStream !== "picture" ? c : undefined);
                         const soundAsset = soundClip === c ? asset : p?.assets.find(a => a.id === soundClip?.assetId);
@@ -3382,6 +3448,7 @@ function App() {
                             timelineWords={soundClip && showWordLine(laneSize, zoom) ? timelineWordsByClip.get(soundClip.id) : undefined}
                             soundClip={soundClip}
                             soundAsset={soundAsset}
+                            noise={soundOpen && soundClip ? denoisePercent(soundClip) : undefined}
                             displayName={asset?.takeId ? takeNames.get(asset.takeId) : undefined}
                             selectedWords={words}
                             onWordsSelect={(chosen, extend) => {
@@ -3452,7 +3519,7 @@ function App() {
                               setSelected(c.id);
                               setRight("properties");
                             }}
-                            onSeek={seek}
+                            onSeek={seek} onSnap={startSnap} onBlade={showBlade}
                             onPatch={(value) =>
                               edit({ type: "patch", id: c.id, value })
                             }
@@ -3555,7 +3622,7 @@ function App() {
                       label={p.layoutStyle?.auto ? autoLabel(p, g.start) : "Default layout"}
                       cutMode={timelineTool === "blade"} disabled={busy}
                       selected={defaultLayoutSelected && layoutCursor >= g.start && layoutCursor < g.start + g.duration}
-                      cursor={now} onSelect={at => openLayout(undefined, at)}
+                      cursor={now} onBlade={showBlade} onSelect={at => openLayout(undefined, at)}
                       onCut={at => splitLayout(undefined, at)} />
                   ))}
                 {(p?.layouts || []).map((l) => (
@@ -3583,8 +3650,8 @@ function App() {
                     cutMode={timelineTool === "blade"}
                     fps={p?.canvas.fps}
                     onCut={(at) => splitLayout(l, at)}
-                    onSelect={() => openLayout(l)}
-                    onSeek={seek}
+                    onSelect={() => openLayout(l, now(), false)}
+                    onSeek={seek} onSnap={startSnap} onBlade={showBlade}
                     onPatch={(v) =>
                       edit({
                         type: "layoutUpdate",
@@ -3629,9 +3696,10 @@ function App() {
             </div>}
             <div className="timeline-playhead-layer" style={{clipPath: `inset(0 0 0 ${PLAYHEAD_CLIP_LEFT}px)`, width: timelineViewportWidth}} aria-hidden="true">
               <TimelinePlayhead clock={clock} view={timelineView} scrolled={timelineScrolled} />
+              <TimelineMarkLayer marks={marks} view={timelineView} fps={p?.canvas.fps || 30} />
               {context?.seam && <i className="timeline-seam-mark" style={{left: 144 + seconds(context.seam.at) * zoom - timelineView.current.scrollLeft - 1}} />}
             </div>
-            <AgentLightTimeline project={p} zoom={zoom} rows={state.agents} />
+            <AgentLightTimeline project={p} zoom={zoom} onJump={(start) => handScrollTimeline(scrollForTime(start, timelineView.current.zoom))} />
             {p && <FollowPill clock={clock} onBack={backToPlayhead} />}
             </div>
             }}</TrimPreview>
@@ -4024,10 +4092,10 @@ function autoLabel(p: Project, at: number) {
   const s = layoutStateAt(p, at);
   return s ? "Auto · " + kindLabel(s.kind, isPortrait(p.canvas)) : "Default layout";
 }
-function DefaultLayoutClip({range, zoom, fps, cutMode, disabled, selected, cursor, onSelect, onCut, label = "Default layout", chips = ""}: {
+function DefaultLayoutClip({range, zoom, fps, cutMode, disabled, selected, cursor, onSelect, onCut, onBlade, label = "Default layout", chips = ""}: {
   range: {start: number; duration: number}; zoom: number; fps: number; label?: string; chips?: string;
   cutMode: boolean; disabled: boolean; selected: boolean; cursor: () => number;
-  onSelect: (at: number) => void; onCut: (at: number) => unknown;
+  onSelect: (at: number) => void; onCut: (at: number) => unknown; onBlade: (at: number | null) => void;
 }) {
   const [hoverCut, setHoverCut] = useState<number | null>(null);
   const atPointer = (e: React.MouseEvent<HTMLButtonElement>) =>
@@ -4036,7 +4104,7 @@ function DefaultLayoutClip({range, zoom, fps, cutMode, disabled, selected, curso
     style={{left: 144 + seconds(range.start) * zoom, width: Math.max(8, seconds(range.duration) * zoom)}}
     aria-label="Default layout" aria-pressed={selected} data-cuttable="true"
     title={cutMode ? "Cut default layout" : "Default layout · select to edit or split"}
-    onMouseMove={e => { if (cutMode) setHoverCut(atPointer(e)); }} onMouseLeave={() => setHoverCut(null)}
+    onMouseMove={e => { if (cutMode) { setHoverCut(atPointer(e)); onBlade(atPointer(e)); } }} onMouseLeave={() => { setHoverCut(null); onBlade(null); }}
     onClick={e => {
       if (cutMode && e.detail !== 0) { const at = atPointer(e); if (at !== null) onCut(at); }
       else { const at = cursor(); onSelect(e.detail !== 0 ? atPointer(e) ?? range.start
@@ -4049,8 +4117,8 @@ function DefaultLayoutClip({range, zoom, fps, cutMode, disabled, selected, curso
 
 type TimelineTool = "select" | "blade";
 const TOOLS: { id: TimelineTool; label: string; icon: string; keys: string; more: string }[] = [
-  { id: "select", label: "Select", icon: "pointer", keys: shortcuts.mac ? "Ctrl A" : "V", more: "Pick, move and trim clips" },
-  { id: "blade", label: "Split", icon: "cut", keys: shortcuts.mac ? "Ctrl S" : "B", more: "Click a clip to split it there" },
+  { id: "select", label: "Select", icon: "pointer", keys: "V", more: "Pick, move and trim clips" },
+  { id: "blade", label: "Split", icon: "cut", keys: "B", more: "Click a clip to split it there" },
 ];
 /** One pill shows the tool you're on; click it for the list (CapCut style). Its keys switch from anywhere. */
 function ToolPill({ tool, onTool }: { tool: TimelineTool; onTool: (t: TimelineTool) => void }) {
@@ -4093,7 +4161,6 @@ function ToolPill({ tool, onTool }: { tool: TimelineTool; onTool: (t: TimelineTo
           }}>
           {TOOLS.map((t) => (
             <button key={t.id} role="menuitemradio" aria-checked={t.id === tool} onClick={() => choose(t.id)} title={t.more}>
-              <span className="tool-tick" aria-hidden="true">{t.id === tool && <Icon name="check" size={14} />}</span>
               <Icon name={t.icon} size={16} />
               <span className="tool-name">{t.label}</span>
               <kbd className="keybox">{t.keys}</kbd>
@@ -4116,6 +4183,8 @@ function TimelineClip(props: Parameters<typeof TimelineClipBody>[0]) {
     onSeek:(t:number)=>latest.current.onSeek(t),
     onPatch:(v:Partial<Clip>)=>latest.current.onPatch(v),
     onTrimDrag:(mode:string,d:number|null,landed?:boolean)=>latest.current.onTrimDrag?.(mode,d,landed),
+    onSnap:(c:Clip,kind:string,ripple:boolean)=>latest.current.onSnap?.(c,kind,ripple) ?? ((d:number|null)=>d ?? 0),
+    onBlade:(t:number|null)=>latest.current.onBlade?.(t),
   }),[]);
   return <StableTimelineClip {...props} {...handlers}/>;
 }
@@ -4136,11 +4205,14 @@ function TimelineClipBody({
   scrollLeft,
   viewportWidth,
   soundMuted,
+  noise,
   selected,
   pinned = false,
   chips = "",
   ripple = false,
   onTrimDrag,
+  onSnap,
+  onBlade,
   shift = 0,
   rippleEdit,
   disabled,
@@ -4156,6 +4228,10 @@ function TimelineClipBody({
   /** Main footage (or linked to it): trimming an edge ripples, and the app shows later items sliding while dragging. */
   ripple?: boolean;
   onTrimDrag?: (mode: string, delta: number | null, landed?: boolean) => void;
+  /** Called when a drag starts: turns the pointer's move into one that snaps, and draws the line (null ends it). */
+  onSnap?: (clip: Clip, kind: string, ripple: boolean) => (delta: number | null, e?: MouseEvent) => number;
+  /** Where the blade would cut, for the time tag. */
+  onBlade?: (at: number | null) => void;
   /** Ripple drag in progress elsewhere: this item slides by `shift`, or (dragged group, layouts) takes `rippleEdit`. */
   shift?: number;
   rippleEdit?: Partial<Clip>;
@@ -4175,6 +4251,7 @@ function TimelineClipBody({
   scrollLeft?: number;
   viewportWidth?: number;
   soundMuted?: boolean;
+  noise?: number;
   selected: boolean;
   disabled: boolean;
   onContextMenu?: (e: React.MouseEvent) => void;
@@ -4207,7 +4284,8 @@ function TimelineClipBody({
       if (at !== null) onCut?.(at);
       return;
     }
-    onSelect(e.shiftKey || e.metaKey || e.ctrlKey);
+    const adding = e.shiftKey || e.metaKey || e.ctrlKey;
+    onSelect(adding);
     const origin = e.clientX;
     const element = (e.currentTarget as HTMLElement).closest(".timeline-clip")!;
     const clickTime =
@@ -4221,14 +4299,20 @@ function TimelineClipBody({
     const laneUnder = (event: MouseEvent) => document.elementFromPoint(event.clientX, event.clientY)
       ?.closest<HTMLElement>("[data-track-id]")?.dataset.trackId;
     const releaseFilm = holdFilm();
+    const snap = onSnap?.(clip, kind, rippling) ?? ((d: number | null) => d ?? 0);
+    const travel = (event: MouseEvent) => snap(ticks((event.clientX - origin) / zoom), event);
     const blocked = (target?: string) => kind === "move" && !!target && target !== clip.trackId && !laneMoveAllowed(clip.trackId, target);
+    let moved = false;
     function move(event: MouseEvent) {
-      if (rippling) onTrimDrag?.(kind, ticks((event.clientX - origin) / zoom));
-      else setDelta(ticks((event.clientX - origin) / zoom));
+      if (Math.abs(event.clientX - origin) < 3 && !moved) return;
+      moved = true;
+      if (rippling) onTrimDrag?.(kind, travel(event));
+      else setDelta(travel(event));
       document.documentElement.classList.toggle("lane-blocked", blocked(laneUnder(event)));
     }
     function clear() {
       releaseFilm();
+      snap(null);
       document.documentElement.classList.remove("lane-blocked");
       window.removeEventListener("mousemove", move, true);
       window.removeEventListener("mouseup", finish, true);
@@ -4245,13 +4329,17 @@ function TimelineClipBody({
       if (event.key === "Escape") cancel();
     }
     function finish(event: MouseEvent) {
+      const by = travel(event);
       clear();
       setDelta(0);
       if (
+        !moved &&
         Math.abs(event.clientX - origin) < 3 &&
         Math.abs(event.clientY - e.clientY) < 3
       ) {
         if (rippling) onTrimDrag?.(kind, null);
+        // A plain click also brings the red line here, so S cuts on this spot.
+        if (kind === "move" && !adding) onSeek(bladeTime(clip.start, clip.duration, seconds(clickTime - clip.start) * zoom, zoom, fps) ?? clip.start);
         return;
       }
       const target = laneUnder(event);
@@ -4260,7 +4348,7 @@ function TimelineClipBody({
         ...trimGesture(
           clip,
           kind,
-          ticks((event.clientX - origin) / zoom),
+          by,
           sourceDuration,
           rippling,
         ),
@@ -4322,18 +4410,12 @@ function TimelineClipBody({
         }
       }}
       onMouseMove={(e) => {
-        if (cutMode && onCut)
-          setHoverCut(
-            bladeTime(
-              clip.start,
-              clip.duration,
-              e.clientX - e.currentTarget.getBoundingClientRect().left,
-              zoom,
-              fps,
-            ),
-          );
+        if (!cutMode || !onCut) return;
+        const at = bladeTime(clip.start, clip.duration, e.clientX - e.currentTarget.getBoundingClientRect().left, zoom, fps);
+        setHoverCut(at);
+        onBlade?.(at);
       }}
-      onMouseLeave={() => setHoverCut(null)}
+      onMouseLeave={() => { setHoverCut(null); onBlade?.(null); }}
       data-cuttable={!!onCut}
       onContextMenu={onContextMenu}
       onMouseDown={(e) => start(e, "move")}
@@ -4373,6 +4455,7 @@ function TimelineClipBody({
           {block.text}
         </button>)}
       </div>}
+      {noise !== undefined && clipWidthPx > 54 && <div className={"nr-num" + (noise ? "" : " none")}><NoiseIcon size={12} />{noise ? noise + "%" : "Off"}</div>}
       {speed && <b className="clip-speed" aria-label={`Speed ${speed}`}>{speed}</b>}
       {sound || showFilm ? (audioOnly && <div className="clip-namebar" aria-hidden="true"><span>{name}</span></div>) : !tight && (
         <div className="clip-label">

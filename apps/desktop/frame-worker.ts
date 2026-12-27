@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { configureMotionRuntime, configureMediaRuntime } from "../../packages/motion";
-import { composeFrame, syncFrameRoot } from "../../packages/export/frame";
+import { composeFrame, syncFrameRoot, verifyLinkedFrameSources } from "../../packages/export/frame";
 import { renderPreview, type PreviewRequest } from "../../packages/export/preview";
 import type { FrameRequest } from "./frame-service";
 // Like the export worker: plain Node inside the NamiCut binary, no window and no Dock icon.
@@ -37,10 +37,13 @@ void (async () => {
     const runtime = await fs.readFile(path.join(__dirname, "hyperframes.runtime.js"), "utf8");
     configureMotionRuntime(runtime);
     configureMediaRuntime(await fs.readFile(path.join(__dirname, "motion-media.js"), "utf8"));
-    await syncFrameRoot(request.root, request.project, request.files);
+    await syncFrameRoot(request.root, request.project, request.files, {
+      allowLink: path.basename(request.root) === "snapshot",
+    });
     if ("kind" in request && request.kind === "preview") {
       // A preview: frame sheet, sound facts and/or a small video of one range, same engine as export.
       const result = await renderPreview(request, { runtime, signal: controller.signal, chromePath });
+      await verifyLinkedFrameSources(request.files);
       await send({ type: "result", result });
       clearInterval(watch);
       process.exit(0);
@@ -55,6 +58,7 @@ void (async () => {
       maxEdge: frame.maxEdge,
       chromePath,
     });
+    await verifyLinkedFrameSources(request.files);
     await fs.writeFile(frame.output, png);
     await send({ type: "result", output: frame.output });
     clearInterval(watch);

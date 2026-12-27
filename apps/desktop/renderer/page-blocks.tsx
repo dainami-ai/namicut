@@ -16,6 +16,7 @@ import { PagePartsView } from "./parts-panel";
 import { placeMaterialOps, materialBlock as materialBlockOf, type MaterialTarget, type PlacedMaterial } from "../../../packages/project-core/material-place";
 import { PageMaterialsContext, MaterialPicker, MaterialThumb, MaterialPreview, pageItem, placed } from "./material-picker";
 import { MATERIAL_DRAG, type MaterialDrag } from "./materials-grid";
+import { onApp } from "./app-events";
 
 /** Media files dropped from Finder on the full Page become Materials (pictures, video, sound). */
 const MEDIA_FILE = /\.(mov|mp4|m4v|webm|mkv|png|jpe?g|webp|gif|mp3|wav|m4a|aac)$/i;
@@ -144,7 +145,7 @@ export function useSaved<T extends { version: number }, Op>(projectId: string, k
       if (!live) return;
       base.current = p; seen.current = p.version; put(p);
     }).catch((e) => live && setError(String(e)));
-    const off = window.nami.subscribe((e: any) => {
+    const off = onApp((e: any) => {
       if (e.type !== kind.event || e.projectId !== project.current) return;
       seen.current = Math.max(seen.current, e.version);
       if (base.current && e.version > base.current.version) void sync().catch((x) => setError(String(x)));

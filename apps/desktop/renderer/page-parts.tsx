@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { Block } from "../../../packages/project-core/page";
 import type { PartStatus } from "../../../packages/project-core/parts";
 import type { EnrichedPart, EnrichedPick, PartsReadView } from "../parts-helpers-service";
+import { onApp } from "./app-events";
 
 const call = (method: string, args: any) => window.nami.call(method, args);
 const media = (id: string) => `nami-media://asset/${encodeURIComponent(id)}`;
@@ -77,7 +78,7 @@ export function usePartsView(projectId: string, revision: number): PartsControll
     setCopied(false);
     setCopiedText("");
     refresh();
-    const off = window.nami.subscribe((e: any) => {
+    const off = onApp((e: any) => {
       if ((e.type === "parts" && e.projectId === projectId) || e.type === "agents") refresh();
     });
     const onFocus = () => refresh();

@@ -1,3 +1,4 @@
+import "./release-windows.test";
 import "./windows-files.test";
 import "./platform-words.test";
 import "./network-paths.test";
@@ -57,6 +58,9 @@ import "./lane-order.test";
 import "./shortcuts.test";
 import "./compositor-alpha.test";
 import "./timeline-look.test";
+import "./agent-moves.test";
+import "./timeline-feel.test";
+import "./clip-sound-captions.test";
 import "./effects.test";
 import "./looks.test";
 import "./starter-packs.test";
@@ -338,4 +342,20 @@ test("Library sections filter before paging and keep pack instructions and scene
   await rm(folder,{recursive:true});
   assert.equal((await readLibraryStyle(dir,id)).digest,saved.digest);
   assert.equal((await readLibraryFile(dir,"private",saved.item.posterPath)).mediaKind,"image");
+});
+
+test("speech models use plain names and narrow timeline toolbar stays below modal backdrops", async () => {
+  const { SPEECH_MODEL_META, modelName } = await import("../apps/desktop/renderer/transcription-ui");
+  assert.equal(SPEECH_MODEL_META.length, 6);
+  assert.equal(modelName("small.en"), "English Balanced");
+  assert.equal(modelName("tiny.en"), "English Quick");
+  assert.equal(modelName("large-v3-turbo-q5_0"), "Multilingual Best");
+  for (const m of SPEECH_MODEL_META) {
+    assert.doesNotMatch(m.label, /whisper|demucs/i);
+    assert.ok(m.uses.length > 0 && m.accuracy >= 1 && m.accuracy <= 4);
+  }
+  const agentsCss = await readFile(path.resolve("apps/desktop/renderer/agents.css"), "utf8");
+  const narrowRule = agentsCss.match(/\.app\.narrow\s+\.timeline-toolbar\s*\{[^}]*\}/);
+  assert.ok(narrowRule, "narrow timeline toolbar rule exists");
+  assert.match(narrowRule[0], /z-index:\s*20\b/);
 });

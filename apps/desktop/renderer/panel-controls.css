@@ -459,13 +459,13 @@ html.lane-blocked, html.lane-blocked * { cursor: not-allowed !important; }
 .editor-theme .timeline-toolbar .tool-pill:hover { background: var(--gray-13); }
 .tool-pill > svg { display: block; flex: none; }
 .tool-pill-chev { display: inline-flex; opacity: .75; }
-.tool-menu { position: absolute; z-index: 60; top: calc(100% + 6px); left: 0; box-sizing: border-box; width: max-content; padding: 5px; display: grid; grid-template-columns: 14px 16px max-content max-content; column-gap: 8px; background: var(--gray-7); border: 1px solid var(--gray-13); border-radius: 10px; box-shadow: 0 14px 40px var(--black-a67); }
+.tool-menu { position: absolute; z-index: 60; top: calc(100% + 6px); left: 0; box-sizing: border-box; width: max-content; padding: 5px; display: grid; grid-template-columns: repeat(3, max-content); column-gap: 8px; background: var(--gray-7); border: 1px solid var(--gray-13); border-radius: 10px; box-shadow: 0 14px 40px var(--black-a67); }
 .editor-theme .tool-menu button { box-sizing: border-box; width: 100%; height: 34px; min-height: 34px; margin: 0; padding: 0 8px; border: 0; border-radius: 6px; grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; column-gap: 8px; align-items: center; background: transparent; color: var(--gray-28); font-size: 13px; line-height: 1; text-align: left; }
-.editor-theme .tool-menu button:is(:hover, :focus-visible, [aria-checked="true"]) { background: var(--gray-11); outline: none; }
+.editor-theme .tool-menu button:is(:hover, :focus-visible) { background: var(--white-a5); outline: none; }
+.editor-theme .tool-menu button[aria-checked="true"] { background: var(--gray-12); color: var(--white); }
 .tool-menu button > svg { display: block; flex: none; }
-.tool-tick { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 14px; width: 14px; height: 14px; color: var(--accent); }
 .tool-menu .tool-name { white-space: nowrap; }
-/* 4 columns shared by every row: tick | icon | label | key. The key column starts 16 px after the longest label. */
+/* 3 columns shared by every row: icon | label | key. The key column starts 16 px after the longest label. */
 .tool-menu .keybox { margin-left: 8px; justify-self: start; white-space: nowrap; }
 
 /* Screen/camera clips: no 1 px same-colour border, so text, words and the name strip all start 8 px from the clip edge. */

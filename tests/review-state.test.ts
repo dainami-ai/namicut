@@ -237,6 +237,56 @@ test("only matching captures share in-flight work and a failed capture is retrya
   assert.equal(calls, 5);
 });
 
+test("cancelling a pending review capture aborts its worker when unshared and lets retry start fresh", async () => {
+  const cache = new ReviewFrames();
+  let aborted = 0;
+  let calls = 0;
+  let releaseFirst!: (v: ReturnType<typeof note>["evidence"]) => void;
+  const firstDraw = () => {
+    calls++;
+    return new Promise<ReturnType<typeof note>["evidence"]>((resolve) => {
+      releaseFirst = resolve;
+    });
+  };
+  const req1 = cache.get("A", "p", 1, 100, firstDraw, {
+    requestId: "r1",
+    cancel: () => { aborted++; },
+  });
+  const req2 = cache.get("A", "p", 1, 100, firstDraw, {
+    requestId: "r2",
+    cancel: () => { aborted++; },
+  });
+  assert.equal(calls, 1, "shared in-flight draw");
+  // Cancelling one of two waiters leaves the underlying draw running for the remaining waiter.
+  assert.equal(cache.cancel("r1"), true);
+  await assert.rejects(req1, /cancelled/i);
+  assert.equal(aborted, 0);
+  // Cancelling the last waiter aborts the draw and evicts the cache entry.
+  assert.equal(cache.cancel("r2"), true);
+  await assert.rejects(req2, /cancelled/i);
+  assert.equal(aborted, 1);
+  // Next capture at the same key starts fresh instead of returning the cancelled promise.
+  const fresh = await cache.get("A", "p", 1, 100, async () => ({ ...note().evidence, id: `fresh-${++calls}` }), {
+    requestId: "r3",
+  });
+  assert.equal(fresh.id, "fresh-2");
+  releaseFirst(note().evidence);
+
+  // Force retry evicts a stuck pending entry immediately.
+  let forceAborted = 0;
+  const stuck = cache.get("A", "p", 1, 200, () => new Promise(() => {}), {
+    requestId: "stuck",
+    cancel: () => { forceAborted++; },
+  });
+  const forced = cache.get("A", "p", 1, 200, async () => ({ ...note().evidence, id: "forced" }), {
+    requestId: "retry",
+    force: true,
+  });
+  await assert.rejects(stuck, /cancelled/i);
+  assert.equal(forceAborted, 1);
+  assert.equal((await forced).id, "forced");
+});
+
 test("resolve is distinct from approval, stale or duplicate deletes fail, late results cannot revive a note", () => {
   const p = createProject("Reviews");
   const notes = ["a", "b"].map((id) => ({

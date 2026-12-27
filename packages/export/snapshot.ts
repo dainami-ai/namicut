@@ -1,4 +1,5 @@
 import { footageOf } from "../project-core/motion-bindings";
+import { canvasFade, evaluatedCanvas, layoutBoundaries } from "../project-core/layouts";
 import { promises as fs } from "node:fs";
 import { copyWorkingFile, LARGE_INPUT } from "./working-copy";
 import path from "node:path";
@@ -19,13 +20,22 @@ export async function planSnapshot(
   roots: AssetRoot[],
   range: ExportRange,
   draft?: { motionIds: string[]; directory: string },
+  options?: { videoOnly?: boolean },
 ) {
   const p = structuredClone(project),
     files: SnapshotFile[] = [];
-  const clips = p.clips.filter(
-    (c) => c.start < range.end && c.start + c.duration > range.start,
-  );
+  const assetById = new Map(p.assets.map((a) => [a.id, a]));
+  const trackById = new Map(p.tracks.map((t) => [t.id, t]));
+  const clips = p.clips.filter((c) => {
+    if (c.start >= range.end || c.start + c.duration <= range.start) return false;
+    if (!options?.videoOnly) return true;
+    if (trackById.get(c.trackId)?.hidden) return false;
+    if (c.sourceStream === "audio") return false;
+    if (!c.motionId && assetById.get(c.assetId || "")?.kind === "audio") return false;
+    return true;
+  });
   const used = new Set(clips.map((c) => c.assetId));
+  for (const c of clips) if (c.denoise?.enabled) used.add(c.denoise.voiceId);
   for (const m of p.motions) if (clips.some(c => c.motionId === m.id))
     for (const ref of footageOf(p, m)) used.add(ref.assetId);
   const scan = (v: unknown) => {
@@ -38,8 +48,17 @@ export async function planSnapshot(
       else if (typeof x === "object") scan(x);
     }
   };
-  scan(p.canvas);
-  scan(p.layouts);
+  if (options?.videoOnly) {
+    const boundaries = layoutBoundaries(p, range.start, range.end);
+    for (const start of boundaries.slice(0, -1)) {
+      scan(evaluatedCanvas(p, start));
+      const fade = canvasFade(p, start);
+      if (fade) scan(fade.from);
+    }
+  } else {
+    scan(p.canvas);
+    scan(p.layouts);
+  }
   // Mask files (a cut-out read as a mask) go along too; a missing one is left for the export to explain.
   const masks = new Set(clips.flatMap((c) => [...(c.masks ?? []), ...(c.effects ?? []).flatMap((e) => e.masks ?? [])])
     .flatMap((m) => (m.source.kind === "file" && !used.has(m.source.assetId) ? [m.source.assetId] : [])));

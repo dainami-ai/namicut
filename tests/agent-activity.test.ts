@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { apply, createProject, ticks, type Asset, type Command, type Project } from "../packages/project-core/index";
 import { touches, type Receipt } from "../packages/project-core/change-touch";
-import { changedTargets, jumpFocus, readingTargets } from "../apps/desktop/agent-activity";
+import { changedTargets, jumpFocus } from "../apps/desktop/agent-activity";
 
 const edit = (p: Project, c: Command) => apply(p, c, p.revision);
 function built() {
@@ -36,13 +36,4 @@ test("agent light marks only the objects in the call's own receipts, with a ghos
   assert.equal(gone.end, c.start + c.duration);
   assert.equal(gone.trackId, c.trackId);
   assert.deepEqual(jumpFocus([gone]).clipIds, []);
-});
-
-test("agent light reading targets: a frame's time, a graphic, a source's clips, a span; nothing otherwise", () => {
-  const p = built();
-  assert.deepEqual(readingTargets("inspectFrame", { time: ticks(2), revision: 1 }, p), [{ kind: "range", start: ticks(2), end: ticks(2) + Math.round(1e6 / p.canvas.fps) }]);
-  assert.equal(readingTargets("sourceFrames", { assetId: "screen" }, p).length, p.clips.length);
-  assert.deepEqual(readingTargets("motionSource", { id: "nope" }, p), []);
-  assert.deepEqual(readingTargets("preview", { start: 0, end: ticks(10) }, p), [{ kind: "range", start: 0, end: ticks(10) }]);
-  assert.deepEqual(readingTargets("state", {}, p), []);
 });

@@ -109,6 +109,8 @@ test("store views carry the agent's name and summary into the change event", asy
     const seen: any[] = [];
     store.onSessionChange = (s, change) => seen.push({ id: s.id, change });
     const shown = (await store.create("On screen"))!.id;
+    const visible: unknown[] = [];
+    store.onChange = (receipt) => { if (receipt) visible.push([store.project?.revision, receipt.revision, receipt.owner]); };
     const view = await store.createHidden("Agent video", { author: { kind: "agent", client: "Codex", sessionId: "s" }, summary: "Renamed for the client" });
     assert.equal(store.displayedId, shown, "creating for an agent never moves the screen");
     const bound = await store.load(view.project!.id, view.meta);
@@ -119,6 +121,10 @@ test("store views carry the agent's name and summary into the change event", asy
       ["undo", "Codex", "Renamed for the client"],
     ]);
     assert.equal(store.displayedId, shown);
+    assert.deepEqual(visible, [], "hidden edits never animate on the displayed project");
+    const active = await store.load(shown, view.meta);
+    await active.commit({ type: "rename", name: "Displayed edit" }, 0);
+    assert.deepEqual(visible, [[1, 1, view.meta?.author]]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
