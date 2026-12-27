@@ -64,7 +64,7 @@ void (async () => {
     clearInterval(watch);
     process.exit(0);
   } catch (e) {
-    await send({ type: "error", error: e instanceof Error ? e.message : String(e) });
+    await send({ type: "error", error: e instanceof Error ? (process.env.GITHUB_ACTIONS ? e.stack || e.message : e.message) : String(e) });
     clearInterval(watch);
     process.exit(1);
   }

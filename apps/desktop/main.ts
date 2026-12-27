@@ -617,7 +617,7 @@ function cancelReviewMic() {
 const reviewFrameMaxEdge = 1600;
 const reviewFrameTimeoutMs = 60_000;
 const reviewFrames = new ReviewFrames();
-async function backgroundFrame(
+async function backgroundFrameInner(
   target: ProjectStore,
   time: number,
   revision: number,
@@ -641,6 +641,11 @@ async function backgroundFrame(
     options,
   );
   return writeCapture(directory, p, time, png, "composed");
+}
+// TEMPORARY diagnosis, removed before merge.
+async function backgroundFrame(...args: Parameters<typeof backgroundFrameInner>) {
+  try { return await backgroundFrameInner(...args); }
+  catch (e) { console.error("FRAME_DIAG", (e as Error)?.stack || e); throw e; }
 }
 // Projects being recorded or worked on by an agent stay loaded even when not on screen.
 store.keep = (s) => (capturing && s.id === captureProject) || agents.pinnedProjects().has(s.id) || audioProcessing.active(s.id);
