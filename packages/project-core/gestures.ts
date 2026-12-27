@@ -49,6 +49,25 @@ export function rippleSpan(clip: Clip, mode: string, value: Partial<Clip>): Ripp
 export const rippleStart = ({ at, shift }: RippleSpan, t: number) => (t >= at + Math.max(0, -shift) ? t + shift : t >= at ? at : t);
 /** Same for an end (a section ending exactly at the joint does not grow). */
 export const rippleEnd = ({ at, shift }: RippleSpan, t: number) => (t > at + Math.max(0, -shift) ? t + shift : t > at ? at : t);
+/** Where opened time meets the layout sections: a section edge within a frame of the dragged edge is that edge. */
+export function layoutJoint(layouts: readonly { start: number; duration: number }[] | undefined, at: number, fps = 30) {
+  let joint = at, near = 1e6 / fps;
+  for (const l of layouts ?? [])
+    for (const t of [l.start, l.start + l.duration])
+      if (Math.abs(t - at) < near) { joint = t; near = Math.abs(t - at); }
+  return joint;
+}
+/** A layout section (or an uncovered gap) after a ripple trim. Opened time belongs to the dragged clip, so the section
+ * on that clip's side of the edge grows over it: no hole and no new glide. The drag and the edit both use this. */
+export function rippleSection<T extends { start: number; duration: number }>(span: RippleSpan, mode: string, joint: number, s: T): T {
+  if (span.shift < 0) {
+    const start = rippleStart(span, s.start);
+    return { ...s, start, duration: rippleEnd(span, s.start + s.duration) - start };
+  }
+  const end = s.start + s.duration;
+  if (mode === "left" ? s.start <= joint && end > joint : s.start < joint && end >= joint) return { ...s, duration: s.duration + span.shift };
+  return s.start >= joint ? { ...s, start: s.start + span.shift } : s;
+}
 /** A left ripple trim mirrors a right one: the held edge stays under the pointer and everything before it stays attached.
  * The preview already shows the result with the joint fixed in time, so the whole timeline moves by this much instead.
  * A clip at 00:00 cannot open further left: its edge stays and the rest slides right. */

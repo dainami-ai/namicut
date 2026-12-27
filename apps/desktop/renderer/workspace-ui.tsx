@@ -116,6 +116,12 @@ export function waveformVisibleSlice(
   const width = Math.max(0, end - start);
   return { offset: start, width };
 }
+/** The sound read for a tile while an edge is dragged: whole blocks and one more on each side, so most steps reuse what
+ * is already here. At rest the exact range is read, so a cut-off sound never shows at the edge. */
+export function waveformRead(range: { start: number; end: number; step: number }) {
+  const step = Math.round(range.step), block = step * 512;
+  return { start: Math.max(0, (Math.floor(range.start / block) - 1) * block), end: (Math.ceil(range.end / block) + 1) * block, step };
+}
 /** Keep quiet speech visible and reserve the hairline for digital silence. */
 export function waveformHeight(peak: number, maximum: number, room: number) {
   const level = peak / Math.max(maximum, 0.001);
@@ -125,6 +131,8 @@ type WaveProps = {
   assetId: string; start: number; duration: number;
   clipLeft: number; clipWidth: number; scrollLeft?: number; viewportWidth?: number;
   audio: Clip; muted: boolean;
+  /** An edge is being dragged: read ahead in blocks instead of once per step. */
+  trimming?: boolean;
 };
 
 /** Map the actual edited sound occurrence into a visible picture tile. */
@@ -147,12 +155,13 @@ export function Waveform(props: WaveProps) {
     const pixels = Math.min(size, clipWidth - offset);
     const range = waveformRange(props.start, props.duration, clipWidth, offset, pixels, props.audio);
     if (range.end <= range.start) continue;
-    tiles.push(<WaveTile key={JSON.stringify([props.assetId,offset,range])} {...props} offset={offset} pixels={pixels} range={range}/>);
+    // Not keyed by range: a trimmed edge moves the range a little every frame, and a new tile would start empty.
+    tiles.push(<WaveTile key={JSON.stringify([props.assetId,offset])} {...props} offset={offset} pixels={pixels} range={range}/>);
   }
   return <>{tiles}</>;
 }
 
-function WaveTile({assetId, start, duration, clipWidth, audio, muted, offset, pixels, range}: WaveProps & {
+function WaveTile({assetId, start, duration, clipWidth, audio, muted, trimming, offset, pixels, range}: WaveProps & {
   offset:number; pixels:number; range:ReturnType<typeof waveformRange>;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -160,15 +169,16 @@ function WaveTile({assetId, start, duration, clipWidth, audio, muted, offset, pi
   const [failed, setFailed] = useState(false);
   const [attempt, retry] = useState(0);
   const [height,setHeight] = useState(20);
+  const read = trimming ? waveformRead(range) : range;
   useEffect(() => {
     let active = true;
     setFailed(false);
-    window.nami.call("waveform",{assetId,range}).then((w: WaveWindow) => {
+    window.nami.call("waveform",{assetId,range:read}).then((w: WaveWindow) => {
       if (!w?.peaks) throw Error("Source unavailable");
       if (active) setData(w);
     }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
-  }, [assetId,range.start,range.end,range.step,attempt]);
+  }, [assetId,read.start,read.end,read.step,attempt]);
   useEffect(() => {
     const o = new ResizeObserver(([v]) => setHeight(Math.max(4,v.contentRect.height)));
     o.observe(canvas.current!);
