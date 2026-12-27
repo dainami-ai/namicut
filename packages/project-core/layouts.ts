@@ -1,3 +1,4 @@
+import { newId } from "./ids";
 import { backgroundFields, sameBackground, validateBackground } from "./backgrounds";
 import { WALLPAPERS } from "./wallpapers";
 import type { Clip, Project, LayoutSegment, LayoutSource } from "./index";
@@ -171,7 +172,7 @@ export function cutLayouts(
       if (stop > end)
         result.push({
           ...clone(l),
-          id: l.start < start ? crypto.randomUUID() : l.id,
+          id: l.start < start ? newId() : l.id,
           start: end - shift,
           duration: stop - end,
         });

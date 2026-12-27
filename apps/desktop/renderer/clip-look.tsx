@@ -8,6 +8,7 @@ import type { CutoutJob } from "../../../packages/project-core/cutout";
 import { effectLabel } from "./effects-lane";
 import { NumberRow, Section, ToggleRow } from "./panel-controls";
 import "./clip-look.css";
+import { onApp } from "./app-events";
 
 type Edit = (command: Command) => Promise<unknown>;
 const percent = { show: (v: number) => `${Math.round(v * 100)}%`, spec: { min: 0, max: 0.5, step: 0.01 } };
@@ -30,7 +31,7 @@ function cutoutReady(assetId: string, fast = false): Promise<string> {
       if (job?.state === "ready" && job.resultId) { stop(); resolve(job.resultId); }
       else if (job?.state === "failed") { stop(); reject(new Error(job.error || "Cut-out failed")); }
     };
-    stop = window.nami.subscribe((e: any) => {
+    stop = onApp((e: any) => {
       if (e?.type === "cutouts") settle((e.jobs as CutoutJob[]).find((j) => j.assetId === assetId));
     });
     window.nami.call("cutout", { assetId, fast }).then((r: { job: CutoutJob }) => settle(r.job), (e: unknown) => { stop(); reject(e); });

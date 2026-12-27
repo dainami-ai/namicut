@@ -42,6 +42,7 @@ import { Menu } from "./materials-grid";
 import type { AgentRow } from "./agents-ui";
 
 import { ReviewCards, imageURL, stamp, type ReviewMenu } from "./review-list";
+import { onApp } from "./app-events";
 type Draft = {
   id: string;
   version: number;
@@ -330,7 +331,7 @@ export function ReviewWorkspace({
   }, [key]);
   useEffect(
     () =>
-      window.nami.subscribe((e) => {
+      onApp((e) => {
         if (e.type === "review-seek") setShowFrozen(false);
       }),
     [],

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 
 import { chooseModel, speechLanguages, turbo } from "../../../packages/project-core/speech-policy";
+import { onApp } from "./app-events";
 
 export type LocalModel = { id: string; name: string; ready: boolean; mb: number };
 
@@ -98,7 +99,7 @@ export function useTranscriptionState(
     mounted.current = true;
     void refreshModels();
     void refreshPrefs();
-    const unsubscribe = window.nami.subscribe((e: any) => {
+    const unsubscribe = onApp((e: any) => {
       if (!mounted.current) return;
       if (e.type === "transcription") {
         setDownloadProgress(e.progress || null);

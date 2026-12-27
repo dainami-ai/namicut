@@ -1,6 +1,7 @@
 import type { Project, Clip, Caption, LayoutSegment, Comment } from "./index";
 import { untagNeedsSync, type PinnedChange } from "./pinned";
 import { layoutJoint, rippleSection } from "./gestures";
+import { newId } from "./ids";
 
 /** Only the removed fragments are retained, never a snapshot of the whole project. */
 export type RemovedMedia = {
@@ -21,7 +22,7 @@ export type RemovedMedia = {
 };
 export type PinnedRestore = PinnedChange & { after: { start: number; in?: number; duration: number } };
 const clone = <T>(v: T): T => structuredClone(v);
-const id = () => crypto.randomUUID();
+const id = newId;
 
 /** `pinned` clips and (with `pinLayouts`) layout sections are kept whole: only ones fully inside the cut are stored,
  * with their own IDs; the caller records any it moves or shrinks in `pinned`. */
@@ -199,15 +200,23 @@ export function restoreMedia(p: Project, cutId: string) {
 /** Follow a join when its neighboring media moves. If the edges no longer
  * agree, preserve both edits and reject restoration rather than guessing. */
 export function relocateDeletedJoins(p: Project, before: Clip[]) {
-  for (const r of p.removedMedia || []) {
+  if (!p.removedMedia?.length) return;
+  // Long edits hold hundreds of deleted sections and clips: look each clip up once instead of once per section.
+  const source = (c: Clip) => JSON.stringify([c.assetId, c.motionId, c.instanceId]);
+  const now = new Map(p.clips.map(c => [c.id, c]));
+  const kept = new Map<string, { old: Clip; after: Clip }[]>();
+  for (const old of before) {
+    const after = now.get(old.id);
+    if (!after) continue;
+    const key = source(old), rows = kept.get(key);
+    if (rows) rows.push({ old, after }); else kept.set(key, [{ old, after }]);
+  }
+  for (const r of p.removedMedia) {
     if (r.parentId) continue;
     const positions: number[] = [];
     for (const saved of r.clips) {
       const rate = saved.speed ?? 1;
-      for (const old of before) {
-        if (old.assetId !== saved.assetId || old.motionId !== saved.motionId || old.instanceId !== saved.instanceId) continue;
-        const after = p.clips.find(c => c.id === old.id);
-        if (!after) continue;
+      for (const { old, after } of kept.get(source(saved)) ?? []) {
         if (saved.start === 0 && Math.abs(old.start + old.duration - r.at) <= 2
           && Math.abs(old.in + Math.round(old.duration * (old.speed ?? 1)) - saved.in) <= 2
           && Math.abs(after.in + Math.round(after.duration * (after.speed ?? 1)) - saved.in) <= 2)
