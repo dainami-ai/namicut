@@ -272,6 +272,7 @@ async function checkPermissions(call, project) {
     await run(desktop, "editor_edit", edit, true);
     await run(desktop, "editor_preview", { start: 0, end: 500000, show: ["video"] }, true);
     const frame = await desktop.callTool({ name: "editor_frame", arguments: { time: 0, revision: edit.revision } });
+    assert.ok(!frame.isError, frame.content[0]?.text);
     assert.equal(frame.content[1]?.type, "image");
     const kept = await run(manual, "editor_edit", {
       revision: edit.revision, command: { type: "rename", name: "Keep this edit" },
