@@ -9,7 +9,6 @@ paths, keys, customer or test project names, and no internal file or function na
 1. Review Notes capture frames quickly on large cloud projects without copying full video files.
 2. Adding a review note no longer waits behind background agent checks, and cancelling or moving frames stops the old capture immediately.
 3. Review drafts notify you right away if the video changes while preparing a frame, with inline Retry and Stop waiting options.
-4. Signed Windows builds support in-app updates alongside the Mac release.
 
 [Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.15.2)
 
