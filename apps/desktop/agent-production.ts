@@ -1,6 +1,7 @@
 import path from "node:path";
 import { promises as fs } from "node:fs";
-import type { Project } from "../../packages/project-core/index";
+import { captionGaps, captionSize, type Project } from "../../packages/project-core/index";
+import { denoisePercent } from "../../packages/project-core/sound";
 import type { ExportJob } from "../../packages/export/types";
 import type { AssetRoot } from "../../packages/project-core/asset-roots";
 import type { Approval } from "./agent-pairing";
@@ -84,6 +85,7 @@ export function editDetails(p: Project, query: {
       p.tracks.some(t => t.id === other.trackId && t.kind === "audio")) : [];
     return {
       id, assetId: c.assetId, in: c.in, start: c.start, duration: c.duration, speed: c.speed ?? 1,
+      volume: c.volume, denoise: denoisePercent(c), denoiseAgent: c.denoise?.agent,
       muted: !!c.muted, linkId: c.linkId, linkedAudio: linked.map(({ id, assetId }) => ({ id, assetId })),
       effects: c.effects?.map(({ id, type, from, to, gradeId, params, masks, keys }) => ({
         id, type, from, to, gradeId,
@@ -100,7 +102,10 @@ export function editDetails(p: Project, query: {
   const captions = query.captionOffset === undefined ? undefined : page(p.captions ?? [], query.captionOffset);
   const grades = query.gradeOffset === undefined ? undefined : page(p.grades ?? [], query.gradeOffset);
   const result = { clips,
-    ...(captions && { captions: { next: captions.next, items: captions.items.map(({ id, text, start, duration }) => ({ id, text, start, duration })) } }),
+    ...(captions && { captions: {
+      enabled: !!p.captions?.length && p.captionsEnabled !== false,
+      wordsPerCaption: captionSize(p), gaps: page(captionGaps(p), query.captionOffset ?? 0),
+      next: captions.next, items: captions.items.map(({ id, text, start, duration }) => ({ id, text, start, duration })) } }),
     ...(grades && { grades: { next: grades.next, items: grades.items.map(({ id, name }) => ({ id, name })) } }),
   };
   if (Buffer.byteLength(JSON.stringify(result)) > 128 * 1024) throw Error("Request fewer clip details at once");

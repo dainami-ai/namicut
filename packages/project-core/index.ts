@@ -1,3 +1,4 @@
+import { applySound, type SoundCommand } from "./sound";
 import { replacementVoices } from "./replace-media";
 import { retime, type Ramp } from "./retime";
 import { newId } from "./ids";
@@ -77,6 +78,7 @@ export type Motion = {
   duration: number;
 };
 export type Clip = {
+  denoise?: { voiceId: string; percent: number; enabled: boolean; agent?: string };
   /** Original source boundaries of a browser retake, used only for adjacent zoom joins. */
   demoJoin?: { assetId: string; start: number; end: number };
   /** One side of an explicitly separated embedded A/V stream. */
@@ -269,6 +271,7 @@ export type Project = {
   teleprompter?: { on: boolean; wpm: number; text?: string; source?: string };
   captions?: Caption[];
   captionsEnabled?: boolean;
+  captionSize?: number;
   layouts?: LayoutSegment[];
   /** Project-wide layout look: padding, camera shape and size. */
   layoutStyle?: LayoutStyle;
@@ -373,6 +376,7 @@ export type Command =
   | { type: "scenesSync"; board: SceneBoard }
   | { type: "teleprompter"; on?: boolean; wpm?: number; text?: string; source?: string }
   | { type: "moveTake"; takeId: string; direction: "earlier" | "later" }
+  | SoundCommand
   | { type: "audioApply"; clipIds: string[]; voiceId: string }
   | { type: "separateAudio"; id: string; sourceId: string }
   | { type: "link"; ids: string[]; linked: boolean }
@@ -393,6 +397,8 @@ export type Command =
       assetIds?: string[];
       wordsPerCaption?: number;
       preserveManual?: boolean;
+      mode?: "regroup" | "fill";
+      range?: { start: number; end: number };
     }
   | {
       type: "caption";
@@ -766,7 +772,8 @@ export function timelineWords(p: Project, assetId: string, bindings = transcript
     .sort((a, b) => a.start - b.start);
 }
 /** Follow audible occurrences and authored timed instructions on silent screen recordings. */
-export function timelineTranscript(p: Project, assetIds?: string[]) {
+type WordIndex = ReadonlyMap<string, ReturnType<typeof timelineWords>>;
+export function timelineTranscript(p: Project, assetIds?: string[], index?: WordIndex) {
   const bindings = transcriptBindings(p);
   const authored = new Set(p.transcript.map(w => w.assetId));
   const ids = new Set((assetIds ?? p.assets.filter(a => a.hasAudio || (a.kind === "video" && authored.has(a.id))).map(a => a.id))
@@ -778,9 +785,11 @@ export function timelineTranscript(p: Project, assetIds?: string[]) {
       )
       .map((c) => c.id),
   );
-  return [...ids]
-    .flatMap((id) => timelineWords(p, id, bindings))
-    .filter((w) => audible.has(w.clipId))
+  // The editor has already mapped every placement for the timeline word strip.
+  const words = index
+    ? [...index.values()].flat().filter(w => ids.has(w.assetId))
+    : [...ids].flatMap(id => timelineWords(p, id, bindings));
+  return words.filter((w) => audible.has(w.clipId))
     .sort((a, b) => a.start - b.start || a.end - b.end);
 }
 function assert(v: unknown, message: string): asserts v {
@@ -822,6 +831,7 @@ export function validate(p: Project): void {
     "Invalid project identity",
   );
   assert(time(p.revision), "Invalid project revision");
+  assert(p.captionSize === undefined || (Number.isInteger(p.captionSize) && p.captionSize >= 1 && p.captionSize <= 12), "Invalid caption size");
   const { width, height, fps, background } = p.canvas;
   assert(
     Number.isInteger(width) &&
@@ -1081,6 +1091,13 @@ export function validate(p: Project): void {
       Number.isFinite(c.volume) && c.volume >= 0 && c.volume <= 4,
       "Invalid volume",
     );
+    if (c.denoise !== undefined) {
+      const d = c.denoise, voice = p.assets.find(a => a.id === d?.voiceId);
+      assert(d && typeof d.enabled === "boolean" && Number.isInteger(d.percent) && d.percent >= 1 && d.percent <= 100 &&
+        (d.agent === undefined || typeof d.agent === "string") && c.sourceStream !== "picture" && c.assetId &&
+        voice?.kind === "audio" && voice.hasAudio && voice.processed?.stem === "voice" &&
+        voice.processed.action === "denoise" && voice.processed.sourceId === c.assetId, "Invalid denoise mix");
+    }
     assert(c.fit === "cover" || c.fit === "contain", "Invalid fit");
   }
   for (const w of p.transcript)
@@ -1450,14 +1467,15 @@ export function wordCutRanges(p: Project, ids: string[]) {
   }
   return joined;
 }
-function generateCaptions(p: Project, words: ReturnType<typeof timelineTranscript>, size: number): Caption[] {
+type CueWord = ReturnType<typeof timelineTranscript>[number];
+function captionWords(p: Project, words: CueWord[]) {
   // A cut can leave a few milliseconds of the adjacent word. Keep the
   // transcript intact for editing, but don't flash that word as a new cue.
   const sourceWords = new Map(p.transcript.map(w => [w.id, w]));
   const clips = new Map(p.clips.map(c => [c.id, c]));
   // Measure the whole contiguous source interval, then anchor the cue to its
   // longest visible piece. Each piece stays independently editable.
-  words = wordPieces(clips, words).filter(parts => {
+  return wordPieces(clips, words).filter(parts => {
     const source = sourceWords.get(parts[0].id);
     const first = clips.get(parts[0].clipId), last = clips.get(parts.at(-1)!.clipId);
     if (!source || !first || !last) return true;
@@ -1465,13 +1483,44 @@ function generateCaptions(p: Project, words: ReturnType<typeof timelineTranscrip
       - Math.max(source.start, first.in);
     return overlap >= 100000 || overlap * 2 >= source.end - source.start;
   }).map(parts => parts.reduce((a, b) => b.end - b.start > a.end - a.start ? b : a));
+}
+
+export function captionSize(p: Project) {
+  return p.captionSize ?? (p.captions?.length ? p.captions.reduce((n, c) => Math.max(n, c.wordIds?.length ?? 0), 1) : 3);
+}
+
+/** Match generated words by placement, including when the same source plays twice. A manual cue reserves its time. */
+function captionCoverage(p: Project) {
+  const ids = new Set<string>(), manual = (p.captions ?? []).filter(c => !c.wordIds);
+  for (const c of p.captions ?? []) for (const id of c.wordIds ?? []) ids.add(c.clipId + "\0" + id);
+  return (w: CueWord) => manual.some(c => c.start < w.end && c.start + c.duration > w.start)
+    ? "manual" : ids.has(w.clipId + "\0" + w.id) ? "generated" : "empty";
+}
+
+export function captionGaps(p: Project, assetIds?: string[], index?: WordIndex) {
+  const coverage = captionCoverage(p);
+  const gaps: { start: number; end: number }[] = [];
+  let last: typeof gaps[number] | undefined;
+  for (const w of captionWords(p, timelineTranscript(p, assetIds, index))) {
+    if (coverage(w) !== "empty") { last = undefined; continue; }
+    if (last && w.start - last.end < 3_000_000) last.end = Math.max(last.end, w.end);
+    else { last = { start: w.start, end: w.end }; gaps.push(last); }
+  }
+  return gaps;
+}
+
+function generateCaptions(p: Project, input: CueWord[], size: number, include?: (w: CueWord) => boolean): Caption[] {
+  const words = captionWords(p, input);
   const captions: Caption[] = [];
   const quietByClip = new Map(p.clips.map(c => [c.id, clipQuiet(p, c)]));
   for (let i = 0; i < words.length; ) {
+    // Keep excluded words as boundaries so regrouping cannot span a deleted cue.
+    if (include && !include(words[i])) { i++; continue; }
     const chunk = [words[i++]];
     while (
       i < words.length &&
       chunk.length < size &&
+      (!include || include(words[i])) &&
       words[i].start - chunk.at(-1)!.end < 450000 &&
       !quietByClip.get(words[i].clipId)?.some(q =>
         q.start < words[i].start && q.end > chunk.at(-1)!.start) &&
@@ -1844,6 +1893,9 @@ export function apply(
       }
       break;
     }
+    case "sound":
+      applySound(p, command);
+      break;
     case "audioApply": {
       const voice = p.assets.find(a => a.id === command.voiceId);
       assert(voice?.kind === "audio" && voice.processed?.stem === "voice", "Choose a processed voice asset");
@@ -1886,6 +1938,7 @@ export function apply(
         if (!dest) { dest = { id: "separated-" + uid(), name: "Separated audio", kind: "audio" }; p.tracks.push(dest); }
         audio.trackId = dest.id;
       }
+      delete picture.denoise;
       picture.sourceStream = "picture";
       p.clips.push(audio);
       for (const cue of p.captions || []) if (cue.clipId === picture.id && cue.wordIds) cue.clipId = audio.id;
@@ -1981,17 +2034,27 @@ export function apply(
         command.assetIds || (command.assetId ? [command.assetId] : undefined),
       );
       assert(words.length, "Transcribe a source on the timeline first");
-      const size = command.wordsPerCaption ?? 1;
+      const size = command.wordsPerCaption ?? (command.mode ? captionSize(p) : 1);
       assert(
         Number.isInteger(size) && size >= 1 && size <= 12,
         "Use 1 to 12 words per caption",
       );
-      const captions = generateCaptions(p, words, size);
-      assert(captions.length, "Only short word fragments remain. Extend the cut to include speech.");
+      const { mode, range } = command;
+      assert(mode === undefined || mode === "fill" || mode === "regroup", "Unknown caption mode");
+      assert(range === undefined || (mode === "fill" && range && time(range.start) && time(range.end) && range.start < range.end),
+        "Use a timeline range to fill a caption gap");
+      const coverage = captionCoverage(p);
+      const captions = generateCaptions(p, words, size, mode ? w =>
+        (!range || (w.start < range.end && w.end > range.start)) &&
+        coverage(w) === (mode === "fill" ? "empty" : "generated") : undefined);
+      assert(captions.length || mode === "regroup", mode === "fill" ? "No missing captions here" :
+        "Only short word fragments remain. Extend the cut to include speech.");
+      p.captionSize = size;
       const bindings = transcriptBindings(p);
       const scope = (command.assetIds ?? (command.assetId ? [command.assetId] : undefined))?.map(id => bindings.get(id) ?? id);
-      const kept = (p.captions || []).filter(c =>
-        (scope && c.assetId && !scope.includes(c.assetId)) || (command.preserveManual && !c.wordIds));
+      const rebuilt = new Set(captions.map(c => c.clipId));
+      const kept = (p.captions || []).filter(c => mode === "fill" || (mode === "regroup" && !rebuilt.has(c.clipId)) ||
+        (scope && c.assetId && !scope.includes(c.assetId)) || ((mode || command.preserveManual) && !c.wordIds));
       const manual = kept.filter(c => !c.wordIds);
       p.captions = [...kept, ...captions.filter(c => !manual.some(m =>
         m.start < c.start + c.duration && m.start + m.duration > c.start))].sort((a,b)=>a.start-b.start);
@@ -2279,6 +2342,7 @@ export function apply(
             c.name = asset.name;
             if (asset.kind === "video") c.sourceStream = "audio";
           } else if (c.assetId !== from) return;
+          delete c.denoise;
           c.assetId = asset.id;
         };
         for (const c of clips) swap(c);

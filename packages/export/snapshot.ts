@@ -35,6 +35,7 @@ export async function planSnapshot(
     return true;
   });
   const used = new Set(clips.map((c) => c.assetId));
+  for (const c of clips) if (c.denoise?.enabled) used.add(c.denoise.voiceId);
   for (const m of p.motions) if (clips.some(c => c.motionId === m.id))
     for (const ref of footageOf(p, m)) used.add(ref.assetId);
   const scan = (v: unknown) => {

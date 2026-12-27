@@ -351,7 +351,7 @@ export function TranscriptSidebar({
         </button>
         <button
           className="transcript-cc"
-          aria-label="Create captions"
+          aria-label="Captions menu"
           onClick={() => {
             onCollapse(false);
             setMenu("captions");
@@ -415,7 +415,7 @@ export function TranscriptSidebar({
             <Chevron />
           </button>
           <button {...toggle("captions")}>
-            <span className="reader-cc">CC</span>Captions <Chevron />
+            <span className={"reader-cc" + (project?.captions?.length && project.captionsEnabled !== false ? " on" : "")}>CC</span>Captions <Chevron />
           </button>
         </div>
         {!collapsed && project && showReader && (
@@ -565,15 +565,7 @@ export function TranscriptSidebar({
               </>
             )}
             {menu === "captions" && project && (
-              <CaptionTools
-                project={project}
-                assetIds={assetIds}
-                busy={busy}
-                edit={transcriptEdit}
-                wordCount={count}
-                scope={scope}
-                onClose={() => closeMenu(true)}
-              />
+              <CaptionTools project={project} assetIds={assetIds} busy={busy} edit={transcriptEdit} wordCount={count} />
             )}
             {menu === "details" && (
               <>

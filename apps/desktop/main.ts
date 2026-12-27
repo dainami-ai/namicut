@@ -44,6 +44,7 @@ import { totalmem } from "node:os";
 import {motionSourceKey} from "../../packages/project-core/index";
 import { EFFECTS, isBuiltIn, effectsGuide } from "../../packages/project-core/effects";
 import { looksGuide } from "../../packages/project-core/looks";
+import { soundParts } from "../../packages/project-core/sound";
 import { AudioProcessing } from "./process-audio";
 import { CutoutService } from "./cutout-service";
 import { parseHTML } from "linkedom";
@@ -1883,6 +1884,7 @@ async function prepareEdit(view: ProjectStore, revision: number, request: EditRe
   };
   let command: Command;
   switch (request?.type) {
+    case "sound": throw Error("Use processAudio mix to change denoise");
     case "demoApply": return applyDemo(current(), request);
     case "trackMask": command = await slots.run(() => trackMask(view, revision, request)); break;
     case "pictureFix": command = await slots.run(() => pictureFix(view, revision, request)); break;
@@ -2247,8 +2249,11 @@ async function dispatch(
       });
     }
     case "processAudio": {
-      if (!agent) throw Error("Use the connected agent tool");
-      if (a.action !== "status" && a.action !== "cancel") ensureIdle(store, true);
+      if (a.action !== "status" && a.action !== "cancel") {
+        ensureIdle(store, agent);
+        if (a.action === "mix") return audioProcessing.mix(store, a, ctx.approvalId, agent ? ctx.client || "Agent" : undefined);
+        if (!agent) throw Error("Use the connected agent tool");
+      }
       return audioProcessing.request(store, a, ctx.approvalId);
     }
     case "cutout": {
@@ -3528,7 +3533,7 @@ async function dispatch(
       }
       return {...state(store), ...(agent && a.view !== undefined && store.project ? { view: describeView(store.project, a.view) } : {}), assetRoots: store.root ? await assetRoots(store.root) : [],
         // Agents see the same buckets as Media: Film, Materials (used or not, who added them), app files unlisted.
-        ...(agent && store.project ? { media: await materials.summary(store).catch(() => undefined) } : {})};
+        ...(agent && store.project ? { sound: soundParts(store.project), media: await materials.summary(store).catch(() => undefined) } : {})};
     case "cursorTracks": {
       // Cursor data per screen recording, cleaned once per file version, for the editor to draw.
       const p = store.project;
@@ -5638,6 +5643,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
       return { id: p.id, name: p.name, revision: p.revision,
         canvas: { width: p.canvas.width, height: p.canvas.height, fps: p.canvas.fps },
         ...(grant.role === "full" ? {
+          sound: soundParts(p),
           assets: p.assets.map(({ id, name, kind, duration }) => ({ id, name, kind, duration })),
           motions: p.motions.map(({ id, name, duration }) => ({ id, name, duration })),
         } : {}),

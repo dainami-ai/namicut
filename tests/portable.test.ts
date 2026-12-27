@@ -281,3 +281,4 @@ test("a style may preview a local export separately from editable assets",async 
   for(const value of ["../example.mp4","nested/clip.mp4","https://example.org/example.mp4","example.html",".hidden.mp4"])
     assert.equal((await inspect(value)).previewPath,undefined);
 });
+import "./clip-sound-captions.test";
