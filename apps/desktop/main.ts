@@ -124,7 +124,8 @@ import { captureImport, type CaptureRole } from "../../packages/project-core/cap
 import { captureDestination } from "../../packages/project-core/material-place";
 import { autoZoomFor, cursorImages, loadCursorTracks } from "../../packages/project-core/cursor-file";
 import { registerLocation, discoverLocations } from "../../packages/project-core/project-locations";
-import { DEFAULT_PROJECT_NAME, isEmptyDraft, markDraft, noteTrashed, trashableFolder } from "../../packages/project-core/project-trash";
+import { workspaceParent } from "../../packages/project-core/workspace-root";
+import { DEFAULT_PROJECT_NAME, isEmptyDraft, markDraft, moveToSystemTrash, changeBin, readBin, trashableFolder } from "../../packages/project-core/project-trash";
 import { isExportTerminal } from "../../packages/export/types";
 import { archiveChanges, stagePick, unarchiveChanges } from "../../packages/project-core/home-types";
 import {
@@ -346,6 +347,7 @@ protocol.registerSchemesAsPrivileged([
 let libraries: Library[] = [];
 let pythonPath = process.env.NAMI_PYTHON || "/usr/bin/python3";
 const store = new ProjectStore();
+let startupWorkspace = "";
 // Layout redesign: new projects start on the default premium wallpaper.
 setNewProjectSetup((directory, p) => addDefaultWallpaper(path.join(__dirname, "wallpapers"), directory, p));
 const agents = new AgentSessions();
@@ -1065,8 +1067,39 @@ function trashBlocked(projectId: string) {
     return "Wait for its export to finish";
   if (agents.projectSessions(projectId).some((s) => s.state === "editing" || s.state === "checking"))
     return "An agent is editing this project";
-  if (store.sessions.find((s) => s.id === projectId)?.busy) return "Wait for the current operation to finish";
+  const session = store.sessions.find(s => s.id === projectId);
+  const speech = transcriptionQueue.status(projectId);
+  if ((session && !session.idle) || materials.pending(projectId) || speech.active || speech.queued.length || audioProcessing.active(projectId))
+    return "Wait for the current operation to finish";
+  if (queue.waiting().some(r => r.projectId === projectId) ||
+      [...queue.reviews.values()].some(r => r.projectId === projectId && r.delivery?.state === "sending"))
+    return "Finish reviewing or sending this post first";
   return "";
+}
+/** Keep the open session and agent links intact unless the requested removal succeeds. */
+async function removeProject(root: string, id: string, directory: string, revision: number, mode: "trash" | "bin" | "draft") {
+  await historyWrites.drain();
+  await store.changeProjectList(root, async () => {
+    const locations = await discoverLocations(root);
+    const folder = await trashableFolder(root, directory, id, locations);
+    const manifest = await confined(folder, path.join(folder, "project.nami.json"));
+    const disk = JSON.parse(await fs.readFile(manifest, "utf8"));
+    if (disk.id !== id || disk.revision !== revision) throw Error("Project changed. Reopen the project menu.");
+    if (mode === "draft" && !await isEmptyDraft(folder, disk)) throw Error("Draft changed.");
+    const blocked = trashBlocked(id);
+    if (blocked || historyWrites.pending) throw Error(blocked || "Wait for changes to save.");
+    const session = store.sessions.find(s => s.id === id);
+    if (session) session.busy = "Moving project…";
+    try {
+      if (mode === "bin") await changeBin(root, id, locations, false);
+      else await moveToSystemTrash(root, id, folder, file => shell.trashItem(file));
+      if (pairings) await pairings.links.link(id, true).catch(e => console.warn("Link cleanup pending", e));
+      store.forget(id);
+    } finally {
+      if (session) session.busy = "";
+    }
+  });
+  store.onChange();
 }
 /**
  * The user left a project they started from Home without adding anything: move its folder to
@@ -1079,12 +1112,7 @@ async function dropEmptyDraft(projectId: string) {
   if (!session) return false;
   try {
     if (!(await isEmptyDraft(session.directory, session.project))) return false;
-    const folder = await trashableFolder(store.root, session.directory, projectId, await discoverLocations(store.root));
-    store.forget(projectId);
-    // Keep it out of the list (the registry still names it) unless the folder is put back.
-    await noteTrashed(store.root, projectId, projectRelative(store.root, folder));
-    await shell.trashItem(folder);
-    store.onChange();
+    await removeProject(store.root, projectId, session.directory, session.project.revision, "draft");
     return true;
   } catch (e) {
     console.warn("Kept an empty draft:", e);
@@ -2742,9 +2770,8 @@ async function dispatch(
       validate(p);
       if (a.id && p.id !== a.id)
         throw new Error("That folder belongs to a different project");
-      await store.exclusive(() =>
-        registerLocation(store.root, p.id, dir, true),
-      );
+      if ((await readBin(store.root)).some(item=>item.id===p.id)) throw Error("Restore this project from NamiCut Bin first.");
+      await store.exclusive(() => registerLocation(store.root, p.id, dir, true));
       const left = store.displayedId;
       await store.open(p.id);
       if (left !== p.id) await dropEmptyDraft(left);
@@ -3550,6 +3577,18 @@ async function dispatch(
         return catalog;
       });
     }
+    case "workspaceBin":
+      if (agent || !store.root) throw Error("Open the Bin in NamiCut.");
+      return (await readBin(store.root)).map(({id,name,removedAt})=>({id,name,removedAt}));
+    case "restoreProject": {
+      const root=store.root;
+      if (agent || !root || root!==a.workspace || typeof a.id!=="string") throw Error("Reopen the workspace Bin.");
+      await store.changeProjectList(root, async () => {
+        await changeBin(root,a.id,await discoverLocations(root),true);
+      });
+      emit({type:"projectsChanged"});
+      return true;
+    }
     case "projectAction": {
       ensureIdle(store, agent);
       if (agent) throw new Error("Manage project files in the app");
@@ -3582,16 +3621,8 @@ async function dispatch(
         store.onChange();
         return state(store);
       }
-      if (a.type === "trash") {
-        const blocked = trashBlocked(a.id);
-        if (blocked) throw new Error(blocked);
-        const folder = await trashableFolder(store.root, dir, a.id, await discoverLocations(store.root));
-        // The open project closes first (the app shows Home), then its folder goes to the Trash.
-        if (pairings) await pairings.links.link(a.id,true);
-        store.forget(a.id);
-        await noteTrashed(store.root, a.id, projectRelative(store.root, folder));
-        await shell.trashItem(folder);
-        store.onChange();
+      if (a.type === "trash" || a.type === "bin") {
+        await removeProject(a.workspace, a.id, dir, a.revision, a.type);
         return state(store);
       }
       if (a.type !== "rename") throw new Error("Unknown project action");
@@ -3651,7 +3682,7 @@ async function dispatch(
       return posts.length;
     }
     case "workspaceDefault":
-      return { path: path.join(app.getPath("documents"), "NamiCut"), home: app.getPath("home") };
+      return { path: startupWorkspace || path.join(app.getPath("documents"), "NamiCut"), home: app.getPath("home") };
     case "workspacePick": {
       // First launch: only picks a folder; Continue sets it.
       if (agent) throw new Error("Choose a workspace in the app");
@@ -3666,8 +3697,7 @@ async function dispatch(
       if (agent) throw new Error("Choose a workspace in the app");
       ensureIdle(store, agent);
       let folder = typeof a.path === "string" && path.isAbsolute(a.path) ? a.path : "";
-      if (folder) await fs.mkdir(folder, { recursive: true });
-      else {
+      if (!folder) {
         const result = await dialog.showOpenDialog(win, {
           title: "Choose your workspace",
           defaultPath: store.root || undefined,
@@ -3676,9 +3706,26 @@ async function dispatch(
         if (result.canceled) return state(store);
         folder = result.filePaths[0];
       }
+      const parent = await workspaceParent(folder);
+      if (parent) {
+        if (a.path && !a.confirmParent) throw Error("Choose the workspace above the projects folder: "+parent);
+        const answer = await dialog.showMessageBox(win,{type:"question",message:"Open the containing workspace?",
+          detail:parent,buttons:["Open workspace","Cancel"],cancelId:1,defaultId:1});
+        if (answer.response!==0) return state(store);
+        folder=parent;
+      }
       if (changingAgent || changingAccess) throw new Error("Finish changing agent permissions first.");
+      if (sharedCalls || historyWrites.pending || exportJobs.hasActive() || store.sessions.some(s => !s.idle || materials.pending(s.id)))
+        throw Error("Finish active project work before switching workspaces.");
+      if (folder===startupWorkspace) await fs.access(path.join(folder,".nami-editor","workspace.json"));
+      else if (folder.startsWith("/Volumes/")) await fs.access(folder);
+      else await fs.mkdir(folder,{recursive:true});
       const previousRoot = store.root;
-      await store.setWorkspace(folder, { deferListing: true });
+      const resolved=await fs.realpath(folder);
+      if (previousRoot && resolved !== previousRoot && !await win.webContents.executeJavaScript("window.namiFlushDocuments?.()"))
+        throw Error("Wait for pending edits to save.");
+      await store.setWorkspace(resolved, { deferListing: true });
+      startupWorkspace="";
       libraries = await readLibraries(store.root);
       if (store.root !== previousRoot && (await readAccess(accessFile))?.enabled) {
         await disableMcp();
@@ -6173,8 +6220,12 @@ app.whenReady().then(async () => {
           "utf8",
         ),
       );
-      // Let Home paint its local summaries while its projects request refreshes them.
+      // A disconnected mount can leave an empty directory behind. Never initialize it on launch.
+      if (typeof cfg.path!=="string" || !path.isAbsolute(cfg.path)) throw Error("Choose a workspace.");
+      startupWorkspace=cfg.path;
+      await fs.access(path.join(cfg.path,".nami-editor","workspace.json"));
       await store.setWorkspace(cfg.path, { deferListing: true });
+      startupWorkspace="";
     } catch {
       /* First launch asks for a folder. */
     }

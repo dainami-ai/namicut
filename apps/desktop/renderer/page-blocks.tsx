@@ -56,6 +56,14 @@ export type DocKind<T extends { version: number }, Op> = {
   text: (doc: T) => string;
 };
 
+// Save pending Page and Post edits before removing a project or changing workspace.
+const pendingDocuments = new Set<() => Promise<void>>();
+declare global { interface Window { namiFlushDocuments?: () => Promise<boolean> } }
+if (typeof window !== "undefined") window.namiFlushDocuments = async () => {
+  for (const flush of pendingDocuments) await flush();
+  return true;
+};
+
 /** One project's document, saved about half a second after the last change. */
 export function useSaved<T extends { version: number }, Op>(projectId: string, kind: DocKind<T, Op>) {
   const [doc, setDoc] = useState<T | null>(null);
@@ -109,6 +117,16 @@ export function useSaved<T extends { version: number }, Op>(projectId: string, k
     if (dirty()) schedule(300);
     else if (seen.current > (base.current?.version ?? 0)) void sync();
   }, [sync]);
+
+  useEffect(() => {
+    const flush = async () => {
+      if (busy.current || conflict) throw Error("Finish saving the draft first.");
+      await save();
+      if (busy.current || dirty()) throw Error("Could not save the draft. Resolve changes before continuing.");
+    };
+    pendingDocuments.add(flush);
+    return () => { pendingDocuments.delete(flush); };
+  }, [save, conflict]);
 
   function schedule(ms = 500) {
     clearTimeout(timer.current);

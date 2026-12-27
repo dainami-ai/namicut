@@ -1,3 +1,5 @@
+import { Dialog } from "./layer";
+import { useDialogFocus } from "./dialog-focus";
 import React, { useRef, useState } from "react";
 import { WORK_STAGES, type WorkStage } from "../../../packages/project-core/home-types";
 import type { PageApp } from "../../../packages/project-core/page";
@@ -8,6 +10,7 @@ import { HomePick, ViewSwitch, useHomeView } from "./home-toolbar";
 import { HomeBoard } from "./home-board";
 import { ChangeStageItem, StageChip, shortDate } from "./home-stage";
 export type ProjectRow = {
+  revision?: number;
   id: string;
   name: string;
   updatedAt?: string;
@@ -67,6 +70,10 @@ export function WorkspaceHome({
   folder: { id: string; name: string; projectIds: string[] } | null;
   clearFolder: () => void;
 }) {
+  const [bin,setBin] = useState<{id:string;name:string}[] | null>(null);
+  const binRoot = useRef<HTMLDivElement>(null);
+  useDialogFocus(binRoot,!!bin);
+  const showBin = async () => setBin(await send("workspaceBin"));
   const [menu, setMenu] = useState<{ project: ProjectRow; anchor: MenuAnchor } | null>(null);
   const [view, setView] = useHomeView();
   const [sort, setSort] = useState("recent"),
@@ -157,6 +164,20 @@ export function WorkspaceHome({
           ) : stage === "Archived" ? "Archived" : "Projects"}
           <span className="count-pill">{rows.length}</span>
         </h2>
+        <button className="home-bin" onClick={showBin}><ActionIcon name="trash"/>Bin</button>
+        {bin && <Dialog label="NamiCut Bin" className="modal trash-dialog" onClose={()=>setBin(null)}>
+          <div ref={binRoot}>
+            <h2>NamiCut Bin</h2>
+            {bin.length===0 ? <p>Bin is empty</p> : <p>Project files stay on this drive and still use storage.</p>}
+            <div className="home-bin-list">{bin.map(item=><div key={item.id}>
+              <span>{item.name}</span>
+              <button className="home-bin" disabled={busy} onClick={async()=>{
+                if(await send("restoreProject",{workspace,id:item.id})) { await showBin(); await send("projects"); }
+              }}>Restore</button>
+            </div>)}</div>
+            <div className="trash-actions"><button onClick={()=>setBin(null)}>Close</button></div>
+          </div>
+        </Dialog>}
         {!board && <HomePick
           label="Filter stage"
           value={stage}

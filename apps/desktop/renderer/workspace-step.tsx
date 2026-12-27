@@ -35,7 +35,7 @@ export function WorkspaceStep({ send }: { send: (m: string, a?: any) => Promise<
         <div className="workspace-step-foot">
           <button className="home-primary" disabled={busy || !folder} onClick={async () => {
             setBusy(true);
-            try { await send("workspace", { path: folder }); } finally { setBusy(false); }
+            try { await send("workspace", { path: folder, confirmParent:true }); } finally { setBusy(false); }
           }}>Continue</button>
         </div>
       </div>

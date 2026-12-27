@@ -12,6 +12,7 @@ import {
   type Channel, type ExportChoice,
 } from "../../../packages/project-core/posting";
 import { PageEditor, PageNotices, useSaved, type DocKind, type MenuItem } from "./page-blocks";
+import { useDialogFocus } from "./dialog-focus";
 import { Dialog, Pop, useMenu } from "./layer";
 import { Player } from "./post-player";
 import { usePublishing, PostResultDialog, sentBadge, whenText, type ReviewView } from "./publish-review";
@@ -176,12 +177,66 @@ function ExportRow({ choices, chosen, busy, canExport, onPick, onExport, onMarkF
   );
 }
 
+function CoverViewer({ covers, projectId, id, show, pick, close }: {
+  covers: Pack["covers"]; projectId: string; id: string; show: (id: string) => void;
+  pick: (id: string) => void; close: () => void;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  useDialogFocus(root, true);
+  const index = covers.findIndex(c => c.id === id);
+  const cover = covers[index];
+  const [actual, setActual] = useState(false);
+  const [failed, setFailed] = useState("");
+  const move = (delta: number) => {
+    if (covers.length < 2) return;
+    setActual(false);
+    show(covers[(index + delta + covers.length) % covers.length].id);
+  };
+  useEffect(() => {
+    if (!cover) { close(); return; }
+    const keys = (e: KeyboardEvent) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.stopPropagation();
+      e.preventDefault();
+      move(e.key === "ArrowLeft" ? -1 : 1);
+    };
+    window.addEventListener("keydown", keys, true);
+    return () => window.removeEventListener("keydown", keys, true);
+  });
+  if (!cover) return null;
+  const missing = failed === cover.path;
+  return <Dialog label="Cover preview" className="post-cover-dialog" onClose={close}>
+    <div ref={root} className="cover-view">
+      <header>
+        <strong>Cover {LETTERS[index]}</strong>
+        <button className="post-button" disabled={missing} onClick={() => setActual(!actual)}>{actual ? "Fit" : "Actual size"}</button>
+        <button className="post-button" aria-label="Close" onClick={close}><Cross /></button>
+      </header>
+      <div className="cover-picture" key={id} onMouseDown={e => { if (e.target === e.currentTarget) close(); }}>
+        {missing ? <span>Cover unavailable</span> :
+          <img className={actual ? "actual" : ""} alt={`Cover ${LETTERS[index]}`} src={coverURL(projectId, cover.path)}
+            onError={() => setFailed(cover.path)} onClick={() => setActual(!actual)} />}
+      </div>
+      <footer>
+        {covers.length > 1 && <>
+          <button className="post-button" aria-label="Previous cover" onClick={() => move(-1)}>←</button>
+          <span>{index + 1} / {covers.length}</span>
+          <button className="post-button" aria-label="Next cover" onClick={() => move(1)}>→</button>
+        </>}
+        <button className="post-button home-primary" disabled={missing || cover.picked}
+          onClick={() => { pick(id); close(); }}>{cover.picked ? "Selected" : "Use cover"}</button>
+      </footer>
+    </div>
+  </Dialog>;
+}
+
 function Covers({ pack, projectId, tile, video, videoSrc, edit, replace, setError }: {
   pack: Pack; projectId: string; tile: { width: number; height: number }; video: ExportRecord | undefined; videoSrc: string | null;
   edit: Edit; replace: (p: Pack) => void; setError: (s: string) => void;
 }) {
   const menu = useMenu();
   const [frame, setFrame] = useState(false);
+  const [preview, setPreview] = useState("");
   const add = (path: string) => { try { replace(addCover(pack, path)); } catch (e) { setError(clean(e)); } };
   const size = { width: tile.width, height: tile.height };
   return (
@@ -190,7 +245,7 @@ function Covers({ pack, projectId, tile, video, videoSrc, edit, replace, setErro
       <div className="post-covers">
         {pack.covers.map((c, i) => (
           <div key={c.id} className={`post-cover ${c.picked ? "on" : ""}`} style={size}>
-            <button className="post-cover-pick" aria-label={`Use cover ${LETTERS[i]}`} aria-pressed={c.picked} onClick={() => edit([{ op: "cover.pick", id: c.id }])}>
+            <button className="post-cover-pick" aria-label={`Preview cover ${LETTERS[i]}${c.picked ? ", selected" : ""}`} onClick={e => { e.currentTarget.focus(); setPreview(c.id); }}>
               <img src={coverURL(projectId, c.path)} alt="" draggable={false} />
             </button>
             <span className="post-letter">{LETTERS[i]}</span>
@@ -212,6 +267,8 @@ function Covers({ pack, projectId, tile, video, videoSrc, edit, replace, setErro
           </div>
         )}
       </div>
+      {preview && <CoverViewer covers={pack.covers} projectId={projectId} id={preview} show={setPreview}
+        close={() => setPreview("")} pick={id => edit([{ op: "cover.pick", id }])} />}
       {frame && video && videoSrc && (
         <FrameDialog video={video} src={videoSrc} onClose={() => setFrame(false)} onPick={async (t) => {
           const f = await window.nami.call("packCoverFrame", { projectId, exportId: video.id, time: t }).catch((e: unknown) => { setError(clean(e)); return null; });

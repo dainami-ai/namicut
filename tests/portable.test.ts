@@ -1,5 +1,6 @@
 import "./picture-edits.test";
 // Also included by the full suite. Keep these tests independent of native helpers and media tools.
+import "./workflow.test";
 import "./agent-apps.test";
 import "./mcp-discovery.test";
 import "./mcp-permissions.test";

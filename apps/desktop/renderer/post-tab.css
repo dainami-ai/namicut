@@ -200,3 +200,14 @@ textarea.post-field { height: auto; padding: 8px 12px; line-height: 1.5; resize:
 .post-confirm p { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--gray-24); }
 .post-confirm footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .post-confirm .post-button, .pack-frame-dialog .post-button { min-height: 0; }
+
+.post-cover-pick { cursor: zoom-in; }
+.post-cover-dialog { width: 94vw; height: 94vh; }
+.cover-view { height: 100%; display: grid; grid-template-rows: auto minmax(0,1fr) auto; gap: 12px; color: var(--color-text); }
+.cover-view header, .cover-view footer { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.cover-view header strong { margin-right: auto; }
+.cover-view footer .home-primary { margin: 0 0 0 auto; }
+.cover-picture { display: flex; overflow: auto; }
+.cover-picture > * { flex: none; margin: auto; }
+.cover-picture img { max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; }
+.cover-picture img.actual { max-width: none; max-height: none; cursor: zoom-out; }

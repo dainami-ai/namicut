@@ -48,7 +48,7 @@ export async function discoverLocations(root: string, cache?: LocationCache, lis
   // Discover old projects in place; only create the new branded default folder.
   for (const folder of ["NamiCut Projects", "Nami Editor Projects"]) {
     const base = path.join(root, folder);
-    if (folder === "NamiCut Projects") await fs.mkdir(base, { recursive: true });
+    if (folder === "NamiCut Projects") await fs.mkdir(base).catch((e:any)=>{if(e.code!=="EEXIST") throw e;});
     else {
       try { await fs.lstat(base); }
       catch (e: any) { if (e.code === "ENOENT") continue; throw e; }
