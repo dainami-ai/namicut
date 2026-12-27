@@ -1,3 +1,4 @@
+import { shortcuts } from "./shortcuts";
 import React, { useMemo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { viewTime, wordAtTime, rowAtOffset, TRANSCRIPT_ANCHOR, type ViewFrom } from "./view-time";
 import { type Project, type Command, wordRanges, seconds } from "../../../packages/project-core/index";
@@ -220,7 +221,7 @@ function TranscriptWordsBody({project,assetIds,time,selected,onSelect,seek,edit,
       if((e.target as HTMLElement).closest("input,[contenteditable=true]"))return;
       if(e.code==="Space"){e.preventDefault();e.stopPropagation();if(!e.repeat&&!disabled)onTogglePlayback();}
       if(e.key==="Delete"||e.key==="Backspace"){e.preventDefault();e.stopPropagation();if(!e.repeat)void remove();}
-      if(e.metaKey&&!e.ctrlKey&&e.key==="a"){e.preventDefault();e.stopPropagation();chooseWords(list.map(w=>w.key));}
+      if(shortcuts.primary(e)&&e.key.toLowerCase()==="a"){e.preventDefault();e.stopPropagation();chooseWords(list.map(w=>w.key));}
     }}>
     {entries.map((entry,index)=>{
       const word=entry.kind==="word"?entry.word:null;

@@ -34,6 +34,15 @@
 }
 #root .app .window-pill.full-screen { padding: 0 3px; }
 #root .app .window-lights { display: block; width: 80px; height: 100%; flex: none; }
+#root .app .window-pill.has-menu { padding: 0 3px; }
+#root .app .window-pill.has-menu .window-pill-divider { margin-left: 3px; }
+/* The system's minimize, maximize and close cover the top right corner (titlebar-area is empty in full screen). */
+.window-controls-right {
+  --window-controls: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+  --window-top: env(titlebar-area-height, 0px);
+}
+.window-controls-right #root .app:is(.app, .tight) .topbar { padding-right: calc(12px + var(--window-controls)); }
+.window-controls-right :is(.modal-backdrop, .library-backdrop, .studio-backdrop) { padding-top: max(24px, calc(var(--window-top) + 6px)) !important; }
 #root .app .window-pill-divider { width: 1px; height: 18px; margin-right: 3px; background: var(--white-a12); flex: none; }
 #root .app .window-pill .pill-button {
   display: inline-flex;

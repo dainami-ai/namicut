@@ -1,3 +1,4 @@
+import { moveFile } from "../../packages/project-core/files";
 import { backgroundProcess, pauseBackground } from "../../packages/project-core/background-process";
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -20,7 +21,8 @@ type TextReader = { read(file: string): Promise<TextResult>; close(): Promise<vo
 export type IndexerDeps = {
   ffmpeg: string;
   /** Starts a text reader (the native helper's `ocr` mode). */
-  text: () => TextReader;
+  /** Reads text in pictures. Absent where the computer has no reader (Windows). */
+  text?: () => TextReader;
   /** Transcribes a file's sound; times in microseconds. Throws a plain reason when it can't. */
   speech?: (job: IndexJob, notify: (percent: number) => void, signal: AbortSignal) => Promise<{ words: SourceIndex["speech"] }>;
 };
@@ -193,8 +195,8 @@ export class SourceIndexer {
     };
     progress(0, true);
     const frames: IndexFrame[] = [];
-    const reader = this.deps.text();
-    const stop = () => reader.kill();
+    const reader = this.deps.text?.();
+    const stop = () => reader?.kill();
     signal.addEventListener("abort", stop, { once: true });
     try {
       signal.throwIfAborted();
@@ -224,6 +226,11 @@ export class SourceIndexer {
         }
         lastSig = sig;
         lastRead = i;
+        if (!reader) {
+          done.add(i);
+          if (!keep) await fs.rm(file, { force: true });
+          return;
+        }
         const read = reader.read(file).then(async (r) => {
           if (r.error && !signal.aborted) throw new Error(r.error);
           frame.lines = r.lines ?? [];
@@ -249,7 +256,7 @@ export class SourceIndexer {
       stage = "text";
       progress(percent, true);
       await Promise.all(reads);
-      await reader.close();
+      await reader?.close();
       signal.throwIfAborted();
       const ocrMs = Date.now() - started;
       let speech: SourceIndex["speech"] = [], speechNote: string | undefined;
@@ -276,11 +283,11 @@ export class SourceIndexer {
       await fs.rm(work, { recursive: true, force: true }).catch(() => {});
       const file = path.join(root, id + ".json"), tmp = `${file}.${uid()}.tmp`;
       await fs.writeFile(tmp, JSON.stringify(index));
-      await fs.rename(tmp, file);
+      await moveFile(tmp, file);
       await this.sweep(root, id, name);
       return index;
     } catch (e) {
-      reader.kill();
+      reader?.kill();
       await fs.rm(build, { recursive: true, force: true }).catch(() => {});
       throw signal.aborted ? new Error("Indexing stopped") : e;
     } finally {

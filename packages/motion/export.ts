@@ -1,3 +1,4 @@
+import { moveFile } from "../project-core/files";
 import { availableParallelism } from "node:os";
 import { isolateMotionFrames, motionConnections } from "./isolation";
 import {pipeVideo} from '../export/video-pipe';
@@ -226,7 +227,7 @@ export async function renderMotion(
   );
   // Publish a complete disposable cache entry. Original source/parameters remain authoritative.
   const temporary=cached+"."+uid()+".tmp";
-  try {await fs.copyFile(result,temporary);await fs.rename(temporary,cached);}
+  try {await fs.copyFile(result,temporary);await moveFile(temporary,cached);}
   finally {await fs.rm(temporary,{force:true});}
   return cached;
 }
@@ -714,7 +715,13 @@ export async function exportProject(
       `[${layer}]${options.range&&!options.losslessVideoOnly?`trim=start=${seconds(rangeStart)}:end=${seconds(rangeStart)+frames/fps},setpts=PTS-STARTPTS,`:""}${options.width && options.height ? `scale=${options.width}:${options.height}:flags=lanczos,` : ""}pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p[outv]`,
     );
     if (audio.length) {filters.push(audioMixFilter(audio, total));if(options.range)filters.push(`[outa]atrim=start=${seconds(rangeStart)}:end=${seconds(rangeEnd)},asetpts=PTS-STARTPTS[rangedAudio]`); }
-    args.push("-filter_complex", filters.join(";"), "-map", "[outv]");
+    const graph = filters.join(";");
+    // Windows allows about 32,000 characters in one command. A long recipe goes in a file instead.
+    if (process.platform === "win32" && graph.length > 8000) {
+      const file = path.join(cache, "graph.txt");
+      await fs.writeFile(file, graph);
+      args.push("-/filter_complex", file, "-map", "[outv]");
+    } else args.push("-filter_complex", graph, "-map", "[outv]");
     if (audio.length)
       args.push("-map", options.range?"[rangedAudio]":"[outa]", "-c:a", "aac", "-b:a", "192k");
     if(options.videoStream)args.push("-an","-c:v","rawvideo","-threads","1","-pix_fmt","yuv420p","-r",String(fps),"-frames:v",String(frames),"-f","rawvideo","pipe:1");

@@ -1,3 +1,4 @@
+import { moveFile } from "../../packages/project-core/files";
 import { trackMask } from "./track-mask";
 import { cutTransition } from "../../packages/project-core/cut-transition";
 import { layerBlend, slowZoom, zoomRepair, type LayerBlend, type SlowZoom } from "../../packages/project-core/picture-edits";
@@ -58,6 +59,7 @@ import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/s
 import { matchesReviewBrief, reviewDone, type ReviewNote } from "../../packages/project-core/review";
 import { ReviewFrames } from "./review-capture";
 import { allowPagePermission, appMenuTemplate } from "./permissions";
+import { WindowsRecorder, windowsSources } from "./windows-recorder";
 import { CaptureSetup, retireFinalized, startExclusive } from "./capture-start";
 import { AgentSetup } from "./agent-setup";
 import { agentDirectory, installLink } from "./agent-directory";
@@ -207,6 +209,7 @@ import {
   systemPreferences,
   safeStorage,
   Menu,
+  nativeTheme,
 } from "electron";
 import { exportDockStatus, exportNotices } from "../../packages/export/dock-status";
 import { promises as fs, rmSync } from "node:fs";
@@ -269,6 +272,19 @@ app.setPath("userData", process.env.NAMI_USER_DATA
   ? path.resolve(process.env.NAMI_USER_DATA)
   : path.join(app.getPath("appData"), "Nami Editor"));
 app.setName("NamiCut");
+// The ☰ menu and file windows are drawn by the system there; keep them as dark as the app.
+if (process.platform !== "darwin") nativeTheme.themeSource = "dark";
+if (process.platform === "win32") {
+  app.setAppUserModelId("ai.nami.editor"); // Notifications need the installed shortcut's name.
+  // Windows starts a second copy on every double-click. Two copies must never write to one profile.
+  if (!app.requestSingleInstanceLock()) app.exit(0);
+  app.on("second-instance", () => {
+    if (!win || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  });
+}
 configureMediaTools();
 const instructionSavePlans = new Map<string, InstructionSavePlan>();
 const communityImports = new Map<string, {workspace:string; bytes:Buffer; entry:CommunityEntry}>();
@@ -281,8 +297,13 @@ async function communitySource(id:string) {
   return {entry,bytes:await fetchCommunityArchive(entry,path.join(__dirname,"community"),undefined,true)};
 }
 const templatePreviews = new Map<string, { motion: Motion; directory: string; libraryItem?: string; workspace?: string; digest?: string; defaultsKey?: string }>();
-let preview: ChildProcessWithoutNullStreams | null = null;
+type Recorder = ChildProcessWithoutNullStreams | WindowsRecorder;
+function spawnRecorder(): Recorder {
+  return process.platform === "win32" ? new WindowsRecorder() : spawn(helper(), [], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+}
+let preview: Recorder | null = null;
 const captureSetup = new CaptureSetup();
+let recorderShutdown: "open" | "closing" | "closed" = "open";
 let previewGeneration = 0;
 let previewRequest = 0;
 let previewSession = "";
@@ -294,6 +315,7 @@ let sourceReply: ((sources: unknown) => void) | undefined;
 async function discoverSources() {
   if (capturing) throw new Error("Finish recording before choosing sources");
   await previewStopping;
+  if (process.platform === "win32") return windowsSources();
   const child = preview;
   if (!child) return JSON.parse(await run(helper(), ["sources"]));
   return new Promise((resolve, reject) => {
@@ -356,7 +378,8 @@ let seekTimer: NodeJS.Timeout | undefined;
 /** Recording index for Materials: frames, on-screen text (native helper) and speech, one file at a time. */
 const indexer = new SourceIndexer({
   ffmpeg: binary("ffmpeg"),
-  text: () => new ScreenText(helper()),
+  // Windows has no text reader yet: frames and speech are still indexed.
+  text: process.platform === "darwin" ? () => new ScreenText(helper()) : undefined,
   speech: async ({file,directory,projectId,asset}, notify, signal) => {
     // One transcription at a time in NamiCut: wait for the film's (or the editor's) to finish.
     while (capturing || previewPlaying || transcriptionBusy()) {
@@ -621,7 +644,7 @@ const originals = new WallpaperOriginals(path.join(__dirname, "wallpapers"),
 const wallpaperStorage = new WallpaperStorage(originals, () => emit({ type: "wallpaperStorage" }));
 let selection: { token: string; controller: AbortController; designId: string; projectId: string; revision: number } | undefined;
 let win: BrowserWindow;
-let capture: ChildProcessWithoutNullStreams | null = null;
+let capture: Recorder | null = null;
 let capturing = false,
   /** The running capture records a Material, not a take. */
   captureQuick = false,
@@ -720,7 +743,10 @@ const accessFile = path.join(app.getPath("userData"), "agent-access.json");
 const agentConnector = () => connector(process.execPath, mcpScript(), mcpFile);
 /** The `namicut` command for agents without MCP: the bundled launcher, or the dev build's script. */
 const agentCommand = () =>
-  app.isPackaged
+  process.platform === "win32"
+    ? app.isPackaged ? `"${path.join(process.resourcesPath, "bin", "namicut.cmd")}"`
+      : `set ELECTRON_RUN_AS_NODE=1&& "${process.execPath}" "${path.join(app.getAppPath(), "dist", "cli.cjs")}"`
+  : app.isPackaged
     ? `'${path.join(process.resourcesPath, "bin", "namicut").replace(/'/g, "'\\''")}'`
     : `ELECTRON_RUN_AS_NODE=1 '${process.execPath}' '${path.join(app.getAppPath(), "dist", "cli.cjs")}'`;
 function emit(event: unknown) {
@@ -748,7 +774,8 @@ const syncPreviews = () => previews.sync(store.project, store.directory, (id) =>
 store.onChange = () => { syncPreviews(); emit({ type: "state", state: state() }); };
 agents.onChange = () => emit({ type: "agents", rows: agentRows() });
 /** "Show me in NamiCut": NamiCut sits beside the window an agent's chat is in. */
-const NORMAL_MINIMUM = { w: 720, h: 600 };
+// Outside the Mac the system's three window buttons share the header, so it needs their width too.
+const NORMAL_MINIMUM = { w: process.platform === "darwin" ? 720 : 860, h: 600 };
 const besideFile = () => path.join(app.getPath("userData"), "beside.json");
 /** The camera box while recording: shown, size and spot, remembered for next time. */
 const cameraBoxFile = () => path.join(app.getPath("userData"), "camera-box.json");
@@ -840,7 +867,7 @@ let loginPath: Promise<string> | undefined;
 /** Apps opened from Finder get a minimal PATH; agent CLIs live where the user's shell finds them. */
 function shellPath() {
   return (loginPath ??= new Promise<string>((resolve) => {
-    const child = spawn(process.env.SHELL || "/bin/zsh", ["-lc", 'printf %s "$PATH"'], { stdio: ["ignore", "pipe", "ignore"] });
+    const child = spawn(process.env.SHELL || "/bin/zsh", ["-lc", 'printf %s "$PATH"'], { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
     child.stdout.on("data", (d) => (out += d));
     const timer = setTimeout(() => child.kill(), 5000);
@@ -865,8 +892,11 @@ function appDeps(): AppDeps {
     which: async (command) => {
       for (const dir of await searchPath()) {
         if (!path.isAbsolute(dir)) continue;
-        const file = path.join(dir, process.platform === "win32" ? command + ".exe" : command);
-        if (await fs.access(file, fs.constants.X_OK).then(() => true, () => false)) return file;
+        // npm installs its commands on Windows as .cmd files.
+        for (const end of process.platform === "win32" ? [".exe", ".cmd"] : [""]) {
+          const file = path.join(dir, command + end);
+          if (await fs.access(file, fs.constants.X_OK).then(() => true, () => false)) return file;
+        }
       }
       return "";
     },
@@ -878,7 +908,11 @@ function appDeps(): AppDeps {
         delete env.CLAUDE_CONFIG_DIR;
       }
       await new Promise<void>((resolve, reject) => {
-        const child = spawn(command, args, { cwd: home, env, stdio: ["ignore", "pipe", "pipe"] });
+        const script = /\.cmd$/i.test(command);
+        if (script && [command, ...args].some(a => /["%\r\n]/.test(a))) throw new Error("This folder name can't be used in agent settings.");
+        const child = script
+          ? spawn(`"${command}"`, args.map(a => `"${a}"`), { windowsHide: true, cwd: home, env, shell: true, stdio: ["ignore", "pipe", "pipe"] })
+          : spawn(command, args, { windowsHide: true, cwd: home, env, stdio: ["ignore", "pipe", "pipe"] });
         child.stdout.resume();
         child.stderr.resume();
         const timer = setTimeout(() => child.kill(), 60_000);
@@ -1849,7 +1883,9 @@ async function dispatch(
 ): Promise<any> {
   // Every operation targets one project: the screen's, or the one an agent is bound to.
   const store = ctx.store ?? ui;
-  if (process.platform !== "darwin" && ["sources", "pickDesktop", "preview", "capture", "openScreenSettings"].includes(method))
+  if (recorderShutdown !== "open" && ["sources", "pickDesktop", "preview", "capture"].includes(method))
+    throw new Error("NamiCut is closing");
+  if (process.platform !== "darwin" && process.platform !== "win32" && ["sources", "pickDesktop", "preview", "capture", "openScreenSettings"].includes(method))
     throw new Error("Recording currently requires macOS. You can import a video to edit it here.");
   switch (method) {
     case "reviewMic": {
@@ -2113,7 +2149,7 @@ async function dispatch(
         await fs.writeFile(tmp, String(a.text || "").slice(0, 400000), {
           flag: "wx",
         });
-        await fs.rename(tmp, target);
+        await moveFile(tmp, target);
       } finally {
         await fs.rm(tmp, { force: true });
       }
@@ -2840,7 +2876,7 @@ async function dispatch(
         );
       if (!file) throw new Error("Choose a workspace or project first");
       if (a.action === "copy") clipboard.writeText(file);
-      else if (a.action === "open" && a.target === "brief") {
+      else if (a.action === "open" && a.target === "brief" && /\.(md|txt|pdf|docx)$/i.test(file)) {
         const error = await shell.openPath(file);
         if (error) throw new Error(error);
       } else shell.showItemInFolder(file);
@@ -2953,7 +2989,7 @@ async function dispatch(
           filters: [
             {
               name: "Images",
-              extensions: ["png", "jpg", "jpeg", "webp", "heic"],
+              extensions: ["png", "jpg", "jpeg", "webp", ...(process.platform === "darwin" ? ["heic"] : [])],
             },
           ],
         });
@@ -3214,6 +3250,7 @@ async function dispatch(
       await stopPreview();
       const sources = await captureSetup.run(async () => {
         ensureIdle(store);
+        if (process.platform === "win32") return windowsSources();
         return JSON.parse(await run(helper(), ["sources", "--request-screen"]));
       });
       if (!sources.screenDenied && sources.desktopError) throw new Error(sources.desktopError);
@@ -3306,7 +3343,7 @@ async function dispatch(
       return captureSetup.run(async () => {
         if (request !== previewRequest || capturing) return false;
         const generation = previewGeneration;
-        const child = spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
+        const child = spawnRecorder();
         preview = child;
         let started!: () => void;
         const boot = new Promise<void>(resolve => { started = resolve; });
@@ -4167,6 +4204,7 @@ async function dispatch(
     }
     case "openScreenSettings":
       if (agent) throw new Error("Open Settings from Record");
+      if (process.platform === "win32") return shell.openExternal("ms-settings:privacy");
       return shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture");
     case "sources":
       if (agent) throw new Error("Select recording sources in the app");
@@ -4205,7 +4243,7 @@ async function dispatch(
       const takeId = uid();
       const chunkAction = quick ? undefined : a.chunkAction as "append" | "replace" | undefined;
       const sceneId = quick ? undefined : chunkAction === "append" ? uid() : a.sceneId;
-      capture = spawn(helper(), [], { stdio: ["pipe", "pipe", "pipe"] });
+      capture = spawnRecorder();
       capturing = true; captureQuick = quick; updates.refresh();
       store.onChange();
       const child = capture;
@@ -4311,7 +4349,7 @@ async function dispatch(
                 return;
               }
               const cursorFile = path.join(captureDirectory, "cursor.json");
-              const cursorPath = path.relative(recording.directory, cursorFile);
+              const cursorPath = projectRelative(recording.directory, cursorFile);
               const cursor = e.cursor === "cursor.json" && !cursorPath.startsWith("..") &&
                 await fs.stat(cursorFile).then((s) => s.isFile(), () => false)
                 ? { path: cursorPath, version: 2 as const, baked: e.cursorBaked !== false, ...(e.cursorError ? { lost: true } : {}) } : undefined;
@@ -4453,7 +4491,7 @@ async function dispatch(
         const temporary = actual + "." + uid() + ".partial";
         try {
           await fs.copyFile(file, temporary, fs.constants.COPYFILE_EXCL);
-          await fs.rename(temporary, actual);
+          await moveFile(temporary, actual);
         } finally {
           await fs.rm(temporary, { force: true });
         }
@@ -4601,7 +4639,7 @@ async function dispatch(
       const tmp = actual + "." + uid() + ".partial";
       try {
         await fs.copyFile(source, tmp, fs.constants.COPYFILE_EXCL);
-        await fs.rename(tmp, actual);
+        await moveFile(tmp, actual);
       } finally {
         await fs.rm(tmp, { force: true });
       }
@@ -4672,6 +4710,13 @@ async function dispatch(
       if (agent) throw new Error("Not available to agents");
       await beside.checkHost();
       return beside.public();
+    case "appMenu": {
+      if (agent) throw new Error("Not available to agents");
+      const scale = win.webContents.getZoomFactor();
+      const [x, y] = [a.x, a.y].map(v => Math.max(0, Math.round(Number(v) * scale) || 0));
+      Menu.getApplicationMenu()?.popup({ window: win, x, y });
+      return true;
+    }
     case "accessibilitySettings":
       if (agent) throw new Error("Not available to agents");
       return shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility");
@@ -6152,11 +6197,14 @@ app.whenReady().then(async () => {
     minHeight: NORMAL_MINIMUM.h,
     title: "NamiCut",
     backgroundColor: "#202020",
-    // Other desktops need the native frame for minimize, maximize and close.
+    // One row everywhere. Elsewhere the system draws minimize, maximize and close over our top bar (58 px, 1 px line).
     ...(process.platform === "darwin" ? {
       titleBarStyle: "hiddenInset" as const,
       trafficLightPosition: { x: 21, y: 22 },
-    } : {}),
+    } : {
+      titleBarStyle: "hidden" as const,
+      titleBarOverlay: { color: "#00000000", symbolColor: "#dedede", height: 57 },
+    }),
     icon: path.join(app.getAppPath(), "build/icon.png"),
     webPreferences: {
       backgroundThrottling:false,
@@ -6279,6 +6327,12 @@ app.whenReady().then(async () => {
   win.on("blur", () => { if (hostCheck) clearInterval(hostCheck); hostCheck = null; });
   win.on("close", (e) => {
     if(exportJobs.hasActive()&&!exportQuitApproved){e.preventDefault();app.quit();return;}
+    // A hidden Windows preview can outlive the editor and prevent window-all-closed.
+    if (process.platform === "win32" && !capturing && recorderShutdown !== "closed") {
+      e.preventDefault();
+      if (recorderShutdown === "open") app.quit();
+      return;
+    }
     if (capturing) {
       e.preventDefault();
       emit({
@@ -6314,6 +6368,20 @@ app.on("before-quit", (event) => {
   }
   if(exportJobs.hasActive()&&!exportQuitApproved){event.preventDefault();if(exportQuitPrompt)return;exportQuitPrompt=true;void dialog.showMessageBox(win,{type:"question",message:"Exports are still running",detail:"Quitting stops local exports. You can retry interrupted jobs next time.",buttons:["Keep app open","Quit and stop exports"],defaultId:0,cancelId:0}).then(async answer=>{if(answer.response===1){await exportJobs.shutdown();exportQuitApproved=true;app.quit();}}).finally(()=>{exportQuitPrompt=false;});return;}
 
+  // Finish preview teardown before Electron closes all windows. Otherwise quitting
+  // during a live preview races the recorder's asynchronous device shutdown.
+  if (process.platform === "win32" && !capturing && recorderShutdown !== "closed") {
+    event.preventDefault();
+    if (recorderShutdown === "open") {
+      recorderShutdown = "closing";
+      previewRequest++;
+      void Promise.all([stopPreview(), captureSetup.idle()]).then(() => {
+        recorderShutdown = "closed";
+        app.quit();
+      });
+    }
+    return;
+  }
   if (!capturing) {
     // Remove the connection file before the process exits; the access preference stays.
     mcp?.close();

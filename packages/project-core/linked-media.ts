@@ -1,14 +1,17 @@
 import { promises as fs, createReadStream, constants } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { inside } from "./files";
 import { approvedFile, type AssetRoot } from "./asset-roots";
 import { confined, projectRelative } from "./store";
 import type { Asset, Project } from "./index";
-export async function fileHash(file:string) {
-  const hash=createHash("sha256");for await(const data of createReadStream(file))hash.update(data);return hash.digest("hex");
+export async function fileHash(file:string,onBytes?:(bytes:number)=>void) {
+  const hash=createHash("sha256");let bytes=0;
+  for await(const data of createReadStream(file)){hash.update(data);onBytes?.(bytes+=data.length);}
+  return hash.digest("hex");
 }
 export async function linkedReference(file:string,roots:AssetRoot[]):Promise<NonNullable<Asset["linked"]>> {
-  const real=await approvedFile(roots,file),root=roots.filter(r=>real===r.path||(!r.kind&&real.startsWith(r.path+path.sep))).sort((a,b)=>b.path.length-a.path.length)[0];
+  const real=await approvedFile(roots,file),root=roots.filter(r=>real===r.path||(!r.kind&&inside(r.path,real))).sort((a,b)=>b.path.length-a.path.length)[0];
   if(!root)throw new Error("Connect this media folder before linking its files");
   const before=await fs.stat(real),hash=await fileHash(real),after=await fs.stat(real);
   if(before.size!==after.size || before.mtimeMs!==after.mtimeMs)throw new Error("Source changed during import; retry");

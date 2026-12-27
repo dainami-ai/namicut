@@ -1,3 +1,6 @@
+import "./windows-files.test";
+import "./platform-words.test";
+import "./network-paths.test";
 import "./picture-edits.test";
 // Also included by the full suite. Keep these tests independent of native helpers and media tools.
 import "./workflow.test";
@@ -50,6 +53,7 @@ import "./post-queue.test";
 import "./post-manage.test";
 import "./many-accounts.test";
 import "./lane-order.test";
+import "./shortcuts.test";
 import "./compositor-alpha.test";
 import "./timeline-look.test";
 import "./effects.test";
@@ -89,6 +93,8 @@ test("Windows private builds use staged resources and exclude the Mac update fee
   assert.deepEqual(config.extraResources, [
     { from: "dist/NamiCut.mcpb", to: "NamiCut.mcpb" },
     ...["media-tools", "transcription", "export-browser"].map(to => ({ from: "native/windows-x64/" + to, to })),
+    { from: "native/windows-x64/cpp-runtime", to: "app.asar.unpacked/node_modules/onnxruntime-node/bin/napi-v6/win32/x64" },
+    { from: "assets/bin/namicut.cmd", to: "bin/namicut.cmd" },
     { from: "dist/mcp.cjs", to: "mcp.cjs" },
     { from: "dist/cli.cjs", to: "cli.cjs" },
   ]);
@@ -119,6 +125,24 @@ test("failed Windows tool replacement restores the previous tools and allows a r
     assert.deepEqual(await readdir(root), ["windows-x64"]);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+import { segmentName, trackArgs } from "../apps/desktop/windows-tracks";
+test("Windows capture segments stay confined and use a shared pause-free timeline", () => {
+  assert.equal(segmentName("system", 1), "system-1.webm");
+  assert.throws(() => segmentName("../screen" as any, 0));
+  assert.throws(() => segmentName("camera", -1));
+  assert.throws(() => trackArgs("system", [0], 30));
+  const spans = [1250000, 800000];
+  for (const role of ["screen", "camera", "system", "microphone"] as const) {
+    const args = trackArgs(role, spans, 30);
+    assert.ok(args.includes("-n"));
+    const filter = args[args.indexOf("-filter_complex") + 1];
+    const audio = role === "system" || role === "microphone";
+    assert.match(filter, audio ? /end_sample=60000\b/ : /end_frame=38\b/);
+    assert.match(filter, audio ? /end_sample=38400\b/ : /end_frame=24\b/);
+    assert.match(filter, /concat=n=2/);
   }
 });
 import "./cutout.test";

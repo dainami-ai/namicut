@@ -2,6 +2,7 @@
  * The Posts queue: every send NamiCut knows about, waiting for approval or on its way, kept in post-queue.json in
  * user data so waiting posts survive a restart. Post records themselves stay in each project's posts.nami.json.
  */
+import { moveFile } from "../../packages/project-core/files";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -77,7 +78,7 @@ export class PostQueue {
       await fs.mkdir(this.dir, { recursive: true });
       const tmp = this.file() + "." + randomUUID() + ".tmp";
       await fs.writeFile(tmp, body, { mode: 0o600 });
-      await fs.rename(tmp, this.file());
+      await moveFile(tmp, this.file());
     }).catch((e) => console.error("post queue", e));
     return this.writing;
   }

@@ -1,3 +1,4 @@
+import { moveFile } from "../../packages/project-core/files";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -110,6 +111,10 @@ async function read(file: string): Promise<string | null> {
   catch (e: any) { if (e.code === "ENOENT") return null; throw new Error("Cannot read the agent’s settings."); }
 }
 
+/** TOML may write a string between single quotes, where \\ is just a \\ (Codex does for Windows paths). */
+const plainStrings = (value: string) =>
+  value.replace(/"(?:[^"\\]|\\.)*"|'([^'\n]*)'/g, (all, literal) => literal === undefined ? all : JSON.stringify(literal));
+
 // Only recognize the simple tables produced by the Codex and Grok CLIs. Never
 // replace an unfamiliar table, inline configuration or custom command.
 function toml(text: string) {
@@ -165,7 +170,7 @@ function toml(text: string) {
       }
     const dest = table === "env" ? entry.env : entry;
     if (name === "__proto__" || Object.hasOwn(dest, name)) throw new Error(custom);
-    dest[name] = JSON.parse(value.replace(/,\s*\]$/, "]"));
+    dest[name] = JSON.parse(plainStrings(value).replace(/,\s*\]$/, "]"));
   }
   return {
     entry: found ? entry : undefined,
@@ -325,7 +330,7 @@ async function replace(file: string, original: string | null, text: string) {
     await checkSettingsFile(file);
     if ((await read(file)) !== original || (original !== null && !(await fs.lstat(file)).isFile()))
       throw new Error(changed);
-    await fs.rename(tmp, file);
+    await moveFile(tmp, file);
   } finally { await fs.rm(tmp, { force: true }); }
 }
 

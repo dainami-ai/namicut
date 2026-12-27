@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { atomic, confined } from "../project-core/store";
+import { samePath } from "../project-core/files";
 
 export type LibraryRoot = { id: string; path: string; name: string; hidden?: boolean };
 export type ItemKind = "style" | "graphic" | "scene" | "instruction" | "material";
@@ -69,7 +70,7 @@ export async function updateRoot(workspace: string, id: string, action: "hide" |
   await writeRoots(workspace, action === "disconnect" ? roots.filter(r => r.id !== id) : roots.map(r => r.id === id ? { ...r, hidden: action === "hide" } : r));
 }
 async function available(root: LibraryRoot) {
-  if (await fs.realpath(root.path) !== root.path || !(await fs.stat(root.path)).isDirectory()) throw new Error("Folder moved or changed. Locate the folder to reconnect it.");
+  if (!samePath(await fs.realpath(root.path), root.path) || !(await fs.stat(root.path)).isDirectory()) throw new Error("Folder moved or changed. Locate the folder to reconnect it.");
 }
 async function safe(root: LibraryRoot, name: string) {
   await available(root);

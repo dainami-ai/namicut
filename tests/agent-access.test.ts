@@ -45,16 +45,22 @@ test("setup runs the NamiCut binary as Node, so agents need no separate Node ins
     args: ["/R/mcp.cjs", "--connection", "/U/mcp-connection.json"],
     env: { ELECTRON_RUN_AS_NODE: "1" },
   });
-  const claude = setupText("claude", c);
+  const claude = setupText("claude", c, false);
   assert.match(claude, /^claude mcp add-json --scope user namicut '/);
   assert.deepEqual(JSON.parse(claude.slice(claude.indexOf("'") + 1, -1)), { type: "stdio", ...c });
   assert.equal(
-    setupText("codex", c),
+    setupText("codex", c, false),
     "codex mcp add namicut --env ELECTRON_RUN_AS_NODE=1 -- '/Applications/NamiCut.app/Contents/MacOS/NamiCut' '/R/mcp.cjs' '--connection' '/U/mcp-connection.json'",
   );
   assert.deepEqual(JSON.parse(setupText("json", c)), { mcpServers: { namicut: c } });
   const spaced = connector("/Apps/It's NamiCut/NamiCut", "/R/mcp.cjs", "/U/c.json");
-  assert.match(setupText("codex", spaced), /'\/Apps\/It'\\''s NamiCut\/NamiCut'/);
+  const win = connector("C:\\Users\\A B\\NamiCut.exe", "C:\\R\\mcp.cjs", "C:\\U\\c.json");
+  for (const client of ["claude", "codex"]) {
+    const line = setupText(client, win, true);
+    assert.doesNotMatch(line, /'/);
+    assert.ok(line.endsWith('--env ELECTRON_RUN_AS_NODE=1 -- "C:\\Users\\A B\\NamiCut.exe" "C:\\R\\mcp.cjs" "--connection" "C:\\U\\c.json"'), line);
+  }
+  assert.match(setupText("codex", spaced, false), /'\/Apps\/It'\\''s NamiCut\/NamiCut'/);
 });
 
 test("the connector explains a closed NamiCut instead of a raw network error", async () => {

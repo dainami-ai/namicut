@@ -16,7 +16,7 @@ export class ScreenText {
   private timeoutMs: number | undefined;
   constructor(helper: string, signal?: AbortSignal, timeoutMs?: number) {
     this.timeoutMs = timeoutMs;
-    this.child = spawn(helper, ["ocr"], { stdio: ["pipe", "pipe", "pipe"], signal });
+    this.child = spawn(helper, ["ocr"], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], signal });
     let buffer = "", errors = "";
     this.child.stdout.on("data", (d) => {
       buffer += String(d);

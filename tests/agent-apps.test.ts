@@ -146,6 +146,20 @@ test("repair compares actual arguments and environment, checks the reviewed entr
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
+test("an entry Codex wrote with Windows paths in single quotes is recognised as ours", async () => {
+  const { home, deps } = await fakeMac(["codex"]);
+  try {
+    deps.codexHome = path.join(home, ".codex");
+    await mkdir(deps.codexHome, { recursive: true });
+    const w = { ...c, command: "C:\\Users\\Sam Lee\\NamiCut\\NamiCut.exe" };
+    await writeFile(path.join(deps.codexHome, "config.toml"), `[mcp_servers.namicut]\r\ncommand = '${w.command}'\r\nargs = [${w.args.map(v => `'${v}'`).join(", ")}]\r\n\r\n[mcp_servers.namicut.env]\r\nELECTRON_RUN_AS_NODE = "1"\r\n`);
+    const row = (await listApps(deps, w))[1];
+    assert.equal(row.problem, undefined);
+    assert.equal(row.connected, true);
+    assert.equal(row.outdated, false);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
 test("a missing command, an unreadable profile and a custom setup stay distinct", async () => {
   const { home, deps, calls } = await fakeMac([]);
   try {

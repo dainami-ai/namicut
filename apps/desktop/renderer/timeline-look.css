@@ -51,7 +51,7 @@
 .editor-theme .timeline .track[data-lane] .timeline-clip.has-word-strip > .clip-namebar { top: var(--words); }
 
 /* Speed badge: top right, one decimal place. */
-.editor-theme .timeline .timeline-clip > .clip-speed { position: absolute; top: 3px; right: 8px; z-index: 2; height: 14px; padding: 0 4px; border-radius: 3px; background: var(--black-a60); color: var(--gray-30); font: 600 10px/14px Inter, -apple-system, BlinkMacSystemFont, sans-serif; pointer-events: none; }
+.editor-theme .timeline .timeline-clip > .clip-speed { position: absolute; top: 3px; right: 8px; z-index: 2; height: 14px; padding: 0 4px; border-radius: 3px; background: var(--black-a60); color: var(--gray-30); font: 600 10px/14px Inter, -apple-system, BlinkMacSystemFont, "NamiCut UI", sans-serif; pointer-events: none; }
 
 /* Lane height menu. */
 .lane-size { position: relative; }

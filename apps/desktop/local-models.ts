@@ -1,3 +1,4 @@
+import { moveFile } from "../../packages/project-core/files";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, promises as fs } from "node:fs";
 import path from "node:path";
@@ -170,7 +171,7 @@ export class LocalModels {
       if (!await this.valid(m, part, await inspect(part))) throw Error("Model verification failed");
       await this.owned(m);
       check();
-      await fs.rename(part, m.file);
+      await moveFile(part, m.file);
       this.checked.delete(m.file);
     } finally {
       this.checked.delete(part);

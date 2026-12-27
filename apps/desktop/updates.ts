@@ -1,6 +1,8 @@
 // In-app updates: check, download with progress, restart to install. Never installs or restarts on its own.
 // The feed comes from package.json build.publish (the one config point). A private GitHub feed gets its token
 // from the user's GitHub CLI login at check time; the token stays in memory and never reaches disk, logs or the UI.
+import { moveFile } from "../../packages/project-core/files";
+import { words } from "../../packages/project-core/platform-words";
 import { execFile } from "node:child_process";
 import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
@@ -56,7 +58,7 @@ export function ghToken(paths = ghPaths()): Promise<string | null> {
   const gh = paths.find((p) => existsSync(p));
   if (!gh) return Promise.resolve(null);
   return new Promise((resolve) =>
-    execFile(gh, ["auth", "token", "--hostname", "github.com"], { timeout: 10_000, env: { ...process.env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" } }, (error, stdout) => {
+    execFile(gh, ["auth", "token", "--hostname", "github.com"], { windowsHide: true, timeout: 10_000, env: { ...process.env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" } }, (error, stdout) => {
       const token = String(stdout || "").trim();
       resolve(!error && /^[A-Za-z0-9_]{20,255}$/.test(token) ? token : null);
     }),
@@ -81,7 +83,7 @@ export function nothingPublished(error: unknown): string | null {
   if (/\b(401|403)\b/.test(raw)) return null;
   const tag = raw.match(/\/releases\/tag\/(v?\d+\.\d+\.\d+)/)?.[1];
   if (/ERR_UPDATER_CHANNEL_FILE_NOT_FOUND/.test(code) || /Cannot find latest-mac\.yml/i.test(raw))
-    return tag ? `The latest release (${tag}) has no update for this Mac yet.` : "No update has been published yet.";
+    return tag ? `The latest release (${tag}) has no update for this ${words.computer} yet.` : "No update has been published yet.";
   if (/ERR_UPDATER_LATEST_VERSION_NOT_FOUND/.test(code) || /please ensure a production release exists/i.test(raw)) return "No update has been published yet.";
   return null;
 }
@@ -132,7 +134,7 @@ export class Updates {
     },
   ) {
     this.view = { version: options.version, phase: options.supported && options.feed ? "idle" : "unsupported", auto: true, lastChecked: null, blocked: "" };
-    if (this.view.phase === "unsupported") this.view.message = "Updates work in the installed app.";
+    if (this.view.phase === "unsupported") this.view.message = process.platform === "win32" ? "Windows beta: install each new version by hand." : "Updates work in the installed app.";
   }
   state(): UpdateView {
     return { ...this.view, blocked: this.options.blocked() };
@@ -270,7 +272,7 @@ export class Updates {
     const tmp = `${this.options.settingsFile}.${process.pid}.tmp`;
     await fs.mkdir(path.dirname(this.options.settingsFile), { recursive: true });
     await fs.writeFile(tmp, JSON.stringify(s));
-    await fs.rename(tmp, this.options.settingsFile);
+    await moveFile(tmp, this.options.settingsFile);
   }
 }
 

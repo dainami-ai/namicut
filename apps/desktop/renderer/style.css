@@ -1,8 +1,14 @@
+/* Segoe UI sits lower in its line than the Mac letters, so tight labels cut the tails off p, g and j.
+   Same letters, moved up; Macs stop at their own font before this one. */
+@font-face { font-family: "NamiCut UI"; font-weight: 400; src: local("Segoe UI"); ascent-override: 86%; descent-override: 24%; line-gap-override: 23%; }
+@font-face { font-family: "NamiCut UI"; font-weight: 600; src: local("Segoe UI Semibold"); ascent-override: 86%; descent-override: 24%; line-gap-override: 23%; }
+@font-face { font-family: "NamiCut UI"; font-weight: 700; src: local("Segoe UI Bold"); ascent-override: 86%; descent-override: 24%; line-gap-override: 23%; }
 :root {
   font-family:
     Inter,
     -apple-system,
     BlinkMacSystemFont,
+    "NamiCut UI",
     "Segoe UI",
     sans-serif;
   color: var(--gray-28);
@@ -112,7 +118,6 @@ button.export:hover:not(:disabled) {
 }
 .app {
   height: 100vh;
-  min-height: 700px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1421,7 +1426,6 @@ button.export:hover:not(:disabled) {
 }
 .app {
   background: var(--gray-5);
-  min-height: 650px;
 }
 .topbar,
 .rail,

@@ -1,3 +1,4 @@
+import { shortcuts } from "./shortcuts";
 import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Page } from "../../../packages/project-core/page";
 import type { MaterialTarget } from "../../../packages/project-core/material-place";
@@ -145,7 +146,7 @@ export function ScriptPicker({page, place, add, close}: {
     onCancel={close} onKeyDown={e => e.stopPropagation()}>
     <style>{pageStyles}</style>
     <header><h2>Add from Page</h2><button aria-label="Close" onClick={close}>×</button></header>
-    <div className="st-picker-help">Drag to highlight · Click a cell or column · Shift for a range · ⌘ or Ctrl to add or remove</div>
+    <div className="st-picker-help">Drag to highlight · Click a cell or column · Shift for a range · {shortcuts.mac ? "⌘ or Ctrl" : "Ctrl"} to add or remove</div>
     <div ref={doc} className="prompt-doc" dangerouslySetInnerHTML={html}
       onMouseDown={e=>{if(e.shiftKey && (e.target as Element).closest("[data-col]"))e.preventDefault()}}
       onContextMenu={e=>{if(e.ctrlKey)e.preventDefault()}}

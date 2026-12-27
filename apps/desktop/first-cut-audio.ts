@@ -1,3 +1,4 @@
+import { moveFile } from "../../packages/project-core/files";
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -36,7 +37,7 @@ export async function loadOrBuildAudioEnvelope(
     await fs.mkdir(cacheDir, { recursive: true });
     const tmp = `${cachePath}.${process.pid}.${Date.now()}.tmp`;
     await fs.writeFile(tmp, JSON.stringify(env));
-    await fs.rename(tmp, cachePath);
+    await moveFile(tmp, cachePath);
   } catch {}
   return env;
 }
@@ -62,7 +63,7 @@ export function decodeRmsEnvelope(
         "-f", "s16le",
         "pipe:1",
       ],
-      { signal },
+      { windowsHide: true, signal },
     );
     let err = "";
     child.stdout.on("data", (chunk: Buffer) => acc.pushInt16Chunk(chunk, carry));
@@ -107,7 +108,7 @@ function decodePcmSlice(
     const af = atempoFilters(speed);
     if (af.length) args.push("-af", af.join(","));
     args.push("-ar", String(ENVELOPE_SAMPLE_RATE), "-ac", "1", "-f", "s16le", "pipe:1");
-    const child = spawn(ffmpeg, args, { signal });
+    const child = spawn(ffmpeg, args, { windowsHide: true, signal });
     const chunks: Buffer[] = [];
     let err = "";
     child.stdout.on("data", (c: Buffer) => chunks.push(c));

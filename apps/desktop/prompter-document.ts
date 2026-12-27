@@ -4,7 +4,7 @@ export const promptBody = `<style>
 body{height:100vh;overflow:hidden;display:flex;flex-direction:column;border:1px solid #565659;border-radius:13px;background:#161619f7}
 header,footer{display:flex;align-items:center;gap:5px;padding:6px 9px;background:#ffffff08;flex:none}
 header{cursor:move;-webkit-app-region:drag}footer{border-top:1px solid #ffffff12}
-button,select{font:12px -apple-system,sans-serif;background:#ffffff0e;color:#eee;padding:4px 8px;border:0;border-radius:5px;-webkit-app-region:no-drag}
+button,select{font:12px -apple-system,Segoe UI,sans-serif;background:#ffffff0e;color:#eee;padding:4px 8px;border:0;border-radius:5px;-webkit-app-region:no-drag}
 button[aria-pressed=true]{background:#ffffff20}
 #grip{margin-right:3px;color:#999}#tools{margin-left:auto}
 #read{overflow:hidden;position:relative;flex:1;margin:9px 14px}

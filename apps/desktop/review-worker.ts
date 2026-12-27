@@ -16,6 +16,7 @@ export function startReviewWorker(
   language: string,
 ) {
   const child = spawn(executable, [model, vad, language], {
+    windowsHide: true,
     env: { ...process.env, GGML_BACKEND_PATH: path.dirname(executable) },
   });
   let idle: NodeJS.Timeout;
