@@ -164,6 +164,8 @@ test("idle frame slots expire, switch projects and never delete a supplied path"
   assert.equal(await render(worker), first);
   const second = await render(dir);
   assert.notEqual(first, second);
+  // Windows image tools stop at 260 characters: the folder itself must leave room for cache file names.
+  assert.ok(path.relative(dir, first).length <= 40, path.relative(dir, first));
   await assert.rejects(stat(first), { code: "ENOENT" });
   for (let i = 0; i < 100 && await stat(second).catch(() => false); i++)
     await new Promise(r => setTimeout(r, 10));
@@ -178,13 +180,14 @@ test("recovery skips live workers, other apps, links and old project directories
   const dir = await mkdtemp(path.join(os.tmpdir(), "namicut-orphans-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const dead = 2147483647;
-  const orphan = async (pid: number, worker: number) => {
-    const root = path.join(dir, `slot-${pid}-${crypto.randomUUID()}`);
+  const orphan = async (pid: number, worker: number, id: string = crypto.randomUUID()) => {
+    const root = path.join(dir, `slot-${pid}-${id}`);
     await mkdir(root);
     await writeFile(path.join(root, "worker.pid"), String(worker));
     return root;
   };
   const stopped = await orphan(dead, dead);
+  const short = await orphan(dead, dead, crypto.randomUUID().slice(0, 8));
   const live = await orphan(dead, process.pid), other = await orphan(process.pid, dead);
   const projects = path.join(dir, "projects");
   await mkdir(projects);
@@ -192,7 +195,7 @@ test("recovery skips live workers, other apps, links and old project directories
   const alias = path.join(dir, `slot-${dead}-${crypto.randomUUID()}`);
   await symlink(projects, alias);
   await new FrameService(process.execPath, "", "", dir).recover();
-  await assert.rejects(stat(stopped), { code: "ENOENT" });
+  for (const folder of [stopped, short]) await assert.rejects(stat(folder), { code: "ENOENT" });
   for (const folder of [live, other, alias, projects]) assert.ok((await stat(folder)).isDirectory());
 });
 

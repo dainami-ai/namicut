@@ -51,7 +51,7 @@ export class FrameService {
       catch (e: any) { return e.code === "ESRCH"; }
     };
     for (const entry of await fs.readdir(this.workRoot, { withFileTypes: true }).catch(() => [])) {
-      const match = /^slot-(\d+)-[a-f0-9-]{36}$/.exec(entry.name);
+      const match = /^slot-(\d+)-(?:[a-f0-9]{8}|[a-f0-9-]{36})$/.exec(entry.name);
       if (!entry.isDirectory() || !match || !stopped(Number(match[1]))) continue;
       const root = path.join(this.workRoot, entry.name);
       try {
@@ -75,7 +75,8 @@ export class FrameService {
     if (prior) clearTimeout(prior.timer);
     const discard = (dir: string) => fs.rm(dir, { recursive: true, force: true }).catch(() => {});
     const retiring = prior && prior.key !== key ? discard(prior.root) : undefined;
-    const slotDir = prior?.key === key ? prior.root : path.join(this.workRoot, `slot-${process.pid}-${uid()}`);
+    // Keep this name short: Windows image tools fail once a whole path reaches 260 characters.
+    const slotDir = prior?.key === key ? prior.root : path.join(this.workRoot, `slot-${process.pid}-${uid().slice(0, 8)}`);
     const snapshotRoot = path.join(slotDir, "snapshot");
     try {
       const result = await work(snapshotRoot);
