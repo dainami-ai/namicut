@@ -21,7 +21,7 @@ export const TEMPLATES = [
   },
 ];
 // Original example compositions. The seek interface follows the public HyperFrames contract.
-export function template(id: string, duration = ticks(5)): Motion {
+export function template(id: string, duration = ticks(5), overrides: Motion["parameters"] = {}): Motion {
   if (!Number.isSafeInteger(duration) || duration <= 0) throw new Error("Use a positive duration in microseconds.");
   const seconds = duration / ticks(1);
   const t = TEMPLATES.find((t) => t.id === id);
@@ -45,6 +45,7 @@ export function template(id: string, duration = ticks(5)): Motion {
         ? "Founder & creator"
         : "A little clarity changes everything.",
       accent: "#ef6461",
+      ...overrides,
     },
   };
 }

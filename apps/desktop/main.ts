@@ -1126,7 +1126,7 @@ async function addMotion(store: ProjectStore, a: any) {
           duration: a.duration || ticks(5),
           parameters: a.parameters || {},
         }
-      : template(a.templateId || "clear-title", a.duration);
+      : template(a.templateId || "clear-title", a.duration, a.parameters);
   if (store.project?.id !== projectId || store.directory !== directory) throw new Error("Project changed during component preparation");
   if (a.name) motion.name = a.name;
   motion=await prepareCompositionMedia(motion,directory);
