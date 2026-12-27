@@ -1,11 +1,26 @@
-// Separate from the Mac resources and update feed. For private, unsigned checks only.
+// Separate from the Mac resources and update feed. Nothing here publishes.
 const { appId, productName, files } = require("../package.json").build;
+
+// Signed only when the build is given a certificate. Sign-in comes from the build machine, never from here.
+function signing(env) {
+  const keys = ["AZURE_ENDPOINT", "AZURE_CODE_SIGNING_NAME", "AZURE_CERT_PROFILE_NAME", "WINDOWS_PUBLISHER_NAME"];
+  const [endpoint, codeSigningAccountName, certificateProfileName, publisherName] = keys.map(key => (env[key] || "").trim());
+  const given = [endpoint, codeSigningAccountName, certificateProfileName, publisherName].filter(Boolean).length;
+  if (!given) return { signExecutable: false };
+  if (given < keys.length) throw new Error("Windows signing needs all of " + keys.join(", "));
+  if (!/^https:\/\/[a-z0-9-]+\.codesigning\.azure\.net\/?$/.test(endpoint)) throw new Error("Invalid Windows signing endpoint");
+  return { azureSignOptions: { publisherName, endpoint, codeSigningAccountName, certificateProfileName,
+    fileDigest: "SHA256", timestampDigest: "SHA256", timestampRfc3161: "http://timestamp.acs.microsoft.com" } };
+}
+const signed = signing(process.env);
+
 module.exports = {
   appId, productName,
   files: [...files.map(pattern => pattern.replace("onnxruntime-node/bin/napi-v6/win32/", "onnxruntime-node/bin/napi-v6/darwin/")),
     "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**/*"],
   directories: { output: "release/windows" },
   publish: null,
+  forceCodeSigning: !!signed.azureSignOptions,
   asarUnpack: ["dist/nami-geometry.exe"],
   extraResources: [
     { from: "dist/NamiCut.mcpb", to: "NamiCut.mcpb" },
@@ -19,7 +34,7 @@ module.exports = {
   win: {
     target: [{ target: "nsis", arch: ["x64"] }],
     icon: "build/icon.png",
-    signExecutable: false,
+    ...signed,
     artifactName: "NamiCut-${version}-windows-${arch}-setup.${ext}",
   },
   nsis: { perMachine: false, runAfterFinish: false },

@@ -101,6 +101,34 @@ test("Windows private builds use staged resources and exclude the Mac update fee
   assert.match(load("./package.json").scripts["pack:windows"], /--publish never$/);
 });
 
+test("Windows builds are signed only with a complete certificate setup", () => {
+  const load = createRequire(path.resolve("package.json"));
+  const file = load.resolve("./scripts/windows-builder.cjs");
+  const values = { AZURE_ENDPOINT: "https://sea.codesigning.azure.net/", AZURE_CODE_SIGNING_NAME: "account",
+    AZURE_CERT_PROFILE_NAME: "profile", WINDOWS_PUBLISHER_NAME: "Publisher" };
+  const before = { ...process.env };
+  const build = (env: Record<string, string>) => {
+    for (const key of Object.keys(values)) delete process.env[key];
+    Object.assign(process.env, env);
+    delete load.cache[file];
+    return load(file);
+  };
+  try {
+    const plain = build({});
+    assert.equal(plain.win.signExecutable, false);
+    assert.equal(plain.forceCodeSigning, false);
+    const signed = build(values);
+    assert.equal(signed.forceCodeSigning, true);
+    assert.equal(signed.win.signExecutable, undefined);
+    assert.equal(signed.win.azureSignOptions.publisherName, "Publisher");
+    assert.throws(() => build({ AZURE_ENDPOINT: values.AZURE_ENDPOINT }), /needs all of/);
+    assert.throws(() => build({ ...values, AZURE_ENDPOINT: "https://example.com/" }), /Invalid/);
+  } finally {
+    for (const key of Object.keys(values)) if (key in before) process.env[key] = before[key]; else delete process.env[key];
+    delete load.cache[file];
+  }
+});
+
 test("failed Windows tool replacement restores the previous tools and allows a retry", async () => {
   const load = createRequire(path.resolve("package.json"));
   const { replaceWindowsTools } = load("./scripts/replace-windows-tools.cjs");

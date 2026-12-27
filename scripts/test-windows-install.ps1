@@ -22,6 +22,12 @@ try {
       }) + 'resources/app.asar.unpacked/node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime.dll') {
     if (!(Test-Path (Join-Path $target $name) -PathType Leaf)) { throw "Missing installed resource $name" }
   }
+  if ($env:SIGNER) {
+    foreach ($name in @('NamiCut.exe', 'Uninstall NamiCut.exe')) {
+      $signature = Get-AuthenticodeSignature -LiteralPath (Join-Path $target $name)
+      if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -cne $env:SIGNER) { throw "Installed $name is not signed correctly" }
+    }
+  }
   & (Join-Path $target 'resources/transcription/whisper-cli.exe') --help *> $null
   if ($LASTEXITCODE -ne 0) { throw 'Installed speech executable failed' }
   node scripts/test-round-trip.cjs verify received/windows
