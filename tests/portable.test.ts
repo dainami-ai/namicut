@@ -50,6 +50,7 @@ import "./post-queue.test";
 import "./post-manage.test";
 import "./many-accounts.test";
 import "./lane-order.test";
+import "./shortcuts.test";
 import "./compositor-alpha.test";
 import "./timeline-look.test";
 import "./effects.test";

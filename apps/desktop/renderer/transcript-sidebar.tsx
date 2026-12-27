@@ -1,3 +1,4 @@
+import { shortcuts } from "./shortcuts";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { Project, Command } from "../../../packages/project-core/index";
 import { TranscriptWords, type TranscriptRange } from "./transcript-panel";
@@ -359,7 +360,7 @@ export function TranscriptSidebar({
           CC
         </button>
         <span className="transcript-strip-label" aria-hidden="true">
-          Transcript <kbd>⌘T</kbd>
+          Transcript <kbd>{shortcuts.label("T")}</kbd>
         </span>
       </div>
       <div className="transcript-expanded" hidden={collapsed}>
