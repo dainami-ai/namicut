@@ -435,4 +435,6 @@
 .sx-proj-list span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sx-details { margin-top: 12px; font-size: 12.5px; color: var(--gray-24); }
 .sx-details summary { cursor: pointer; padding: 4px 0; color: var(--gray-26); }
-.sx-lock-note { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; font-size: 12px; line-height: 1.45; color: var(--gray-22); }
+.sx-lock-note { display: flex; align-items: flex-start; gap: 8px; margin: 14px 0 0; font-size: 12px; line-height: 1.45; color: var(--gray-22); }
+.sx-lock-note > svg { flex: none; margin-top: 2px; }
+.sx-lock-note strong { display: block; color: var(--gray-30); font-weight: 500; }

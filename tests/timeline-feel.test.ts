@@ -27,7 +27,7 @@ async function setup(gate: () => Promise<void> = async () => {}) {
   const session = store.session!;
   const answer = () => ({ project: session.snapshot() });
   let state: any = answer();
-  const failed: string[] = [], shown: Project[] = [];
+  const failed: { reason: string; view?: string; project: string }[] = [], shown: Project[] = [];
   const edits = new PendingEdits<string>({
     call: async (method, a) => {
       if (method === "state") return answer();
@@ -38,7 +38,7 @@ async function setup(gate: () => Promise<void> = async () => {}) {
     },
     current: () => state,
     show: (next) => { state = next; shown.push(next.project!); },
-    failed: (reason) => failed.push(reason),
+    failed: (reason, view, project) => failed.push({ reason, view, project }),
   });
   return { store, session, edits, failed, shown, get state() { return state; }, set state(v: any) { state = v; }, done: () => rm(dir, { recursive: true, force: true }) };
 }
@@ -129,12 +129,42 @@ test("a save that fails takes the edit and the ones after it off the screen and 
     s.edits.edit({ type: "split", id: one, at: ticks(20) }, "second");
     s.edits.edit({ type: "cutRange", start: ticks(5), end: ticks(8), ripple: true }, "third");
     assert.equal(await s.edits.confirmed(s.state.project.id, s.state.project.revision), false);
-    assert.deepEqual(s.failed, ["Disk full"]);
+    assert.deepEqual(s.failed, [{ reason: "Disk full", view: "second", project: "Feel" }]);
     assert.equal(camera(s.session.project).length, 2, "only the first cut was saved");
     assert.deepEqual(plain(s.state.project), plain(s.session.project));
     assert(s.edits.edit({ type: "split", id: one, at: ticks(20) }, ""), "cutting works again");
     await s.edits.idle();
     assert.equal(camera(s.session.project).length, 3);
+  } finally { await s.done(); }
+});
+
+test("a competing edit at the expected revision cannot confirm a refused split", async () => {
+  const s = await setup();
+  try {
+    const before = s.state.project;
+    const agent = { author: { kind: "agent", sessionId: "a", label: "Agent" } } as any;
+    await s.session.commit({ type: "cutRange", start: 0, end: ticks(5), ripple: true }, before.revision, undefined, agent);
+    s.edits.edit({ type: "split", id: camera(before)[0].id, at: ticks(10) }, "cut");
+    const cut = s.state.project;
+    assert.equal(cut.revision, s.session.project.revision);
+    const confirmed = await s.edits.confirmed(cut.id, cut.revision);
+    assert.equal(s.failed.length, 1);
+    assert.equal(camera(s.state.project).length, 1);
+    assert.equal(confirmed, false, "do not apply the queued volume to the unsplit clip");
+  } finally { await s.done(); }
+});
+
+test("a failed save after switching projects reports the original project without restoring its selection", async () => {
+  let rejectSave = () => {};
+  const s = await setup(() => new Promise<void>((_, reject) => { rejectSave = () => reject(Error("Disk full")); }));
+  try {
+    s.edits.edit({ type: "split", id: camera(s.state.project)[0].id, at: ticks(10) }, "old selection");
+    const other = createProject("Other");
+    s.state = s.edits.receive({ project: other });
+    rejectSave();
+    await s.edits.idle();
+    assert.equal(s.state.project, other);
+    assert.deepEqual(s.failed, [{ reason: "Disk full", view: undefined, project: "Feel" }]);
   } finally { await s.done(); }
 });
 

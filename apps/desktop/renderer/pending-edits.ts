@@ -8,14 +8,14 @@ import { sameParts } from "../../../packages/project-core/same-parts";
  * refuses an edit, that edit and the ones made after it leave the screen and the saved project comes back.
  */
 type State = { project: Project | null; [key: string]: any };
-type Batch = { base: number; projectId: string; sent: string[]; calls: Promise<unknown>[]; left: number };
+type Batch = { base: number; projectId: string; projectName: string; failed?: boolean; sent: string[]; calls: Promise<unknown>[]; left: number };
 type Step = { before: Project; after: Project };
 export type PendingIO<View> = {
   call: (method: string, args: any) => Promise<any>;
   current: () => State;
   show: (state: State) => void;
-  /** The edits are off the screen again: put the selection and red line back and say why. */
-  failed: (reason: string, view: View) => void;
+  /** Always report the failure. Only restore the selection if the project is still open. */
+  failed: (reason: string, view: View | undefined, projectName: string) => void;
 };
 const LIMIT = 100, KEEP = 20;
 const INSTANT = new Set<string>(["split", "cutRange", "cutWords", "remove", "removeCaption", "layoutSplit", "layoutRemove", "zoomSplit", "zoomRemove"]);
@@ -40,7 +40,10 @@ export class PendingEdits<View = unknown> {
   idle(): Promise<void> { return this.waiting ? new Promise((done) => this.idlers.push(done)) : Promise.resolve(); }
   /** Only use a selection after its edit was saved, and only in the same project. */
   async confirmed(projectId: string, revision: number) {
+    // An agent can advance the saved revision even when this batch was refused.
+    const batch = this.batch;
     if (this.waiting) await this.idle();
+    if (batch?.projectId === projectId && batch.failed) return false;
     const saved = this.io.current().project;
     return !this.waiting && saved?.id === projectId && saved.revision === revision;
   }
@@ -98,7 +101,7 @@ export class PendingEdits<View = unknown> {
     return saved.revision === shown.revision ? sameParts(shown, { ...saved, updatedAt: shown.updatedAt }) : sameParts(shown, saved);
   }
   private send(id: string, method: string, args: any, before: Project, view: View) {
-    const batch = this.batch ??= { base: before.revision, projectId: before.id, sent: [], calls: [], left: 0 };
+    const batch = this.batch ??= { base: before.revision, projectId: before.id, projectName: before.name, sent: [], calls: [], left: 0 };
     const after = [...batch.sent];
     batch.sent.push(id);
     batch.left++;
@@ -118,10 +121,11 @@ export class PendingEdits<View = unknown> {
     this.batch = null;
     this.server = null;
     // Another project was opened while these saved: its window must not go back to the old one.
-    if (state && (open === from || state.project?.id !== from)) this.io.show(this.receive(state));
+    if (state && open === from) this.io.show(this.receive(state));
     this.wake();
   }
   private async takeBack(batch: Batch, error: unknown, view: View) {
+    batch.failed = true;
     this.past = [];
     this.future = [];
     // Edits before it may still be saving. Later ones name the refused one, so main refuses them too.
@@ -129,7 +133,8 @@ export class PendingEdits<View = unknown> {
     const saved = this.server, state = await this.io.call("state", {}).catch(() => saved);
     this.recovering = null;
     this.finish(state);
-    if (this.io.current().project?.id === batch.projectId) this.io.failed(String((error as Error)?.message ?? error), view);
+    const stillOpen = this.io.current().project?.id === batch.projectId;
+    this.io.failed(String((error as Error)?.message ?? error), stillOpen ? view : undefined, batch.projectName);
   }
   private wake() { for (const done of this.idlers.splice(0)) done(); }
 }

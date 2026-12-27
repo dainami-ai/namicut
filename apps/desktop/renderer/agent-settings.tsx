@@ -191,7 +191,10 @@ export function ConnectAgents({
   function managedChoice(a: AgentApp): Permission {
     return { id: "", slot: a.pairSlot!, name: a.name, managed: a.id, revision: a.revision };
   }
-  const requestOnly = role === "viewer" && !all && !selected.length && !permission?.rules?.length;
+  const noVideosSelected = !all && !selected.length && !permission?.rules?.length;
+  const requestOnly = noVideosSelected && role === "viewer";
+  const createOnly = noVideosSelected && role === "full" && allowCreate;
+  const needsVideo = noVideosSelected && !requestOnly && !createOnly;
   const change = (act: "switch" | "approve" | "revoke") =>
     void run(async () => {
       await window.nami.call("agentPermissions", {
@@ -212,7 +215,10 @@ export function ConnectAgents({
       });
       open();
       if (act === "approve" && permission && !permission.role) {
-        notify(permission.name + " is ready. Ask it to list your NamiCut projects.");
+        if (requestOnly) notify("Setup saved. Share a video link so the agent can request access.");
+        else if (permission.slot === "cli") notify("Access granted. Run your NamiCut command again.");
+        else if (createOnly) notify("Start a new chat in " + permission.name + " and ask it to create a NamiCut project.");
+        else notify("Start a new chat in " + permission.name + " and ask it to list your NamiCut projects.");
       } else notify(act === "switch" ? "Shared access ended" : act === "approve" ? "Permissions saved" : "Access removed");
     });
 
@@ -714,7 +720,7 @@ export function ConnectAgents({
                 </div>
               </div>
               <div className="sx-row">
-                <b>All videos</b>
+                <b>All current and future videos</b>
                 <div className="sx-right">
                   <button
                     className={`nami-settings-switch ${all ? "on" : ""}`}
@@ -903,15 +909,19 @@ export function ConnectAgents({
                 ))}
               </details>
             )}
-            <p className="sx-lock-note">
+            <div className="sx-lock-note" id="agent-access-note">
               <SettingsIcon name="lock" size={14} strokeWidth={1.8} />
-              <span>
-                {role === "full" && options.posting
-                  ? "Posting needs approval. Paid tools stay off."
-                  : "Publishing and paid tools stay off."}
-                {requestOnly ? " No videos shared yet — this setup can request access by link." : ""}
-              </span>
-            </p>
+              <div>
+                {createOnly && <strong>To edit an existing video, choose it under Selected videos.</strong>}
+                {needsVideo && <strong>Choose a video under Selected videos to continue.</strong>}
+                {requestOnly && <strong>No videos shared. The agent can request access by link.</strong>}
+                {permission.slot === "cli" && <strong>All NamiCut CLI commands on this computer share this access.</strong>}
+                <div>Helper agents get the same access. The agent may send project content to its AI provider.</div>
+                <div>{role === "full" && options.posting
+                  ? "Posting needs your approval. Paid tools stay off."
+                  : "Publishing and paid tools stay off."}</div>
+              </div>
+            </div>
             <div className="sx-foot">
               {(!permission.managed || permission.id) && (
                 <button
@@ -930,10 +940,8 @@ export function ConnectAgents({
               </button>
               <button
                 className="sx-btn is-main"
-                disabled={
-                  working ||
-                  (!requestOnly && !all && !selected.length && !permission.rules?.length && !(role === "full" && allowCreate))
-                }
+                aria-describedby="agent-access-note"
+                disabled={working || needsVideo}
                 onClick={() => change("approve")}
               >
                 {permission.role ? "Save" : requestOnly ? "Connect only" : "Allow access"}
@@ -1164,7 +1172,12 @@ export function ConnectAgents({
               </p>
             )}
             {restricted ? (
-              <p className="sx-note-line">{remove ? "This revokes access for this setup." : "Choose access after setup."}</p>
+              <p className="sx-note-line">
+                {remove ? "This revokes access for this setup."
+                  : target && action !== "Track activity"
+                    ? "Next, choose what this agent can do and which videos it can use."
+                    : "Choose access after setup."}
+              </p>
             ) : remove ? (
               <p className="sx-note-line">Running sessions can still use NamiCut. Turn off Let agents edit to stop all sessions.</p>
             ) : (

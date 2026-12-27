@@ -594,6 +594,7 @@ function App() {
     [selected, setSelected] = useState(""),
     [playing, setPlaying] = useState(false),
     [error, setError] = useState(""),
+    [saveError, setSaveError] = useState(""),
     [projects, setProjects] = useState<ProjectRow[]>([]),
     [record, setRecord] = useState(false),
     [reviewTake, setReviewTake] = useState(""),
@@ -1287,11 +1288,11 @@ function App() {
     call: (method, args) => window.nami.call(method, args),
     current: () => stateRef.current,
     show: (next) => { edited(stateRef.current.project, next.project); stateRef.current = next as State; setState(next as State); },
-    failed: (reason, view) => {
-      setSelected(view.selected); setMulti(view.multi); seekRef.current(view.time);
+    failed: (reason, view, projectName) => {
+      if (view) { setSelected(view.selected); setMulti(view.multi); seekRef.current(view.time); }
       const why = /\bENOSPC\b/.test(reason) ? "The disk is full." : /\b(EACCES|EPERM|EROFS|ENOENT)\b/.test(reason) ? "The project folder can't be written to."
         : reason.replace(/^(Error: )?Error invoking remote method 'nami:call': (Error: )?/, "");
-      setError("Couldn't save, so that edit was taken back. " + why);
+      setSaveError("Couldn't save changes to “" + projectName + "”. " + why + " Check the timeline and retry the edit.");
     },
   });
   /** Shows a state from the main process, keeping edits that are still being saved on screen. */
@@ -2291,6 +2292,14 @@ function App() {
           />
         )}
         <div className={"document-area" + (layout.timeline ? "" : " timeline-hidden")}>
+          {saveError && (
+            <div className="error" role="alert">
+              <span>{saveError}</span>
+              <button aria-label="Dismiss save error" onClick={() => setSaveError("")}>
+                <Icon name="close" />
+              </button>
+            </div>
+          )}
           {error && (
             <div className="error" role="alert">
               <span>{error}</span>
