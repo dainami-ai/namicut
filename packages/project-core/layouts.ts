@@ -2,6 +2,7 @@ import { backgroundFields, sameBackground, validateBackground } from "./backgrou
 import { WALLPAPERS } from "./wallpapers";
 import type { Clip, Project, LayoutSegment, LayoutSource } from "./index";
 import { layoutKinds, layoutStateAt, placeClip, glideWindows, rectGlideAt, coverCrop, clipAspect, GLIDE_SECONDS, SIZE_RANGE, SPLIT_RANGE, PADDING_RANGE } from "./layout-kinds";
+import { frameGeometry } from "./visuals";
 import { zoomStateAt, zoomedCrop } from "./zooms";
 const clone = <T>(v: T): T => structuredClone(v);
 export function layoutGaps(p: Project, end: number) {
@@ -71,9 +72,10 @@ export function evaluatedClip(
   options: { zoom?: boolean; effects?: boolean } = {},
 ): EvaluatedClip {
   const role = clip.trackId === "camera" ? "camera" : clip.trackId === "video" ? "screen" : undefined;
-  if (!role || clip.freePlacement) return legacyClip(p, clip, time);
-  const placed = placedClip(p, clip, time, role, options.effects !== false);
-  if (role !== "screen" || options.zoom === false || !p.zooms?.length || layoutStateAt(p, time, 0, false)?.kind === "camera") return placed;
+  if (!role) return legacyClip(p, clip, time);
+  const placed = clip.freePlacement ? clip : placedClip(p, clip, time, role, options.effects !== false);
+  if (role !== "screen" || options.zoom === false || !p.zooms?.length ||
+    (!clip.freePlacement && layoutStateAt(p, time, 0, false)?.kind === "camera")) return placed;
   return { ...placed, crop: zoomedCrop(placed.crop || FULL, zoomStateAt(p, time)) };
 }
 type EvaluatedClip = Clip & { layoutVisible?: boolean; layoutOpacity?: number };
@@ -89,18 +91,20 @@ function placedClip(p: Project, clip: Clip, time: number, role: "screen" | "came
   const from = lane ? placedClip(p, clip, glide.start - 1, role, effects, depth + 1) : { ...to, layoutVisible: false };
   return mixPlacement(p, clip, from, to, glide.progress);
 }
-/** The placement as a covered box: a contained picture becomes the box it really fills. */
+/** The placement as a box whose crop fills it exactly. A contained picture shrinks its box to the part it really fills,
+ * unless the box itself shows (corners, shadow, padding, frame): that box stays, and the picture stays contained in it. */
 function filledBox(p: Project, clip: Clip, c: EvaluatedClip) {
   const W = p.canvas.width, H = p.canvas.height, crop = c.crop || FULL, a = c.appearance;
   const aspect = clipAspect(p, { ...clip, crop });
-  const plain = !a?.padding && (!a?.frame || a.frame === "none");
   let { x, y, width, height } = c.rect;
-  if (!aspect || !plain) return { rect: c.rect, crop };
-  const box = (width * W) / (height * H);
-  if (c.fit === "cover") return { rect: c.rect, crop: coverCrop(crop, aspect, box, { x: 0.5, y: 0.5 }) };
+  const { content, radius } = frameGeometry(c, width * W, height * H), box = content.width / content.height;
+  if (!aspect) return { rect: c.rect, crop, contain: c.fit !== "cover" };
+  if (c.fit === "cover") return { rect: c.rect, crop: coverCrop(crop, aspect, box, { x: 0.5, y: 0.5 }), contain: false };
+  if (radius || a?.shape === "circle" || a?.padding || a?.shadow || a?.elevation || (a?.frame && a.frame !== "none"))
+    return { rect: c.rect, crop, contain: true };
   if (box > aspect) { const w = (height * H * aspect) / W; x += (width - w) / 2; width = w; }
   else { const h = (width * W) / aspect / H; y += (height - h) / 2; height = h; }
-  return { rect: { x, y, width, height }, crop };
+  return { rect: { x, y, width, height }, crop, contain: false };
 }
 /** Between two placements of one clip: box, crop, corners, shadow and opacity move together. */
 function mixPlacement(p: Project, clip: Clip, from: EvaluatedClip, to: EvaluatedClip, k: number): EvaluatedClip {
@@ -115,7 +119,7 @@ function mixPlacement(p: Project, clip: Clip, from: EvaluatedClip, to: Evaluated
   const rect = between(a.rect, b.rect), W = p.canvas.width, H = p.canvas.height;
   const side = (r: typeof rect) => Math.min(r.width * W, r.height * H);
   const radius = (c: EvaluatedClip, r: typeof rect) =>
-    side(r) * (c.appearance?.shape === "circle" ? 0.5 : c.appearance?.cornerRadius ?? (c.appearance?.shape === "rounded" ? 0.08 : 0));
+    c.appearance?.shape === "circle" ? side(r) * 0.5 : frameGeometry(c, r.width * W, r.height * H).radius;
   const number = (key: "shadow" | "elevation" | "padding") => mix(from.appearance?.[key] ?? 0, to.appearance?.[key] ?? 0);
   const circle = from.appearance?.shape === "circle" && to.appearance?.shape === "circle";
   const elevation = number("elevation"), o = mix(oa, ob);
@@ -123,7 +127,7 @@ function mixPlacement(p: Project, clip: Clip, from: EvaluatedClip, to: Evaluated
     ...to,
     rect,
     crop: between(a.crop, b.crop),
-    fit: "cover",
+    fit: a.contain || b.contain ? "contain" : "cover",
     appearance: {
       ...to.appearance,
       shape: circle ? "circle" : "rounded",

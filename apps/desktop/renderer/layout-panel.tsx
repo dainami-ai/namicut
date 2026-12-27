@@ -33,6 +33,7 @@ import {
   paddingOf,
   type LayoutFrame,
   type LayoutKind,
+  sectionMove,
 } from "../../../packages/project-core/layout-kinds";
 import { BackgroundPicker, type WallpaperDraft, type BackgroundValue } from "./background-picker";
 import { backdropStyle } from "../../../packages/project-core/visuals";
@@ -337,8 +338,8 @@ export function LayoutPanel({
         {target?.kind === "side" && optionButtons}
       </Section>}
       {!template && !customLayout && <Section title="Transition in" reason={!target ? "Pick a layout for this section first." : target.start === 0 ? "First section: nothing to move from." : undefined}>
-        <ChoiceRow value={target && target.start > 0 ? target.transitionIn || "glide" : null} options={[["glide", "Glide"], ["cut", "Cut"]]}
-          onPick={(v) => change({ transitionIn: v === "glide" ? undefined : "cut" })} />
+        <ChoiceRow value={target && target.start > 0 ? sectionMove(project, target) : null} options={[["glide", "Glide"], ["cut", "Cut"]]}
+          onPick={(v) => change({ transitionIn: v })} />
       </Section>}
       {!template && hasBackgroundOverride(target) && (
         <p className="pc-why">

@@ -217,10 +217,11 @@ export async function readPinnedStyle(projectRoot:string,pin:GuidancePin,verifyA
     if(partName[f.role])parts[partName[f.role]]=parsePart(data,f.path);
     if(f.role==="sounds")sounds=soundList(parts.sounds,f.path).filter(s=>pin.files.some(x=>x.path===s.path&&x.role==="audio")).map(s=>({...s,path:`${pin.path}/${s.path}`}));
   }
+  const pictures = pin.files.filter(f => f.role === "image").map(f => `${pin.path}/${f.path}`);
   if (pin.pack) {
     const { pack, ...summary } = pin;
     const files = pin.files.filter(f => f.role !== "pack");
-    return {pin:{...summary,files},text,files,parts,sounds};
+    return {pin:{...summary,files},text,files,parts,sounds,pictures};
   }
-  return {pin,text,files:pin.files,parts,sounds};
+  return {pin,text,files:pin.files,parts,sounds,pictures};
 }

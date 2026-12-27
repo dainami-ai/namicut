@@ -53,7 +53,7 @@ import { resolveMotion, graphicFootage, footageOf } from "../../packages/project
 import {parameterKey} from "../../packages/motion/preview-session";
 import { prepareCompositionMedia } from "../../packages/motion/prepare-media";
 import { configureMediaRuntime, configureMotionRuntime } from "../../packages/motion/index";
-import { assetRoots, grantAssetRoot, approvedFile } from "../../packages/project-core/asset-roots";
+import { assetRoots, grantAssetRoot, approvedFile, type AssetRoot } from "../../packages/project-core/asset-roots";
 import { bundledSkills, resolveLibraryGraphicId, listLibrary, readLibraryFile, resolveLibraryItem, connectRoot, updateRoot } from "../../packages/motion/catalogue";
 import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, pinVariableAssets, pinProjectImages } from "../../packages/motion/source-package";
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
@@ -1856,6 +1856,27 @@ type EditRequest = Command | DemoApply | SlowZoom | LayerBlend | { type: "zoomRe
   | { type: "cutTransition"; leftId: string; rightId: string; style: Parameters<typeof cutTransition>[3]; duration: number };
 
 // Resolve source-dependent edits against one view. Ordinary edits retain the session's rebase rules.
+/** Checks new values for a graphic and copies the pictures they name into the project. Shared by every way of editing. */
+async function graphicValues(view: ProjectStore, request: any, roots: AssetRoot[]) {
+  const command = { ...request, id: request.id ?? view.project?.clips.find(c => c.id === request.clipId)?.motionId };
+  const directory = view.directory, m = view.project?.motions.find(m => m.id === command.id);
+  if (!m) throw new ToolFailure("invalid_input", "No graphic there. Send the clipId of a graphic.");
+  if (!m.package) return command;
+  if (command.source !== undefined) throw new Error("Edit the source file, then use editor_update_motion_source");
+  if (!command.parameters) return command;
+  try { validateVariables(m.package.variables, command.parameters, { assetRefs: true }); }
+  catch (error: any) { throw new ToolFailure("invalid_input", error.message); }
+  const images = await pinProjectImages(m, command.parameters, directory, async id => {
+    const asset = view.project?.assets.find(x => x.id === id);
+    if (!asset) throw new ToolFailure("invalid_input", "Image asset not found");
+    return { file: await view.assetPath(id), kind: asset.kind };
+  });
+  validateVariables(m.package.variables, images.parameters);
+  const pinned = await pinVariableAssets(images.motion, { ...m.parameters, ...images.parameters }, directory, roots);
+  const next = await prepareCompositionMedia(pinned, directory);
+  return { ...command, parameters: images.parameters, package: next.package, media: next.media || [] };
+}
+
 async function prepareEdit(view: ProjectStore, revision: number, request: EditRequest): Promise<Command> {
   const project = view.project;
   const current = () => {
@@ -3817,20 +3838,7 @@ async function dispatch(
       if (agent && ["import", "transcript", "motion", "placePart"].includes(a.command?.type))
         throw new Error("Use the dedicated import, motion or editor_part_place tool");
       if (a.command?.media !== undefined || a.command?.package !== undefined || a.command?.type === "motionSourceUpdate") throw new Error("Use the source-update action to replace pinned dependencies");
-      if (a.command?.type === "motionUpdate") {
-        a.command.id ??= store.project?.clips.find(c=>c.id===a.command.clipId)?.motionId;
-        const m=store.project?.motions.find(m=>m.id===a.command.id);
-        if(m?.package && a.command.parameters) {
-          const images=await pinProjectImages(m,a.command.parameters,context.directory,async id=>{const asset=store.project?.assets.find(x=>x.id===id);if(!asset)throw new Error("Image asset not found");return {file:await store.assetPath(id),kind:asset.kind};});
-          a.command.parameters=images.parameters;
-          validateVariables(m.package.variables,a.command.parameters);
-          const pinned=await pinVariableAssets(images.motion,{...m.parameters,...a.command.parameters},context.directory,await assetRoots(store.root));
-          const next=await prepareCompositionMedia(pinned,context.directory);
-          a.command.package=next.package;
-          a.command.media=next.media || [];
-        }
-        if(m?.package && a.command.source!==undefined) throw new Error("Edit the source file, then use editor_update_motion_source");
-      }
+      if (a.command?.type === "motionUpdate") a.command = await graphicValues(store, a.command, await assetRoots(store.root));
       if(a.command?.type==="gradeCopy"){
         const key=a.command.sourceProjectId;
         if(typeof key!=="string"||!key||key===context.projectId)throw Error("Choose a different source project in this workspace");
@@ -5749,7 +5757,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         // No implicit access to the workspace's settings or other project folders.
         const inputs = ["import", "materialsImport", "motion", "motionRefresh", "motionProject",
           "replaceMedia", "transcriptImport", "pageWrite", "publishWrite"].includes(method)
-          ? await inputRoots(view.directory, row, store.root, app.getPath("userData"), method === "import") : undefined;
+          ? await inputRoots(view.directory, row, store.root, app.getPath("userData"), method === "import" ? s.project.library?.style : undefined) : undefined;
         verify();
         if (method === "motion" && inputs && args.path) {
           args.path = await operationScope.run({ check: verify, inputs }, () => approvedFile(inputs, args.path));
@@ -5835,7 +5843,11 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
       } else if (method === "partPlace") {
         result = await partsHelpers.place(view, a, a.revision, { version: a.partsVersion, check: verify });
       } else {
-        const command = await prepareEdit(view, a.revision, a.command);
+        let command: Command;
+        if (a.command?.type === "motionUpdate") {
+          const inputs = await inputRoots(view.directory, row, store.root, app.getPath("userData"));
+          command = await operationScope.run({ check: verify, inputs }, () => graphicValues(view, a.command, inputs));
+        } else command = await prepareEdit(view, a.revision, a.command);
         verify();
         // A prepared command may contain measurements from multiple clips. Recheck inside
         // the serialized commit, even if its generated edits could individually rebase.

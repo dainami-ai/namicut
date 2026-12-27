@@ -52,6 +52,7 @@ test("style pack: kit, menu, sounds, screen look and prefs are pinned and readab
   assert.deepEqual(context.style!.sounds.map((s: any) => s.id), ["pop", "whoosh"]);
   for (const s of context.style!.sounds) assert.ok((await fs.stat(path.join(f.store.directory, s.path))).isFile());
   assert.equal(context.style!.sounds[0].seconds, 0.12);
+  assert.deepEqual(context.style!.pictures, pin.files.filter(x => x.role === "image").map(x => `${pin.path}/${x.path}`));
   // The pinned copy stays readable after the library changes.
   await f.write(f.dir + "kit.json", { colors: { violet: "#000000" } });
   assert.equal((await readPinnedStyle(f.store.directory, pin)).parts.kit.colors.violet, "#240C9C");

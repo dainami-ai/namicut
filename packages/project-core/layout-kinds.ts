@@ -317,6 +317,12 @@ export function rectGlideAt(p: Project, time: number): { start: number; progress
   return carries ? { start: l.start, progress: glideProgress(time - l.start) } : undefined;
 }
 
+/** How a section comes in: what was saved, else a glide between computed layouts and a cut beside its own rectangles. */
+export function sectionMove(p: Project, l: LayoutSegment): "glide" | "cut" {
+  const before = p.layouts?.find((x) => l.start > x.start && l.start - 1 < x.start + x.duration);
+  return l.transitionIn ?? (l.kind && !ownRects(before) ? "glide" : "cut");
+}
+
 const glidesFrom = (p: Project, t: number) => {
   if (rectGlideAt(p, t)?.start === t) return true;
   const s = layoutStateAt(p, t, 0, false);

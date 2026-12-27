@@ -40,7 +40,7 @@ export function agentContext(context: Awaited<ReturnType<typeof readProjectConte
   const unchanged = knownPackDigest === ref.digest;
   return {
     ...current,
-    style: unchanged ? { pin } : { pin, text: style.text, parts: style.parts, sounds: style.sounds },
+    style: unchanged ? { pin } : { pin, text: style.text, parts: style.parts, sounds: style.sounds, pictures: style.pictures },
     pack: unchanged ? { entry: pack.entry, unchanged: true } : pack,
     materials: current.materials.filter(f => !unchanged || f.owner.digest !== ref.digest),
   };

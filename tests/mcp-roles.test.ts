@@ -124,17 +124,23 @@ test("source aliases stay inside the approved project or folder and stop on revo
     await assert.rejects(approvedFile(inputs, video), /revoked/);
     active = true;
   });
-  // Sounds and pictures of the project's own saved style: only for imports, and only with library access.
-  const sound = path.join(directory, "library-pins", "abc", "sounds", "pop.wav");
-  await mkdir(path.dirname(sound), { recursive: true });
-  await writeFile(sound, "");
-  const ids = async (library: boolean, styles: boolean) =>
-    (await inputRoots(directory, { ...row, library }, workspace, profile, styles)).map(r => r.id);
-  assert.deepEqual([await ids(true, true), await ids(false, true), await ids(true, false)].map(v => v.includes("library-pins")), [true, false, false]);
-  const styled = await inputRoots(directory, { ...row, library: true }, workspace, profile, true);
+  // The active style's own sounds and pictures: only those it lists, only for imports, and only with library access.
+  const pin = { path: "library-pins/abc", files: [{ path: "sounds/pop.wav", role: "audio" }, { path: "STYLE.md", role: "guide" }, { path: "sounds/linked.wav", role: "audio" }] } as any;
+  for (const f of ["abc/sounds/pop.wav", "abc/sounds/other.wav", "abc/STYLE.md", "old/sounds/pop.wav"]) {
+    await mkdir(path.dirname(path.join(directory, "library-pins", f)), { recursive: true });
+    await writeFile(path.join(directory, "library-pins", f), "");
+  }
+  if (process.platform !== "win32") await symlink(outside, path.join(directory, "library-pins/abc/sounds/linked.wav"));
+  const ids = async (library: boolean, style?: any) =>
+    (await inputRoots(directory, { ...row, library }, workspace, profile, style)).map(r => r.id).filter(id => id.startsWith("library-pins"));
+  assert.deepEqual([await ids(true, pin), await ids(false, pin), await ids(true)], [["library-pins/abc/sounds/pop.wav"], [], []]);
+  const styled = await inputRoots(directory, { ...row, library: true }, workspace, profile, pin);
   await operationScope.run({ inputs: styled, check: () => {} }, async () => {
+    const sound = path.join(directory, "library-pins/abc/sounds/pop.wav");
     assert.equal(await approvedFile(styled, "library-pins/abc/sounds/pop.wav"), sound);
-    await assert.rejects(approvedFile(styled, "library-pins/../../private.mp4"));
+    assert.equal(await approvedFile(styled, sound), sound);
+    for (const f of ["abc/sounds/other.wav", "abc/STYLE.md", "old/sounds/pop.wav", "abc/sounds/linked.wav", "../../private.mp4", "abc/sounds/pop.wav/x"])
+      await assert.rejects(approvedFile(styled, "library-pins/" + f), f);
   });
 });
 

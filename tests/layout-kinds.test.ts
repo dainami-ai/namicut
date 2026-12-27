@@ -12,6 +12,7 @@ import {
   GLIDE_SECONDS,
   paddingOf,
   type LayoutKind,
+  sectionMove,
 } from "../packages/project-core/layout-kinds";
 import golden from "./layout-golden.json";
 import { makeLayoutPreset } from "../packages/project-core/layout-presets";
@@ -437,4 +438,39 @@ test("an agent hears when a kind makes its boxes useless", () => {
   assert.deepEqual(unusedBoxes(p, update({ kind: "camera" })), [], "only for boxes sent now");
   p = apply(p, update({ kind: null, camera }), p.revision);
   assert.deepEqual(unusedBoxes(p, update({ camera })), []);
+});
+
+test("a box that shows glides whole: no jump in size, corners or picture at either end", () => {
+  const boxes = [
+    { shape: "rounded", cornerRadius: 0.08 }, { padding: 0.1 }, { frame: "window" }, { shadow: 0.5 },
+  ] as const;
+  for (const appearance of boxes) for (const fit of ["contain", "cover"] as const) {
+    const p = rects("glide"), clip = p.clips.find((c) => c.trackId === "camera")!;
+    p.layouts![1].camera = { rect: { x: 0.6, y: 0.05, width: 0.3, height: 0.9 }, fit, appearance };
+    const at = (t: number) => evaluatedClip(p, clip, t), end = ticks(4) + GLIDE_SECONDS * 1e6;
+    const look = (c: any) => {
+      const g = frameGeometry(c, c.rect.width * 1920, c.rect.height * 1080);
+      return [c.rect.x * 1920, c.rect.y * 1080, c.rect.width * 1920, c.rect.height * 1080, g.radius, g.content.width, g.content.height];
+    };
+    const before = look(at(end - 1)), after = look(at(end + 1));
+    before.forEach((v, i) => assert(near(v, after[i], 1.5), `${JSON.stringify(appearance)} ${fit}: value ${i} goes from ${v} to ${after[i]}`));
+    if (fit === "contain") assert.equal(at(end - 1).fit, "contain");
+  }
+});
+
+test("a freely placed screen clip still zooms in preview", () => {
+  const p = rects(), clip = p.clips.find((c) => c.trackId === "video")!;
+  clip.freePlacement = true;
+  p.zooms = [{ id: "z", assetId: clip.assetId!, start: 0, end: ticks(8), level: 2, focus: { x: 0.5, y: 0.5 }, animation: "instant", origin: "manual" } as any];
+  assert(near(evaluatedClip(p, clip, ticks(2)).crop!.width, 0.5, 0.01));
+  assert.equal(evaluatedClip(p, clip, ticks(2), { zoom: false }).crop, clip.crop);
+});
+
+test("the shown move matches what happens after a section with its own rectangles", () => {
+  const p = rects(), [, b, c] = p.layouts!;
+  assert.deepEqual([sectionMove(p, b), sectionMove(p, c)], ["cut", "cut"]);
+  assert.deepEqual(glideStarts(p, ticks(12)), []);
+  assert.equal(sectionMove(p, { ...c, transitionIn: "glide" }), "glide");
+  p.layouts = [{ id: "k", start: 0, duration: ticks(8), kind: "camera" }, c];
+  assert.equal(sectionMove(p, c), "glide");
 });

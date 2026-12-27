@@ -89,7 +89,14 @@ test("scene length cannot change without re-baking, and damaged scenes are repor
   // Projects saved before this fix can already be in this state (Omnisend Paper canvas: 56.5 s baked, 75.1 s used).
   const damaged = structuredClone(p);
   damaged.motions[0].duration = ticks(4); clipOf(damaged, file.id).duration = ticks(4);
-  assert.match(sceneLengthIssue(damaged, clipOf(damaged, file.id).id)!, /Only 2s of this scene is baked, but this clip plays 4s/);
+  assert.match(sceneLengthIssue(damaged, clipOf(damaged, file.id).id)!, /This scene is 2s long and this clip plays 4s/);
+  // Held on purpose: the same source changes nothing, and a new length keeps the clip where it is.
+  assert.equal(sceneLengthPlan(damaged, file.id, { duration: ticks(2), adjustable: false }).changed, false);
+  const plan = sceneLengthPlan(damaged, file.id, { duration: ticks(3), adjustable: false });
+  assert.deepEqual([plan.changed, plan.clips], [true, []]);
+  const updated = apply(damaged, { type: "motionSourceUpdate", id: file.id, source: damaged.motions[0].source.replace('namicut-root" data-duration="2"', 'namicut-root" data-duration="3"'),
+    package: damaged.motions[0].package!, duration: ticks(3), clipDurations: {} }, damaged.revision);
+  assert.deepEqual([updated.motions[0].duration, clipOf(updated, file.id).duration], [ticks(4), ticks(4)]);
   // Sub-millisecond rounding in the baked wrapper is not a freeze.
   damaged.motions[0].source = damaged.motions[0].source.replace('namicut-root" data-duration="2"', 'namicut-root" data-duration="3.9995"');
   assert.equal(sceneLengthIssue(damaged, clipOf(damaged, file.id).id), undefined);

@@ -27,6 +27,7 @@ export type { CursorStyle } from "./cursor-data";
 import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, rippleInsert, openLayouts, validateRemovedMedia, type RemovedMedia, type PinnedRestore } from "./removed-media";
 import { pinnedClip, cutPinnedClip, cutPinnedLayout, followFootage, trimPinnedTails, tagNeedsSync, mainFootageTrack } from "./pinned";
 import { joinPairs } from "./seams";
+import { heldAfter } from "./scene-length";
 import { layoutJoint } from "./gestures";
 import { editGrade, validateGrades, type GradeCommand, type Grade } from "./grade";
 import { applyBackground, lookApply, lookSave, type BackgroundStyle, type Look } from "./looks";
@@ -2681,9 +2682,10 @@ export function apply(
       const shared=p.motions.filter(m=>motionSourceKey(m.package)===sourceKey);
       assert(command.duration===undefined || (time(command.duration) && command.duration>0),"Invalid scene length");
       for(const motion of shared) {
+        const held=heldAfter(motion)!==undefined;
         motion.source=command.source; motion.package=copy(command.package);
         if(command.mediaById)motion.media=copy(command.mediaById[motion.id] || []);
-        if(command.duration!==undefined)motion.duration=command.duration;
+        if(command.duration!==undefined)motion.duration=Math.max(command.duration,...(held?p.clips.filter(c=>c.motionId===motion.id).map(c=>command.clipDurations?.[c.id]!==undefined?0:c.in+Math.round(c.duration*(c.speed??1))):[]));
         motion.revision++;
       }
       for(const c of p.clips) if(shared.some(m=>m.id===c.motionId)) delete c.needsSync;
@@ -2801,7 +2803,7 @@ export function apply(
       }
       if (p.zooms?.length) p.zooms.sort((a, b) => a.start - b.start);
       for (const m of command.motions || []) {
-        p.motions.push(copy(m.motion));
+        p.motions.push({ ...copy(m.motion), duration: Math.max(m.duration ?? 0, m.motion.duration) });
         const hasAudio = !!m.motion.media?.some((x) => x.hasAudio && x.volume > 0);
         p.clips.push({
           id: uid(),

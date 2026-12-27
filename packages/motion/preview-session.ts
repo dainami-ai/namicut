@@ -1,4 +1,5 @@
 import type { Motion } from "../project-core/index";
+import { bakedDuration } from "../project-core/scene-length";
 
 export type PreviewState = { clipId?:string; active?:boolean; motion: Motion; time: number; playing: boolean; rate: number; suspended?: boolean;
   /** The graphic enters within about 2 s: run it hidden once so its first real entry is not its first play. */
@@ -25,6 +26,8 @@ type Slot = {
   started: number; loadMs?: number; timer?: ReturnType<typeof setTimeout>; warmed?: boolean;
   /** Speed factor that steers it back to the clock (1 = none), and when follow() last moved it. */
   nudge?: number; movedAt?: number; followedAt?: number;
+  /** Seconds of animation in the source. A graphic held past it stays on its last picture. */
+  end: number;
 };
 /** Steering of a playing graphic, in screen frames of drift: speed it up or slow it down past one frame,
  * jump past three. A graphic seek is cheap (no video decoder), so it does not wait like video does. */
@@ -84,7 +87,8 @@ export class MotionPreviewSession {
     if (this.failedSource === identity(state.motion)) return;
     this.dropPending();
     this.failedSource = undefined;
-    const slot = { motion: state.motion, ready: false, bridge: false, painted: false, started: this.now() } as Slot;
+    const slot = { motion: state.motion, ready: false, bridge: false, painted: false, started: this.now(),
+      end: (bakedDuration(state.motion.source) ?? Infinity) / 1e6 } as Slot;
     this.pending = slot;
     this.report({ kind: this.front ? "updating" : "loading", retained: !!this.front });
     slot.port = this.create(state.motion, event => this.receive(slot, event));
@@ -169,7 +173,8 @@ export class MotionPreviewSession {
       slot.port.post({ kind: "nami:parameters", parameters: v.motion.parameters });
       slot.params = params;
     }
-    if (!v.playing || v.suspended) {
+    // Playing past the end would start the graphic again.
+    if (!v.playing || v.suspended || v.time >= slot.end) {
       slot.nudge = 1;
       slot.port.rate(v.rate);
       slot.port.pause();
@@ -194,6 +199,10 @@ export class MotionPreviewSession {
   follow(time: number, now = this.now()): number | null {
     const v = this.state, slot = this.front;
     if (!v || !slot || !v.playing || v.suspended || v.active === false || !slot.port.sample) return null;
+    if (time >= slot.end) {
+      if (!slot.port.paused) { slot.port.pause(); slot.port.seek(time); slot.movedAt = now; }
+      return null;
+    }
     const sample = slot.port.sample();
     if (slot.port.paused || !sample || now - sample.at > 250) {
       // A delayed pause from hidden warmup can race the first play. If

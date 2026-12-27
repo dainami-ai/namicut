@@ -1,3 +1,4 @@
+import { sectionMove } from "../../../packages/project-core/layout-kinds";
 import { shortcuts } from "./shortcuts";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -304,8 +305,7 @@ function SeamItems({ seam, project, run, runAll }: {
   const cuts = cutsAtSeam(project, seam.at);
   const layout = project.layouts?.find((l) => Math.abs(l.start - seam.at) <= 2);
   const fade = seam.right.transition?.kind === "fade";
-  // A Custom section glides only when asked to.
-  const move = layout && (layout.transitionIn ?? (layout.kind ? "glide" : "cut"));
+  const move = layout && sectionMove(project, layout);
   const now = fade ? "fade" : move === "glide" ? "glide" : "cut";
   const pick = (kind: "cut" | "fade" | "glide") => {
     if (kind === now) return;

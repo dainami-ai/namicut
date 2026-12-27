@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs";
 import type { Project } from "../../packages/project-core/index";
 import type { ExportJob } from "../../packages/export/types";
 import type { AssetRoot } from "../../packages/project-core/asset-roots";
+import type { GuidancePin } from "../../packages/project-core/library-context";
 import type { Approval } from "./agent-pairing";
 import { ToolFailure } from "../../packages/mcp/failures";
 
@@ -22,14 +23,19 @@ export async function sourceFolder(folder: string, workspace: string, profile: s
   return real;
 }
 
-/** `styles` adds the project's own saved copies of its styles, so their sounds and pictures can be imported. */
-export async function inputRoots(directory: string, row: Approval, workspace: string, profile: string, styles = false) {
+/** `style` adds the sounds and pictures its saved copy in this project lists, one file at a time. */
+export async function inputRoots(directory: string, row: Approval, workspace: string, profile: string, style?: GuidancePin) {
   const roots: AssetRoot[] = [];
   const real = await fs.realpath(directory);
-  for (const sub of ["media", "page-files", "exports", ...(styles && row.library ? ["library-pins"] : [])]) {
+  for (const sub of ["media", "page-files", "exports"]) {
     const expected = path.join(real, sub);
     if (await fs.realpath(expected).catch(() => "") === expected)
       roots.push({ id: sub, name: sub, path: expected });
+  }
+  if (style && row.library) for (const f of style.files) {
+    if (!["audio", "image", "video"].includes(f.role)) continue;
+    const id = `${style.path}/${f.path}`, expected = path.join(real, ...id.split("/"));
+    if (await fs.realpath(expected).catch(() => "") === expected) roots.push({ id, name: path.basename(f.path), path: expected, kind: "file" });
   }
   if (row.folder) {
     if (await sourceFolder(row.folder, workspace, profile) !== row.folder) denied();
