@@ -1,3 +1,4 @@
+import "./public-updates.test";
 import "./release-windows.test";
 import "./windows-files.test";
 import "./platform-words.test";
@@ -91,7 +92,7 @@ test("an absolute native export is recorded as a portable path and can be reopen
   }
 });
 
-test("Windows private builds use staged resources and exclude the Mac update feed", () => {
+test("Unsigned Windows builds use staged resources without an update feed", () => {
   const load = createRequire(path.resolve("package.json"));
   const config = load("./scripts/windows-builder.cjs");
   assert.equal(config.publish, null);
@@ -105,7 +106,8 @@ test("Windows private builds use staged resources and exclude the Mac update fee
     { from: "dist/mcp.cjs", to: "mcp.cjs" },
     { from: "dist/cli.cjs", to: "cli.cjs" },
   ]);
-  assert.match(load("./package.json").scripts["pack:windows"], /--publish never$/);
+  assert.match(load("./package.json").scripts["pack:windows"], /npm run package:windows$/);
+  assert.match(load("./package.json").scripts["package:windows"], /--publish never$/);
 });
 
 test("Windows builds are signed only with a complete certificate setup", () => {
@@ -127,7 +129,7 @@ test("Windows builds are signed only with a complete certificate setup", () => {
     assert.equal(plain.publish, null);
     const signed = build(values);
     assert.equal(signed.forceCodeSigning, true);
-    assert.equal(signed.publish[0].provider, "github");
+    assert.deepEqual(signed.publish, load("./package.json").build.publish);
     assert.equal(signed.win.signExecutable, undefined);
     assert.equal(signed.win.azureSignOptions.publisherName, "Publisher");
     assert.throws(() => build({ AZURE_ENDPOINT: values.AZURE_ENDPOINT }), /needs all of/);

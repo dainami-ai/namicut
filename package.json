@@ -23,7 +23,8 @@
     "test:portable": "esbuild tests/portable.test.ts --bundle --platform=node --packages=external --format=esm --outfile=dist/portable.test.mjs && node --test dist/portable.test.mjs",
     "recover:windows": "node scripts/recover-windows.cjs",
     "stage:windows": "node scripts/stage-windows.mjs",
-    "pack:windows": "npm run stage:windows && npm run build && electron-builder --config scripts/windows-builder.cjs --win nsis --x64 --publish never",
+    "pack:windows": "npm run stage:windows && npm run build && npm run package:windows",
+    "package:windows": "electron-builder --config scripts/windows-builder.cjs --win nsis --x64 --publish never",
     "pack": "npm run build:transcription && npm run build:export-browser && npm run build:icons && npm run build:native && npm run build && electron-builder --dir --mac --arm64 --publish never",
     "build:icons": "node scripts/build-icons.mjs",
     "build:transcription": "node scripts/bundle-whisper.mjs",
@@ -115,7 +116,6 @@
         "provider": "github",
         "owner": "dainami-ai",
         "repo": "namicut",
-        "private": true,
         "releaseType": "release"
       }
     ],
