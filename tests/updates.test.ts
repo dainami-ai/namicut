@@ -165,3 +165,16 @@ test("updates: a release without update files reads as nothing to install, not a
     assert.equal(plainNotes("Faster exports.\nClearer messages"), "Faster exports. Clearer messages");
   } finally { updates.stop(); await rm(dir, { recursive: true, force: true }); }
 });
+
+test("updates: unavailable public releases never suggest signing in", async () => {
+  const { dir, updates, updater } = await setup({ feed: { provider: "github", owner: "o", repo: "r" }, token: null });
+  try {
+    for (const status of [401, 403, 404]) {
+      updater.checkForUpdates = async () => { throw new Error(`HttpError: ${status} https://github.com/o/r/releases.atom`); };
+      const view = await updates.check();
+      assert.equal(view.phase, "error");
+      assert.doesNotMatch(view.message!, /login|sign in|gh auth|https:/i);
+    }
+    assert.match(plainError(new Error("GitHub 401"), [TOKEN]), /gh auth login/);
+  } finally { updates.stop(); await rm(dir, { recursive: true, force: true }); }
+});

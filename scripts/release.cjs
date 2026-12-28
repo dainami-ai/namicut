@@ -4,11 +4,13 @@
 // Mac and Windows go out together. The Windows files come from the signed build GitHub made and tested from this
 // same commit. Add --mac-only to leave Windows out; Windows apps then simply find no update in that release.
 // Release notes come from the matching CHANGELOG.md entry: the GitHub release body and title, and the short
-// notes NamiCut shows in Settings → Version (written into latest-mac.yml and latest.yml, which the private feed reads).
+// notes NamiCut shows in Settings → Version (written into latest-mac.yml and latest.yml).
 // Never overwrites existing assets and never creates pre-releases (the app only installs full releases).
 const { execFileSync, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
+const os = require("node:os");
+const { cleanRevision, checkMacBuild, checkFeed, checkBundle, checkAsset } = require("./release-assets.cjs");
 const { windowsFiles } = require("./release-windows.cjs");
 
 const root = path.join(__dirname, "..");
@@ -26,18 +28,17 @@ function fail(message) {
 const run = (cmd, list, options = {}) => spawnSync(cmd, list, { encoding: "utf8", ...options });
 
 if (unknown.length) fail(`unknown option ${unknown.join(" ")}.`);
-if (!feed) fail("package.json build.publish has no GitHub feed.");
+try { checkFeed(feed); } catch (error) { fail(error.message); }
 const repo = `${feed.owner}/${feed.repo}`;
 const version = pkg.version;
+if (!/^\d+\.\d+\.\d+$/.test(version) || version === "99.0.0") fail("expected a stable release version, never the test build.");
 const tag = `v${version}`;
 const release = path.join(root, "release");
 const zip = `NamiCut-${version}-arm64-mac.zip`;
 const files = [zip, `${zip}.blockmap`, "latest-mac.yml"].map((name) => path.join(release, name));
 
 for (const file of files) if (!fs.existsSync(file)) fail(`missing ${path.relative(root, file)}. Run npm run pack:signed -- --notarize first.`);
-const yml = fs.readFileSync(path.join(release, "latest-mac.yml"), "utf8");
-if (!new RegExp(`^version: ${version.replace(/\./g, "\\.")}$`, "m").test(yml)) fail(`latest-mac.yml is not for version ${version}. Pack again.`);
-if (!yml.includes(`url: ${zip}`)) fail(`latest-mac.yml does not point at ${zip}. Pack again.`);
+try { checkAsset(files[2], files[0], version); } catch (error) { fail(error.message); }
 
 // "## <version> — <date> — <title>" then the body up to the next entry; the self-link line is not part of the notes.
 const changelog = fs.existsSync(path.join(root, "CHANGELOG.md")) ? fs.readFileSync(path.join(root, "CHANGELOG.md"), "utf8") : "";
@@ -47,25 +48,48 @@ const title = entry.split("\n")[0].split(" — ").slice(2).join(" — ").trim();
 const body = entry.split("\n").slice(1).filter((l) => !/^\[Full release on GitHub\]/.test(l.trim())).join("\n").trim();
 if (!title || !body) fail(`the CHANGELOG.md entry for ${version} needs a title and a list of changes.`);
 
-// The app swaps itself only for a build signed like it; Gatekeeper also wants it notarized.
-const app = path.join(release, "mac-arm64", "NamiCut.app");
-const plist = path.join(app, "Contents", "Info.plist");
-if (!fs.existsSync(plist)) fail("release/mac-arm64/NamiCut.app is missing. Pack again.");
-const built = execFileSync("/usr/bin/defaults", ["read", plist, "CFBundleShortVersionString"], { encoding: "utf8" }).trim();
-if (built !== version) fail(`the packed app is ${built}, package.json says ${version}.`);
-if (run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]).status !== 0) fail("the packed app's signature does not verify.");
-if (run("/usr/bin/xcrun", ["stapler", "validate", app]).status !== 0) fail("the packed app is not notarized (no stapled ticket). Use npm run pack:signed -- --notarize.");
+// Check the app inside the actual download. A valid app beside an old ZIP is insufficient.
+function verifyMacArchive(head) {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "namicut-release-"));
+  try {
+    execFileSync("/usr/bin/ditto", ["-x", "-k", files[0], scratch]);
+    const app = path.join(scratch, "NamiCut.app");
+    const plist = path.join(app, "Contents", "Info.plist");
+    checkMacBuild(key => {
+      const value = run("/usr/bin/defaults", ["read", plist, key]);
+      return value.status === 0 ? value.stdout.trim() : null;
+    }, version, head);
+    if (run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]).status !== 0) throw Error("the archived app's signature does not verify.");
+    const identity = run("/usr/bin/codesign", ["-dv", "--verbose=2", app]);
+    if (identity.status !== 0 || !/^Identifier=ai\.nami\.editor$/m.test(identity.stderr) ||
+        !/^TeamIdentifier=ZACFGA7QG6$/m.test(identity.stderr) || !/^Authority=Developer ID Application:/m.test(identity.stderr) ||
+        !identity.stderr.includes("(runtime)")) throw Error("unexpected Mac app identity, signing team or hardened runtime.");
+    if (run("/usr/bin/xcrun", ["stapler", "validate", app]).status !== 0) throw Error("the archived app has no valid notarization ticket.");
+    checkBundle(path.join(app, "Contents", "Resources", "app-update.yml"));
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+let head;
+try {
+  head = cleanRevision();
+  verifyMacArchive(head);
+} catch (error) { fail(error.message); }
 
-const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
-if (execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }).trim()) fail("the checkout has uncommitted changes.");
-if (run("gh", ["auth", "status"]).status !== 0) fail("the GitHub CLI is not signed in (gh auth login).");
-const existing = run("gh", ["release", "view", tag, "--repo", repo, "--json", "assets,isDraft,isPrerelease"]);
-const assets = existing.status === 0 ? JSON.parse(existing.stdout).assets.map((a) => a.name) : [];
-const refuseClash = () => {
-  const clash = files.map((f) => path.basename(f)).filter((name) => assets.includes(name));
-  if (clash.length) fail(`${tag} already has ${clash.join(", ")}. Versions are never re-used; bump the version instead.`);
-};
-refuseClash();
+// Publisher authentication and repository visibility are independent of app authentication.
+function api(endpoint) {
+  const result = run("gh", ["api", endpoint]);
+  if (result.status !== 0) fail(`cannot verify ${endpoint} with the GitHub CLI.`);
+  return JSON.parse(result.stdout);
+}
+if (api("user").id !== 167511299) fail("release requires the owner’s GitHub CLI session.");
+const target = api(`repos/${repo}`);
+if (target.id !== 1488683800 || target.full_name !== repo || !["private", "public"].includes(target.visibility))
+  fail("unexpected GitHub repository or visibility.");
+if (api(`repos/${repo}/branches/main`).commit.sha !== head) fail("release requires the current main commit.");
+if (api(`repos/${repo}/git/matching-refs/tags/${tag}`).some(ref => ref.ref === `refs/tags/${tag}`))
+  fail(`${tag} already exists. Versions are never re-used.`);
+if (run("gh", ["release", "view", tag, "--repo", repo]).status === 0) fail(`${tag} already has a release or draft.`);
 const windowsDir = path.join(release, "windows-signed");
 let windows = null;
 if (!macOnly) try {
@@ -75,10 +99,11 @@ if (!macOnly) try {
 } catch (error) {
   fail(`${error.message}. To release only the Mac app, add --mac-only.`);
 }
-refuseClash();
-
-console.log(`Repository: ${repo}${feed.private ? " (private)" : ""}`);
-console.log(`Release:    ${tag} ${existing.status === 0 ? "(exists, assets will be added)" : `(new, tag on ${head.slice(0, 7)})`}`);
+console.log(`Repository: ${repo} (${target.visibility})`);
+console.log(target.visibility === "private"
+  ? "Anonymous updates are unavailable until the repository and this full release are public."
+  : "Public updates use GitHub without a login.");
+console.log(`Release:    ${tag} (new, tag on ${head.slice(0, 7)})`);
 console.log(`Title:      NamiCut ${version} — ${title}`);
 console.log(`Files:      ${files.map((f) => path.basename(f)).join(", ")}`);
 console.log(`Windows:    ${windows ? `signed build ${windows.run}, tested from this commit` : "not included (--mac-only)"}`);
@@ -94,9 +119,6 @@ for (const file of files.filter((f) => f.endsWith(".yml"))) {
     fs.writeFileSync(file, feedFile.trimEnd() + "\nreleaseNotes: |\n" + body.split("\n").map((l) => "  " + l).join("\n") + "\n");
 }
 const notes = ["--notes", body];
-const result =
-  existing.status === 0
-    ? run("gh", ["release", "upload", tag, ...files, "--repo", repo], { stdio: "inherit" })
-    : run("gh", ["release", "create", tag, ...files, "--repo", repo, "--title", `NamiCut ${version} — ${title}`, "--target", head, ...notes], { stdio: "inherit" });
+const result = run("gh", ["release", "create", tag, ...files, "--repo", repo, "--title", `NamiCut ${version} — ${title}`, "--target", head, ...notes], { stdio: "inherit" });
 if (result.status !== 0) fail("gh could not upload the release.");
-console.log(`Published ${tag} to ${repo}. NamiCut apps will find it on their next check.`);
+console.log(`Published ${tag} to ${repo} (${target.visibility}). Verify both included feeds before announcing availability.`);

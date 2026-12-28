@@ -20,11 +20,12 @@ jobs:
   portable:
     # Match the trusted owner and same-repository policy used for desktop review.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.draft == false &&
+      github.repository == 'dainami-ai/namicut' && github.repository_id == '1488683800' &&
+      github.actor_id == '167511299' && github.triggering_actor == github.actor &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.draft == false &&
        github.event.pull_request.head.repo.id == github.event.repository.id &&
-       github.event.pull_request.user.id == 167511299 &&
-       github.actor_id == '167511299')
+       github.event.pull_request.user.id == 167511299))
     strategy:
       fail-fast: false
       matrix:

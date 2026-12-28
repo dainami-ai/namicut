@@ -23,6 +23,8 @@ NamiCut is a local screen recorder and video editor for macOS and Windows, built
 
 ## Download
 
+[Updating from a private build or a GitHub login prompt](docs/updates.md#moving-from-a-private-build)
+
 - **macOS (Apple Silicon, macOS 15+):** [Get the latest release](https://github.com/dainami-ai/namicut/releases/latest) · updates itself in-app.
 - **Windows (x64, Windows 10/11):** [Check Windows installer & early access](https://namicut.tech/download) · cross-platform builds track the same releases.
 
