@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import { managedParents } from "./folder-names";
+import { readTrashed } from "./project-trash";
 import path from "node:path";
 import { atomic, confined, projectRelative } from "./store";
 export type Locations = Record<string, string>;
@@ -87,6 +88,22 @@ export async function discoverLocations(root: string, cache?: LocationCache, lis
       candidates.set(id, group);
     }
   }
+  // System Trash can release a name for immediate reuse. Its old registry
+  // entry is for recovery only, and must never claim the replacement folder.
+  const occupants = new Map<string,string>();
+  const key = (relative:string) => relative.normalize().toLowerCase();
+  for (const [id, group] of candidates)
+    for (const relative of group) occupants.set(key(relative),id);
+  let trashed: Record<string,string> | undefined;
+  const reused = new Set<string>();
+  for (const [id, old] of Object.entries(locations)) {
+    const occupant = occupants.get(key(old));
+    if (!occupant || occupant === id) continue;
+    trashed ??= await readTrashed(root);
+    if (trashed[id] !== old) continue;
+    if (!candidates.has(id)) delete locations[id];
+    else reused.add(id);
+  }
   for (const [id, group] of candidates) {
     const old = Object.hasOwn(locations, id) ? locations[id] : undefined;
     const next = group[0];
@@ -101,7 +118,7 @@ export async function discoverLocations(root: string, cache?: LocationCache, lis
         const prior = await fs.lstat(path.join(root,old)).catch(e => e.code === "ENOENT" ? null : undefined);
         const sameCase = old.normalize().toLowerCase() === next.normalize().toLowerCase();
         const current = prior && sameCase ? await fs.lstat(path.join(root,next)) : undefined;
-        if (prior === null || (prior?.ino && current?.ino === prior.ino && current.dev === prior.dev)) {
+        if (prior === null || reused.has(id) || (prior?.ino && current?.ino === prior.ino && current.dev === prior.dev)) {
           scan.moves?.set(id,old);
           locations[id] = next;
           continue;

@@ -216,3 +216,32 @@ test("a renamed hidden folder stays hidden and requires restore before it reconn
   await changeBin(root,id,locations,true,moves.get(id));
   assert.equal((await editor.open(id)).name,"Hidden renamed");
 });
+
+test("reusing a trashed name keeps the old project hidden and the replacement editable",async t=>{
+  const {root,editor}=await setup(t);
+  const prior=await editor.create("Review");
+  const dir=editor.directory, trash=path.join(root,"system-trash");
+  await moveToSystemTrash(root,prior.id,dir,folder=>fs.rename(folder,trash));
+  editor.forget(prior.id);
+  const replacement=await editor.create("Review");
+  assert.equal(editor.directory,dir);
+  assert.deepEqual((await editor.list()).map(p=>p.id),[replacement.id]);
+  await editor.commit({type:"rename",name:"Final review"},replacement.revision);
+  await fs.rename(trash,dir);
+  assert.equal((await editor.open(prior.id)).name,"Review");
+  assert.equal((await editor.list()).length,2);
+});
+
+test("a restored project with a numbered folder can coexist with its replacement",async t=>{
+  const {root,editor}=await setup(t);
+  const prior=await editor.create("Demo");
+  const dir=editor.directory, trash=path.join(root,"system-trash");
+  await moveToSystemTrash(root,prior.id,dir,folder=>fs.rename(folder,trash));
+  editor.forget(prior.id);
+  const current=await editor.create("Demo");
+  await fs.rename(trash,dir+" (2)");
+  const rows=await editor.list();
+  assert.equal(rows.find(p=>p.id===prior.id)?.name,"Demo (2)");
+  assert.equal((await editor.open(prior.id)).name,"Demo (2)");
+  assert.equal((await editor.open(current.id)).name,"Demo");
+});
