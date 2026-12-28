@@ -341,15 +341,18 @@ test("interrupted redo recovers once, without acknowledging uncommitted or misma
     const first = (await store.create("First"))!;
     const next = await store.commit({ type: "rename", name: "Second" }, first.revision);
     const undone = await store.history("undo", next.revision);
-    const log = changeLogFile(store.directory);
-    const pending = path.join(path.dirname(log), "pending-change.json");
-    const manifest = path.join(store.directory, "project.nami.json");
+    const beforeRedo = changeLogFile(store.directory);
     // Fail after the manifest rename, before updating the history.
-    await fs.rename(log, log + ".old");
-    await fs.mkdir(log);
+    await fs.rename(beforeRedo, beforeRedo + ".old");
+    await fs.mkdir(beforeRedo);
     const redo = await store.history("redo", undone.revision);
     assert.equal(warnings, 1);
     await assert.rejects(store.history("undo", redo.revision), /pending history/);
+    // Redo renamed the project directory along with the video.
+    assert.equal(path.basename(store.directory), "Second");
+    const log = changeLogFile(store.directory);
+    const pending = path.join(path.dirname(log), "pending-change.json");
+    const manifest = path.join(store.directory, "project.nami.json");
     await fs.rmdir(log);
     await fs.rename(log + ".old", log);
     const saved = await fs.readFile(pending);

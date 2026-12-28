@@ -13,10 +13,10 @@ import { approvedFile, assetRoots } from "./asset-roots";
 import { readMaterials } from "./materials";
 import { dedupeAssets, repointAssets } from "./dedupe-assets";
 import { readDelivery } from "./delivery";
-import { type LocationCache, readProjectBatches, discoverLocations, readLocations, registerLocation } from "./project-locations";
+import { type LocationCache, readProjectBatches, discoverLocations, readLocations, registerLocation, saveLocation, updateRegistry } from "./project-locations";
 import { readDraft } from "./project-home";
 import { workspaceParent } from "./workspace-root";
-import { isEmptyDraft, readTrashed, readBin } from "./project-trash";
+import { isEmptyDraft, readTrashed, readBin, trashableFolder } from "./project-trash";
 import { shortStep, undoStep, type UndoStep } from "./undo-steps";
 import { readPosts } from "./project-home";
 import { deriveStage, shownStage } from "./home-types";
@@ -40,11 +40,8 @@ import {
   upgradeProject,
   migrateLaneRoles,
 } from "./index";
+import { managed, pendingFolder, reserveFolder, folderLabel } from "./folder-names";
 type ReserveProject = (id: string, digest: string) => Promise<void>;
-function newProjectDirectory(root: string, name: string, id: string) {
-  const slug = name.normalize("NFKD").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "video";
-  return path.join(root, "NamiCut Projects", `${slug}--${id.slice(0, 8)}`);
-}
 const fingerprint = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
 export async function atomic(file: string, data: unknown, beforeReplace?: () => void) {
@@ -313,7 +310,7 @@ export class ProjectSession {
   private tail: Promise<unknown> = Promise.resolve();
   constructor(
     private readonly workspace: Workspace,
-    readonly directory: string,
+    public directory: string,
     public project: Project,
   ) {}
   get id() {
@@ -348,6 +345,44 @@ export class ProjectSession {
   private async save(next: Project, change: SessionChange, placement?: PartsFile) {
     if (this.unresolved) throw new Error("Reopen NamiCut to recover pending history before editing.");
     checkOperation();
+    const root = this.workspace.root, from = this.directory;
+    // Losing the directory must not recreate a second project at its stale path.
+    await fs.access(path.join(from,"project.nami.json"));
+    if (next.name === this.project.name || !managed(root,from))
+      return this.writeChange(next,change,placement);
+    return this.workspace.exclusive(async () => {
+      if (this.workspace.root !== root || this.workspace.sessions.get(this.id) !== this)
+        throw Error("Reopen the project before renaming it.");
+      const locations = await discoverLocations(root,undefined,undefined,{target:this.id});
+      await trashableFolder(root,from,this.id,locations);
+      const disk = JSON.parse(await fs.readFile(path.join(from,"project.nami.json"),"utf8"));
+      if (disk.revision !== this.project.revision || (await readBin(root)).some(r=>r.id===this.id))
+        throw Error("Project changed. Reopen it before renaming.");
+      checkOperation();
+      const to = await reserveFolder(root,next.name,from);
+      // Reflect the numbered name in Home too. Keep punctuation which the OS cannot represent.
+      const label=folderLabel(next.name), chosen=path.basename(to);
+      if (chosen!==label) next.name+=chosen.slice(label.length);
+      this.directory = to;
+      try {
+        await this.writeChange(next,change,placement);
+      } catch (error) {
+        if (to !== from) {
+          if (from.normalize().toLowerCase() === to.normalize().toLowerCase())
+            await moveFile(to,from);
+          else await publishNewDirectory(to,from);
+          this.directory = from;
+        }
+        throw error;
+      }
+      // A moved folder and its saved document are authoritative. Discovery retries
+      // the index update after an interruption, without repeating the move.
+      await saveLocation(root,this.id,projectRelative(root,to)).catch(e=>console.warn("Folder refresh pending",e));
+      this.workspace.locations.clear();
+      return change;
+    });
+  }
+  private async writeChange(next: Project, change: SessionChange, placement?: PartsFile) {
     prepareReceipt(this.project, next, change);
     const history = this.workspace.history;
     if (!history) {
@@ -791,6 +826,14 @@ function receipt(session: ProjectSession, change: SessionChange) {
 /** Workspace-wide state shared by the displayed store and every project-bound view. */
 class Workspace {
   locations: LocationCache = new Map();
+  // Discovery can run on Home and in the thumbnail protocol at the same time.
+  // Opening already holds the workspace queue, so a scan cannot acquire it again.
+  private reconnecting: Promise<unknown> = Promise.resolve();
+  reconnectQueue(fn: () => Promise<void>) {
+    const work = this.reconnecting.then(fn);
+    this.reconnecting = work.catch(() => {});
+    return work;
+  }
   scanning?: { root: string; done: ReturnType<typeof discoverLocations> };
   history?: PendingHistory;
   historyWarning: (error: unknown) => void = console.error;
@@ -918,7 +961,8 @@ export class ProjectStore {
     await this.ws.exclusive(async () => {
       const root = this.ws.root;
       if (!root || !/^[a-f0-9-]{36}$/.test(id)) throw new Error("Invalid reservation");
-      const d = newProjectDirectory(root, name, id);
+      const d = await pendingFolder(root,id);
+      if (!d) return;
       const stage = path.join(d, ".pending-" + id);
       const info = await fs.lstat(stage).catch((e: NodeJS.ErrnoException) => {
         if (e.code !== "ENOENT") throw e;
@@ -977,11 +1021,47 @@ export class ProjectStore {
       return options.deferListing ? [] : this.list();
     });
   }
+  /** Reconnect an external rename only after checking both folders on a fresh scan.
+   * Never rewrite an arbitrary legacy path, copied ID or an offline workspace. */
+  private async reconnect(root:string, id:string, relative:string) {
+    return this.ws.reconnectQueue(async () => this.adoptFolder(root,id,relative));
+  }
+  private async adoptFolder(root:string, id:string, relative:string) {
+    if (this.ws.root !== root || !managed(root,path.join(root,relative))) throw Error("Check the project location.");
+    const dir=path.join(root,relative);
+    const fresh=new Map<string,string>();
+    const locations=await discoverLocations(root,undefined,undefined,{target:id,moves:fresh});
+    if (locations[id]!==relative) throw Error("Project moved again. Refresh and retry.");
+    if (!fresh.has(id)) return;
+    if ((await readBin(root)).some(row=>row.id===id)) throw Error("Restore the project first.");
+    if (await confined(root,dir)!==dir) throw Error("Check the project folder.");
+    const file=path.join(dir,"project.nami.json");
+    if (await confined(dir,file)!==file) throw Error("Check the project file.");
+    const p = JSON.parse(await fs.readFile(file,"utf8"));
+    validate(p);
+    const session=this.ws.sessions.get(id);
+    if (p.id!==id || (session && (!session.idle || session.project.revision!==p.revision)))
+      throw Error("Project changed. Finish saving and refresh.");
+    const name=path.basename(dir).normalize("NFC");
+    const updated=p.name===name ? p : apply(p,{type:"rename",name},p.revision);
+    if (root!==this.ws.root) throw Error("Workspace changed. Refresh and retry.");
+    if (this.ws.history) await recoverChange(dir,p);
+    if (updated!==p) await saveDocument(file,updated);
+    await updateRegistry(root,id,relative,fresh.get(id));
+    if (session) {
+      session.directory=dir;
+      session.project=updated;
+      // Keep timeline history, but do not bring a stale folder name back on undo.
+      for(const entry of [...session.past,...session.future]) if(entry.name===p.name)entry.name=updated.name;
+      this.ws.changed(session);
+    }
+  }
   async list() {
     const root = this.ws.root;
     if (!root) return [];
     const listing = new Map<string, unknown>();
-    const scan = this.ws.scanning = { root, done: discoverLocations(root, this.ws.locations, listing) };
+    const moves=new Map<string,string>(), conflicts=new Set<string>();
+    const scan = this.ws.scanning = { root, done: discoverLocations(root, this.ws.locations, listing, {moves,conflicts}) };
     const [locations, trashed, dismissed, bin] = await Promise.all([
       scan.done.finally(() => { if (this.ws.scanning === scan) this.ws.scanning = undefined; }),
       readTrashed(root),
@@ -990,6 +1070,14 @@ export class ProjectStore {
     ]);
     const hidden = new Set(bin.map(item=>item.id));
     const entries = Object.entries(locations).filter(([id])=>!hidden.has(id));
+    const errors=new Map<string,unknown>();
+    for (const [id] of moves) {
+      if (hidden.has(id)) continue;
+      try {
+        await this.reconnect(root,id,locations[id]);
+        listing.delete(path.join(root,locations[id],"project.nami.json"));
+      } catch(error) { errors.set(id,error); }
+    }
     const rows = await readProjectBatches(entries, async ([id, relative]) => {
       // A project moved to the Trash stays hidden until its folder is put back.
       if (trashed[id] !== undefined) {
@@ -1001,6 +1089,8 @@ export class ProjectStore {
       }
       let directoryFound = false;
       try {
+        if (conflicts.has(id)) throw Error("Duplicate project ID. Move the extra copy out of the projects folder.");
+        if (errors.has(id)) throw errors.get(id);
         const dir = await confined(root, path.join(root, relative));
         directoryFound = true;
         const file = await confined(dir, path.join(dir, "project.nami.json"));
@@ -1103,7 +1193,9 @@ export class ProjectStore {
     // Wait only for discovery, then recheck the folders and stamps for moves and duplicates.
     const { root, scanning } = this.ws;
     if (scanning?.root === root) await scanning.done;
-    const locations = await discoverLocations(root, this.ws.locations);
+    const moves=new Map<string,string>();
+    const locations = await discoverLocations(root, this.ws.locations,undefined,{target:id,moves});
+    if (moves.has(id)) await this.reconnect(root,id,locations[id]);
     if (root !== this.ws.root) throw new Error("The workspace has changed");
     if (!Object.hasOwn(locations,id) || (await readBin(root)).some(item=>item.id===id)) throw new Error("Project not found");
     return confined(root, path.join(root, locations[id]));
@@ -1127,8 +1219,9 @@ export class ProjectStore {
       const p = createProject(name);
       // New projects use computed layouts (Screen + camera by default).
       p.layoutStyle = { auto: true };
-      const d = newProjectDirectory(root, name, p.id);
-      await fs.mkdir(d); // Never merge into an existing folder.
+      const d = await reserveFolder(root,name);
+      const label=folderLabel(name), chosen=path.basename(d);
+      if (chosen!==label && name!=="Untitled video") p.name+=chosen.slice(label.length);
       await confined(root, d);
       await fs.mkdir(path.join(d, "media"), { recursive: true });
       await fs.mkdir(path.join(d, "motion"), { recursive: true });

@@ -1,4 +1,5 @@
 import { promises as fs } from "node:fs";
+import { managedParents } from "./folder-names";
 import path from "node:path";
 import { atomic, confined, projectRelative } from "./store";
 export type Locations = Record<string, string>;
@@ -43,10 +44,12 @@ export async function readProjectBatches<T, R>(items: T[], read: (item: T) => Pr
 // Retain only identity between scans. Always enumerate both folders and check
 // file identity so external moves, replacements and duplicate IDs stay visible.
 export type LocationCache = Map<string, { stamp: string; id: string; until: number }>;
-export async function discoverLocations(root: string, cache?: LocationCache, listing?: Map<string, unknown>) {
+export async function discoverLocations(root: string, cache?: LocationCache, listing?: Map<string, unknown>,
+  scan: { moves?: Map<string,string>; conflicts?: Set<string>; target?: string } = {}) {
+  const candidates = new Map<string,string[]>();
   const locations = await readLocations(root);
   // Discover old projects in place; only create the new branded default folder.
-  for (const folder of ["NamiCut Projects", "Nami Editor Projects"]) {
+  for (const folder of managedParents) {
     const base = path.join(root, folder);
     if (folder === "NamiCut Projects") await fs.mkdir(base).catch((e:any)=>{if(e.code!=="EEXIST") throw e;});
     else {
@@ -79,10 +82,36 @@ export async function discoverLocations(root: string, cache?: LocationCache, lis
     for (const item of found) {
       if (!item) continue;
       const { id, relative } = item;
-      if (locations[id] && locations[id] !== relative)
-        throw new Error(`Duplicate project ID: ${id}. Import a duplicate explicitly.`);
-      locations[id] = relative;
+      const group = candidates.get(id) ?? [];
+      group.push(relative);
+      candidates.set(id, group);
     }
+  }
+  for (const [id, group] of candidates) {
+    const old = Object.hasOwn(locations, id) ? locations[id] : undefined;
+    const next = group[0];
+    if (group.length === 1) {
+      if (!old || old === next) {
+        locations[id] = next;
+        continue;
+      }
+      // Only a unique sibling with the same identity can replace a missing path.
+      // Offline drives, unreadable folders and real copies need a decision.
+      if (path.posix.dirname(old) === path.posix.dirname(next)) {
+        const prior = await fs.lstat(path.join(root,old)).catch(e => e.code === "ENOENT" ? null : undefined);
+        const sameCase = old.normalize().toLowerCase() === next.normalize().toLowerCase();
+        const current = prior && sameCase ? await fs.lstat(path.join(root,next)) : undefined;
+        if (prior === null || (prior?.ino && current?.ino === prior.ino && current.dev === prior.dev)) {
+          scan.moves?.set(id,old);
+          locations[id] = next;
+          continue;
+        }
+      }
+    }
+    if (scan.target === id || (!scan.conflicts && !scan.target))
+      throw new Error("Duplicate project ID: " + id + ". Move the extra copy outside the projects folder.");
+    scan.conflicts?.add(id);
+    if (!old) locations[id] = next;
   }
   return locations;
 }
@@ -93,7 +122,7 @@ export async function registerLocation(
   relocateMissing = false,
 ) {
   const dir = await confined(root, directory);
-  const locations = await discoverLocations(root);
+  const locations = await discoverLocations(root,undefined,undefined,{target:id});
   const relative = projectRelative(root, dir);
   if (locations[id] && locations[id] !== relative) {
     if (!relocateMissing)
@@ -107,7 +136,29 @@ export async function registerLocation(
       if (e.code !== "ENOENT") throw e;
     }
   }
-  locations[id] = relative;
+  await saveLocation(root,id,relative);
+}
+
+// Never persist an unrelated scan result, especially while another project is moving.
+export async function saveLocation(root:string,id:string,relative:string) {
+  return updateRegistry(root,id,relative);
+}
+
+const registryWrites=new Map<string,Promise<void>>();
+export async function updateRegistry(root:string,id:string,relative:string | null,previous?:string) {
+  const work=(registryWrites.get(root) ?? Promise.resolve()).then(async()=>{
+    const locations=await readLocations(root);
+    if (previous && locations[id]!==previous) throw Error("Project folder changed. Refresh the workspace.");
+    if(relative===null) delete locations[id];
+    else locations[id]=relative;
+    await writeRegistry(root,locations);
+  });
+  const tail=work.catch(()=>{});
+  registryWrites.set(root,tail);
+  try { await work; }
+  finally { if(registryWrites.get(root)===tail)registryWrites.delete(root); }
+}
+async function writeRegistry(root:string,locations:Locations) {
   const parent = path.join(root, ".nami-editor");
   await confined(root, parent);
   const target = path.join(parent, "projects.json");

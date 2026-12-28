@@ -1,5 +1,4 @@
-import { Dialog } from "./layer";
-import { useDialogFocus } from "./dialog-focus";
+import { WorkspaceBin } from "./workspace-bin";
 import React, { useRef, useState } from "react";
 import { WORK_STAGES, type WorkStage } from "../../../packages/project-core/home-types";
 import type { PageApp } from "../../../packages/project-core/page";
@@ -70,10 +69,6 @@ export function WorkspaceHome({
   folder: { id: string; name: string; projectIds: string[] } | null;
   clearFolder: () => void;
 }) {
-  const [bin,setBin] = useState<{id:string;name:string}[] | null>(null);
-  const binRoot = useRef<HTMLDivElement>(null);
-  useDialogFocus(binRoot,!!bin);
-  const showBin = async () => setBin(await send("workspaceBin"));
   const [menu, setMenu] = useState<{ project: ProjectRow; anchor: MenuAnchor } | null>(null);
   const [view, setView] = useHomeView();
   const [sort, setSort] = useState("recent"),
@@ -104,6 +99,15 @@ export function WorkspaceHome({
     clearTimeout(opening.current);
     setName(p.name);
     setEditing(p.id);
+  };
+  const saveRename = async (p:ProjectRow) => {
+    if(pending.current.has(p.id)) return;
+    const next=name.trim();
+    if (!next || next===p.name) { setEditing(""); return; }
+    pending.current.add(p.id);
+    try {
+      if (await rename(p.id,next)) setEditing(current=>current===p.id?"":current);
+    } finally {pending.current.delete(p.id)}
   };
   async function changeDismissal(project: ProjectRow, undo = false) {
     if (pending.current.has(project.id)) return;
@@ -164,20 +168,7 @@ export function WorkspaceHome({
           ) : stage === "Archived" ? "Archived" : "Projects"}
           <span className="count-pill">{rows.length}</span>
         </h2>
-        <button className="home-bin" onClick={showBin}><ActionIcon name="trash"/>Bin</button>
-        {bin && <Dialog label="NamiCut Bin" className="modal trash-dialog" onClose={()=>setBin(null)}>
-          <div ref={binRoot}>
-            <h2>NamiCut Bin</h2>
-            {bin.length===0 ? <p>Bin is empty</p> : <p>Project files stay on this drive and still use storage.</p>}
-            <div className="home-bin-list">{bin.map(item=><div key={item.id}>
-              <span>{item.name}</span>
-              <button className="home-bin" disabled={busy} onClick={async()=>{
-                if(await send("restoreProject",{workspace,id:item.id})) { await showBin(); await send("projects"); }
-              }}>Restore</button>
-            </div>)}</div>
-            <div className="trash-actions"><button onClick={()=>setBin(null)}>Close</button></div>
-          </div>
-        </Dialog>}
+        <WorkspaceBin key={workspace} workspace={workspace} projects={projects} busy={busy} send={send}/>
         {!board && <HomePick
           label="Filter stage"
           value={stage}
@@ -244,13 +235,12 @@ export function WorkspaceHome({
                     maxLength={120}
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    onBlur={() => setEditing("")}
+                    onBlur={() => void saveRename(p)}
                     onFocus={(e) => e.target.select()}
-                    onKeyDown={async (e) => {
+                    onKeyDown={(e) => {
+                      if(e.nativeEvent.isComposing)return;
                       if (e.key === "Escape") setEditing("");
-                      if (e.key === "Enter" && name.trim()) {
-                        if (await rename(p.id, name.trim())) setEditing("");
-                      }
+                      if (e.key === "Enter") void saveRename(p);
                     }}
                   />
                 ) : (

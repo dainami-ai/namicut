@@ -1,6 +1,7 @@
 import { inside as within } from "./files";
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { readLocations, saveLocation } from "./project-locations";
 import { atomic, confined } from "./store";
 import type { Project } from "./index";
 import { readPage } from "./project-home";
@@ -102,7 +103,9 @@ export async function trashableFolder(
   const others = Object.entries(locations).filter(([other]) => other !== id);
   if (others.some(([, rel]) => inside(path.join(realRoot, rel), real)))
     throw new Error("That folder holds other projects");
-  const p = JSON.parse(await fs.readFile(path.join(real, "project.nami.json"), "utf8"));
+  const file=path.join(real,"project.nami.json");
+  if (await confined(real,file)!==file) throw Error("Check the project document.");
+  const p = JSON.parse(await fs.readFile(file, "utf8"));
   if (p.id !== id) throw new Error("That folder is not this project's folder");
   return real;
 }
@@ -143,7 +146,7 @@ export async function readBin(root:string): Promise<BinItem[]> {
     throw e;
   }
 }
-export async function changeBin(root:string,id:string,locations:Record<string,string>,restore:boolean) {
+export async function changeBin(root:string,id:string,locations:Record<string,string>,restore:boolean, movedFrom?:string) {
   const rows=await readBin(root);
   const old=rows.find(item=>item.id===id);
   if (!!old !== restore || !Object.hasOwn(locations,id)) throw Error("The project list changed. Refresh and retry.");
@@ -151,8 +154,9 @@ export async function changeBin(root:string,id:string,locations:Record<string,st
   const dir=await trashableFolder(root,path.join(root,relative),id,locations);
   const p=JSON.parse(await fs.readFile(await confined(dir,path.join(dir,"project.nami.json")),"utf8"));
   if (p.id!==id || typeof p.name!=="string" || !Number.isSafeInteger(p.revision) ||
-      (old && (old.relative!==relative || old.revision!==p.revision)))
+      (old && ((old.relative!==relative && old.relative!==movedFrom) || old.revision!==p.revision)))
     throw Error("The project changed. Check the original before restoring.");
+  if (!restore && !(await readLocations(root))[id]) await saveLocation(root,id,relative);
   const next=restore ? rows.filter(row=>row.id!==id) :
     [...rows,{id,name:p.name,relative,revision:p.revision,removedAt:new Date().toISOString()}];
   await confined(root,path.dirname(binFile(root)));

@@ -108,3 +108,111 @@ test("projects copied without a workspace marker cannot become nested workspaces
     }
   }
 });
+
+import { binDetails, purgeBinProject } from "../packages/project-core/bin-files";
+import { readLocations } from "../packages/project-core/project-locations";
+import { folderLabel } from "../packages/project-core/folder-names";
+
+test("plain project folders, collision, rename, undo and reopen retain original media", async t=>{
+  const {root,editor}=await setup(t);
+  editor.enableHistory(()=>assert.fail("history"));
+  const first=await editor.create("My video");
+  const firstDir=editor.directory;
+  assert.equal(path.basename(firstDir),"My video");
+  const second=await editor.create("My video");
+  assert.equal(path.basename(editor.directory),"My video (2)");
+  await fs.writeFile(path.join(editor.directory,"media","take"),"source");
+  await editor.commit({type:"rename",name:"Demo 作品"},second.revision);
+  assert.equal(path.basename(editor.directory),"Demo 作品");
+  await editor.history("undo",editor.project!.revision);
+  assert.equal(path.basename(editor.directory),"My video (2)");
+  await editor.history("redo",editor.project!.revision);
+  assert.equal(await editor.directoryFor(first.id),firstDir);
+  const reopened=new ProjectStore();
+  await reopened.setWorkspace(root);
+  assert.equal((await reopened.open(second.id)).name,"Demo 作品");
+  assert.equal(await fs.readFile(path.join(reopened.directory,"media","take"),"utf8"),"source");
+  assert.equal(folderLabel("CON"),"_CON");
+  assert.equal(folderLabel("../demo:movie?"),"..-demo-movie-");
+  assert.equal(folderLabel(".."),"Untitled video");
+});
+
+test("Finder rename reconnects after restart, then a second rename updates an open session",async t=>{
+  const {root,editor}=await setup(t);
+  const {id}=await editor.create("Video");
+  const dir=path.join(root,"NamiCut Projects","Reconnected");
+  await fs.rename(editor.directory,dir);
+  const reopened=new ProjectStore();
+  assert.equal((await reopened.setWorkspace(root))[0].name,"Reconnected");
+  assert.equal((await reopened.open(id)).name,"Reconnected");
+  await fs.rename(dir,dir+" again");
+  await reopened.list();
+  assert.equal(reopened.directory,dir+" again");
+  assert.equal(reopened.project?.name,"Reconnected again");
+  assert.equal((await readLocations(root))[id],"NamiCut Projects/Reconnected again");
+  assert.equal((await reopened.list())[0].revision,2);
+});
+
+test("a copied ID cannot hide other projects or replace a registered folder",async t=>{
+  const {editor}=await setup(t);
+  const a=await editor.create("First");
+  const old=editor.directory;
+  const b=await editor.create("Other");
+  await fs.cp(old,old+" copy",{recursive:true});
+  const rows=await editor.list();
+  assert.match(rows.find(r=>r.id===a.id)?.unavailable??"",/Duplicate/);
+  await assert.rejects(editor.open(a.id),/Duplicate/);
+  assert.equal((await editor.open(b.id)).name,"Other");
+  await editor.commit({type:"rename",name:"Renamed"},b.revision);
+  assert.equal(path.basename(editor.directory),"Renamed");
+});
+
+test("Bin inventories files, protects changed contents and only purges the confirmed entry",async t=>{
+  const {root,editor}=await setup(t);
+  const keep=await editor.create("Keep");
+  const {id}=await editor.create("Remove");
+  const dir=editor.directory;
+  await fs.mkdir(path.join(dir,"recordings"));
+  await fs.writeFile(path.join(dir,"recordings","original"),"hello");
+  await fs.writeFile(path.join(dir,"exports","video"),"out");
+  await assert.rejects(purgeBinProject(root,id,"invalid"));
+  await changeBin(root,id,await discoverLocations(root),false);
+  editor.forget(id);
+  const item=await binDetails(root,id);
+  assert.equal(item.sizes.recordings,5);
+  assert.equal(item.sizes.exports,3);
+  const extra=path.join(dir,"media","extra");
+  await fs.writeFile(extra,"late");
+  await assert.rejects(purgeBinProject(root,id,item.stamp!),/changed/);
+  assert.equal(await fs.readFile(path.join(dir,"recordings","original"),"utf8"),"hello");
+  const nested=path.join(dir,"media","project.nami.json");
+  await fs.writeFile(nested,"{}");
+  await assert.rejects(binDetails(root,id),/another project/);
+  await fs.unlink(nested);
+  if(process.platform!=="win32"){
+    const link=path.join(dir,"media","link");
+    await fs.symlink(await editor.directoryFor(keep.id),link);
+    await assert.rejects(binDetails(root,id),/linked/);
+    await fs.unlink(link);
+  }
+  await purgeBinProject(root,id,(await binDetails(root,id)).stamp!);
+  assert.deepEqual(await readBin(root),[]);
+  await assert.rejects(fs.access(dir));
+  assert.deepEqual((await editor.list()).map(row=>row.id),[keep.id]);
+});
+
+test("a renamed hidden folder stays hidden and requires restore before it reconnects",async t=>{
+  const {root,editor}=await setup(t);
+  const {id}=await editor.create("Hidden");
+  const before=editor.directory;
+  await changeBin(root,id,await discoverLocations(root),false);
+  editor.forget(id);
+  await fs.rename(before,before+" renamed");
+  assert.deepEqual(await editor.list(),[]);
+  await assert.rejects(editor.open(id),/Restore|not found/);
+  await assert.rejects(binDetails(root,id),/changed/);
+  const moves=new Map<string,string>();
+  const locations=await discoverLocations(root,undefined,undefined,{target:id,moves});
+  await changeBin(root,id,locations,true,moves.get(id));
+  assert.equal((await editor.open(id)).name,"Hidden renamed");
+});
