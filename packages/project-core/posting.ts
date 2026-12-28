@@ -17,7 +17,7 @@ export type ChannelSwitches = Record<string, boolean>;
 
 /** connection:app:account. Without an account (and, from before accounts, for a connection's first account): connection:app. */
 export const channelKey = (connectionId: string, app: PageApp, account?: string) => (account ? `${connectionId}:${app}:${account}` : `${connectionId}:${app}`);
-/** The name an account goes by, for matching it across connections: "Calvin (@calvin.hia)" and "@Calvin.Hia" are one. */
+/** The name an account goes by, for matching it across connections: "Sample (@sample.creator)" and "@Sample.Creator" are one. */
 const handleOf = (label: string) => (/@([\p{L}\p{N}_.]+)/u.exec(label)?.[1] ?? label).trim().toLowerCase();
 /** The same account reached through two connections (same app and handle). */
 export const sameAccount = (a: Channel, b: Channel) => a.key !== b.key && a.app === b.app && a.connectionId !== b.connectionId && !!a.handle && !!b.handle && handleOf(a.handle) === handleOf(b.handle);

@@ -9,8 +9,8 @@ import type { PageApp } from "../packages/project-core/page";
 import { PostingStore } from "../apps/desktop/posting";
 import { SenderStore, connectionInfo, type Vault } from "../apps/desktop/publishing";
 
-const blotato: ConnectionInfo = { id: "b1", kind: "blotato", name: "Blotato", apps: ["youtube", "tiktok"], targets: { youtube: [{ id: "y1", label: "@calvinhia" }], tiktok: [{ id: "t1", label: "@calvin" }] } };
-const upload: ConnectionInfo = { id: "u1", kind: "upload-post", name: "Upload-Post", apps: ["youtube", "instagram"], targets: { youtube: [{ id: "me/Calvin", label: "Calvin" }], instagram: [{ id: "me/calvin.hia", label: "@calvin.hia" }] } };
+const blotato: ConnectionInfo = { id: "b1", kind: "blotato", name: "Blotato", apps: ["youtube", "tiktok"], targets: { youtube: [{ id: "y1", label: "@samplecreator" }], tiktok: [{ id: "t1", label: "@sample" }] } };
+const upload: ConnectionInfo = { id: "u1", kind: "upload-post", name: "Upload-Post", apps: ["youtube", "instagram"], targets: { youtube: [{ id: "me/Sample", label: "Sample" }], instagram: [{ id: "me/sample.creator", label: "@sample.creator" }] } };
 const hook: ConnectionInfo = { id: "w1", kind: "webhook", name: "My n8n", apps: ["linkedin"] };
 /** The app's sender for a plain row (no account). */
 const senderFor = (app: PageApp, list: Channel[]) => rowChannels([{ app }], list).get(app) ?? null;
@@ -19,11 +19,11 @@ test("each app posts through one channel unless Settings says otherwise (a setup
   const list = channelList([blotato, upload, hook]);
   assert.equal(list.length, 5);
   assert.equal(senderFor("youtube", list)?.connectionId, "b1", "two connections offer YouTube: the first one sends it");
-  assert.equal(list.find((c) => c.key === channelKey("u1", "youtube", "me/Calvin"))?.on, false);
+  assert.equal(list.find((c) => c.key === channelKey("u1", "youtube", "me/Sample"))?.on, false);
   assert.equal(senderFor("instagram", list)?.connectionId, "u1");
   assert.equal(senderFor("linkedin", list)?.handle, undefined, "a webhook has no account name");
   assert.equal(senderFor("linkedin", list)?.key, "w1:linkedin", "a webhook keeps its old key");
-  assert.equal(senderFor("youtube", list)?.handle, "@calvinhia");
+  assert.equal(senderFor("youtube", list)?.handle, "@samplecreator");
   assert.equal(senderFor("x", list), null, "no connection: by hand");
   // Old switches (connection:app) still count for that connection's first account.
   const old = channelList([blotato, upload], { "b1:youtube": false });
@@ -31,25 +31,25 @@ test("each app posts through one channel unless Settings says otherwise (a setup
 });
 
 test("several accounts of one app can be on; switching one on keeps the others as they are", () => {
-  let sw = setChannel(channelList([blotato, upload]), {}, channelKey("u1", "youtube", "me/Calvin"), true);
+  let sw = setChannel(channelList([blotato, upload]), {}, channelKey("u1", "youtube", "me/Sample"), true);
   let list = channelList([blotato, upload], sw);
   assert.deepEqual(list.filter((c) => c.app === "youtube" && c.on).map((c) => c.connectionId), ["b1", "u1"], "both YouTube accounts are on");
   sw = setChannel(list, sw, channelKey("b1", "youtube", "y1"), false);
-  sw = setChannel(channelList([blotato, upload], sw), sw, channelKey("u1", "youtube", "me/Calvin"), false);
+  sw = setChannel(channelList([blotato, upload], sw), sw, channelKey("u1", "youtube", "me/Sample"), false);
   list = channelList([blotato, upload], sw);
   assert.equal(senderFor("youtube", list), null, "both switched off: YouTube is posted by hand");
   assert.throws(() => setChannel(list, sw, "gone:youtube", true), /isn't set up/);
 });
 
-const two: ConnectionInfo = { id: "b2", kind: "blotato", name: "Blotato", apps: ["instagram"], targets: { instagram: [{ id: "i1", label: "@calvin.hia" }, { id: "i2", label: "@dainami.ai" }] } };
-const up2: ConnectionInfo = { id: "u2", kind: "upload-post", name: "Upload-Post", apps: ["instagram"], targets: { instagram: [{ id: "p1/calvin.hia", label: "@Calvin.Hia" }, { id: "p2/namicut", label: "@namicut.app" }] } };
+const two: ConnectionInfo = { id: "b2", kind: "blotato", name: "Blotato", apps: ["instagram"], targets: { instagram: [{ id: "i1", label: "@sample.creator" }, { id: "i2", label: "@example.studio" }] } };
+const up2: ConnectionInfo = { id: "u2", kind: "upload-post", name: "Upload-Post", apps: ["instagram"], targets: { instagram: [{ id: "p1/sample.creator", label: "@Sample.Creator" }, { id: "p2/demovideo", label: "@example.video" }] } };
 
 test("the same account through two connections is only on once", () => {
-  let list = channelList([two, up2], { [channelKey("b2", "instagram", "i1")]: true, [channelKey("b2", "instagram", "i2")]: true, [channelKey("u2", "instagram", "p1/calvin.hia")]: true });
-  assert.deepEqual(list.filter((c) => c.on).map((c) => c.key), ["b2:instagram:i1", "b2:instagram:i2"], "@calvin.hia via Upload-Post stays off");
-  const sw = setChannel(list, {}, "u2:instagram:p1/calvin.hia", true);
+  let list = channelList([two, up2], { [channelKey("b2", "instagram", "i1")]: true, [channelKey("b2", "instagram", "i2")]: true, [channelKey("u2", "instagram", "p1/sample.creator")]: true });
+  assert.deepEqual(list.filter((c) => c.on).map((c) => c.key), ["b2:instagram:i1", "b2:instagram:i2"], "@sample.creator via Upload-Post stays off");
+  const sw = setChannel(list, {}, "u2:instagram:p1/sample.creator", true);
   list = channelList([two, up2], sw);
-  assert.deepEqual(list.filter((c) => c.on).map((c) => c.key), ["b2:instagram:i2", "u2:instagram:p1/calvin.hia"], "turning it on turns the Blotato one off");
+  assert.deepEqual(list.filter((c) => c.on).map((c) => c.key), ["b2:instagram:i2", "u2:instagram:p1/sample.creator"], "turning it on turns the Blotato one off");
 });
 
 test("rows: each posts to its account; a plain row takes the app's first on account no other row has", () => {
@@ -70,7 +70,7 @@ test("rows: each posts to its account; a plain row takes the app's first on acco
   assert.deepEqual(startRows([], ["x"]), [{ app: "x" }], "nothing connected: the apps it's made for");
   // Add app: accounts not on the video yet, the same account once, then by-hand apps.
   const add = addable([{ app: "instagram", account: "b2:instagram:i1" }], list);
-  assert.deepEqual(add.filter((x) => x.channel).map((x) => x.channel!.key), ["b2:instagram:i2", "u2:instagram:p2/namicut"], "@calvin.hia (already on) isn't offered again via Upload-Post");
+  assert.deepEqual(add.filter((x) => x.channel).map((x) => x.channel!.key), ["b2:instagram:i2", "u2:instagram:p2/demovideo"], "@sample.creator (already on) isn't offered again via Upload-Post");
   assert.ok(add.some((x) => x.app === "tiktok" && !x.channel), "an app with no connection is By hand");
 });
 
@@ -113,8 +113,8 @@ test("posting settings: Ask before posting is on until turned off, and saved sen
   const store = new PostingStore(dir);
   assert.equal((await store.read()).askBeforePosting, true);
   await store.write({ askBeforePosting: false });
-  await store.write({ channels: { "w1:youtube": false, "bad key": true, "up-1:instagram:calvin/calvin.hia": true } as any });
-  assert.deepEqual((await new PostingStore(dir).read()).channels, { "w1:youtube": false, "up-1:instagram:calvin/calvin.hia": true }, "an account's switch is kept");
+  await store.write({ channels: { "w1:youtube": false, "bad key": true, "up-1:instagram:sample/sample.creator": true } as any });
+  assert.deepEqual((await new PostingStore(dir).read()).channels, { "w1:youtube": false, "up-1:instagram:sample/sample.creator": true }, "an account's switch is kept");
   await store.write({ channels: { "w1:youtube": false } });
   const back = await new PostingStore(dir).read();
   assert.deepEqual(back, { askBeforePosting: false, channels: { "w1:youtube": false } });

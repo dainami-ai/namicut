@@ -753,7 +753,7 @@ chrome over the picture. Media lanes above a graphics lane go to a second canvas
 Canvases are CSS size × devicePixelRatio × viewer zoom (`data-viewer-scale`), capped at the project size × dpr.
 The DOM layers stay for handles and hit-testing; while playing they are not touched unless they carry the cursor
 overlay or device chrome. Drags and crops are drawn by the engine from a one-off record while paused.
-Parity (Gate 2, copy of a real screen + camera project, 20 times): new player vs export 26.2 dB (old player 24.0 dB), 33.4 dB
+Parity (screen and camera project copy, 20 samples): new player vs export 26.2 dB (old player 24.0 dB), 33.4 dB
 after a 3 px blur (layout, not scaler noise); the outliers are a wipe whose progress differs between both previews
 and export, and one screen frame export takes from a different source time.
 
@@ -777,7 +777,7 @@ first, also in Full, also while playing, and play from it; until it is ready the
 Paused: only the runs at the playhead are decoded. On a preview copy, the exact frame is then decoded from the original
 (`stillUrl`) and replaces the copy's frame. Seeks closer than 80 ms apart are a scrub: the nearest decoded frame (or the
 keyframe, one request at a time) shows at once; the exact frame follows after 45 ms at rest when every visible video has a preview copy, otherwise after 120 ms.
-Measured (hidden Electron, `_local/native-player/gate1-4k/`): paused exact frame ~20–30 ms on a 1080p copy,
+Measured in a hidden Electron window: paused exact frame ~20–30 ms on a 1080p copy,
 ~180 ms median / ~290 ms worst on a 4K60 original with 2 s keyframes; the sharp 4K still ~0.2 s after the copy frame.
 
 ## Editing from a mounted workspace

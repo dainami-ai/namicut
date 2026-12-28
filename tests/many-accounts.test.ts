@@ -17,17 +17,17 @@ const user = { by: "user" as const };
 const IG1 = "b1:instagram:1001", IG2 = "b1:instagram:1002";
 
 test("a sender saved before accounts reads as a list of one (Upload-Post's profile moves onto it)", () => {
-  const s = cleanSender({ id: "u1", kind: "upload-post", name: "Upload-Post", profile: "sam", apps: ["instagram"], targets: { instagram: { account: "calvin.hia", label: "@calvin.hia" } } });
-  assert.deepEqual(s.targets, { instagram: [{ account: "calvin.hia", label: "@calvin.hia", profile: "sam" }] });
+  const s = cleanSender({ id: "u1", kind: "upload-post", name: "Upload-Post", profile: "sam", apps: ["instagram"], targets: { instagram: { account: "sample.creator", label: "@sample.creator" } } });
+  assert.deepEqual(s.targets, { instagram: [{ account: "sample.creator", label: "@sample.creator", profile: "sam" }] });
   assert.equal("profile" in s, false);
-  const b = cleanSender({ id: "b1", kind: "blotato", name: "Blotato", targets: { instagram: [{ account: "1001", label: "Calvin (@calvin.hia)" }, { account: "1002", label: "Dainami (@dainami.ai)" }, { account: "1001", label: "dupe" }] } });
+  const b = cleanSender({ id: "b1", kind: "blotato", name: "Blotato", targets: { instagram: [{ account: "1001", label: "Sample (@sample.creator)" }, { account: "1002", label: "Example Studio (@example.studio)" }, { account: "1001", label: "dupe" }] } });
   assert.equal(b.targets!.instagram!.length, 2, "the same account is ticked once");
   // Upload-Post: one account per app in each profile; accounts across profiles are fine.
   const u = cleanSender({ kind: "upload-post", name: "U", targets: { instagram: [{ account: "a", label: "@a", profile: "p1" }, { account: "b", label: "@b", profile: "p1" }, { account: "c", label: "@c", profile: "p2" }] } });
   assert.deepEqual(u.targets!.instagram!.map((t) => t.account), ["a", "c"]);
   // Channels show the handle; keys name the account.
   const list = channelList([connectionInfo(b)]);
-  assert.deepEqual(list.map((c) => [c.key, c.handle, c.on]), [[IG1, "@calvin.hia", true], [IG2, "@dainami.ai", false]]);
+  assert.deepEqual(list.map((c) => [c.key, c.handle, c.on]), [[IG1, "@sample.creator", true], [IG2, "@example.studio", false]]);
   assert.equal(targetFor({ targets: b.targets! }, { app: "instagram", account: IG2 })?.account, "1002");
   assert.equal(targetFor({ targets: b.targets! }, { app: "instagram" })?.account, "1001", "no account: the app's first");
   assert.equal(targetFor({ targets: b.targets! }, { app: "instagram", account: "b1:instagram" })?.account, "1001", "an old key: the first");
@@ -130,24 +130,24 @@ test("one press to two Instagrams: Blotato gets one post per account with its ow
     if (url === "/media/uploads") { n++; return { status: 201, body: { presignedUrl: `${m.url()}/put/${n}`, publicUrl: `https://database.blotato.io/${n}.mp4` } }; }
     if (url.startsWith("/put/")) return {};
     if (url === "/posts" && method === "POST") return { status: 201, body: { postSubmissionId: `sub-${json.post.accountId}` } };
-    if (url === "/uploadposts/users/p1") return { body: { profile: { social_accounts: { instagram: { username: "calvin.hia" } } } } };
-    if (url === "/uploadposts/users/p2") return { body: { profile: { social_accounts: { instagram: { username: "namicut" } } } } };
+    if (url === "/uploadposts/users/p1") return { body: { profile: { social_accounts: { instagram: { username: "sample.creator" } } } } };
+    if (url === "/uploadposts/users/p2") return { body: { profile: { social_accounts: { instagram: { username: "demovideo" } } } } };
     if (url === "/upload") return { body: { success: true, request_id: "req" } };
     return { status: 404 };
   });
-  const bl: ProviderSender = { kind: "blotato", name: "Blotato", apps: ["instagram"], targets: { instagram: [{ account: "1001", label: "@calvin.hia" }, { account: "1002", label: "@dainami.ai" }] } };
+  const bl: ProviderSender = { kind: "blotato", name: "Blotato", apps: ["instagram"], targets: { instagram: [{ account: "1001", label: "@sample.creator" }, { account: "1002", label: "@example.studio" }] } };
   const payload = (posts: any[]) => ({ reviewId: "rev1", project: "P", when: null, video: { exportId: "e1", file: "v.mp4" }, cover: null, posts });
-  const r = await deliverProvider(bl, "k", payload([{ app: "instagram", account: IG1, text: "For Calvin" }, { app: "instagram", account: IG2, text: "For Dainami" }]), { video }, { base: m.base });
+  const r = await deliverProvider(bl, "k", payload([{ app: "instagram", account: IG1, text: "For Sample" }, { app: "instagram", account: IG2, text: "For Example Studio" }]), { video }, { base: m.base });
   const posts = m.seen.filter((x) => x.url === "/posts");
-  assert.deepEqual(posts.map((x) => [x.json.post.accountId, x.json.post.content.text]), [["1001", "For Calvin"], ["1002", "For Dainami"]]);
+  assert.deepEqual(posts.map((x) => [x.json.post.accountId, x.json.post.content.text]), [["1001", "For Sample"], ["1002", "For Example Studio"]]);
   assert.equal(m.seen.filter((x) => x.url === "/media/uploads").length, 1, "the video uploads once");
   assert.deepEqual(r.posts.map((p) => [p.account, p.status, p.id]), [[IG1, "sending", "sub-1001"], [IG2, "sending", "sub-1002"]]);
   // Upload-Post: accounts from two profiles → one upload each, each with its own profile and caption.
-  const up: ProviderSender = { kind: "upload-post", name: "Upload-Post", apps: ["instagram"], targets: { instagram: [{ account: "calvin.hia", label: "@calvin.hia", profile: "p1" }, { account: "namicut", label: "@namicut.app", profile: "p2" }] } };
-  const u = await deliverProvider(up, "k", payload([{ app: "instagram", account: "u1:instagram:p1/calvin.hia", text: "One" }, { app: "instagram", account: "u1:instagram:p2/namicut", text: "Two" }]), { video }, { base: m.base });
+  const up: ProviderSender = { kind: "upload-post", name: "Upload-Post", apps: ["instagram"], targets: { instagram: [{ account: "sample.creator", label: "@sample.creator", profile: "p1" }, { account: "demovideo", label: "@example.video", profile: "p2" }] } };
+  const u = await deliverProvider(up, "k", payload([{ app: "instagram", account: "u1:instagram:p1/sample.creator", text: "One" }, { app: "instagram", account: "u1:instagram:p2/demovideo", text: "Two" }]), { video }, { base: m.base });
   const uploads = m.seen.filter((x) => x.url === "/upload");
   assert.deepEqual(uploads.map((x) => [x.form!.get("user"), x.form!.get("instagram_title"), x.form!.get("request_id")]), [["p1", "One", "rev1"], ["p2", "Two", "rev1-p2"]]);
-  assert.deepEqual(u.posts.map((p) => [p.account, p.status]), [["u1:instagram:p1/calvin.hia", "sending"], ["u1:instagram:p2/namicut", "sending"]]);
+  assert.deepEqual(u.posts.map((p) => [p.account, p.status]), [["u1:instagram:p1/sample.creator", "sending"], ["u1:instagram:p2/demovideo", "sending"]]);
   const previousAccount: ProviderSender = { ...up, targets: { instagram: [{ account: "old-account", label: "@old-account", profile: "p1" }] } };
   const changed = await deliverProvider(previousAccount, "k", payload([{ app: "instagram", text: "Private draft" }]), { video }, { base: m.base });
   assert.equal(changed.posts[0].status, "failed");

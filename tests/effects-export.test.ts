@@ -78,7 +78,7 @@ test("masks: WorkBuddy look on one clip: cut-out file mask + rounded-box mask; h
   assert.ok(at(15, 10) < 20, `room outside the box and the person is clear (${at(15, 10)})`);
   assert.ok(Math.abs(at(20, 45) - 126) < 12, `room inside the box shows (${at(20, 45)})`);
   assert.ok(at(47, 45) > 200, "the person inside the box shows");
-  // Without Calvin-head-grid: no other clip, no extra lane.
+  // With only the main clip, no extra lane is needed.
   assert.equal(p.clips.length, 1);
 }));
 
