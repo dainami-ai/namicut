@@ -13,7 +13,7 @@ A style is a folder with six parts. Your agent reads it and edits your next vide
 
 ## Start from a style you like
 
-1. Open **Library**, then **Styles**. Download one and open it.
+1. Open **Library**, then **Community**. Download a style with the arrow, then open it in **My Library**.
 2. Press **Make a copy** and give it your name.
 3. Open one of your videos, connect your agent and ask for one change at a time:
 

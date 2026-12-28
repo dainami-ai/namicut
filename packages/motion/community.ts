@@ -11,10 +11,9 @@ export const archiveLimits={compressed:64*1024**2,expanded:256*1024**2,files:150
 const hash=(v:Buffer|string)=>createHash("sha256").update(v).digest("hex");
 const slug=/^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const version=/^\d+\.\d+\.\d+$/;
-export type CommunityEntry={id:string;name:string;description:string;author:string;version:string;license:string;source:string;artifact:string;sha256:string;files:{path:string;bytes:number}[];requirements:string[];compatibility:string;bundled?:boolean;fallbackArtifact?:string;
-  /** Starter packs show in the Library before they are downloaded. */
-  starter?:boolean;bytes?:number;cover?:string;category?:string;portrait?:boolean;inputs?:{label:string;required:boolean}[]};
-/** Starter packs land in the workspace's own private packs. Other collections need a folder the user chose. */
+/** A shared archive the person picked, described before it is added. */
+export type CommunityEntry={id:string;name:string;description:string;author:string;version:string;license:string;source:string;sha256:string;files:{path:string;bytes:number}[];requirements:string[];compatibility:string};
+/** Community items land in the workspace's own private packs. A shared archive needs a folder the user chose. */
 const destination=async(workspace:string,rootId:string)=>rootId==="private"?{id:rootId,path:await privatePackDirectory(workspace,true)}:libraryDestination(workspace,rootId);
 function safePath(value:unknown):asserts value is string {
   if(typeof value!=="string"||!value||value.length>1000||/[\\:\x00-\x1f]/.test(value)||value.split('/').some(p=>!p||p==='.'||p==='..')||value.startsWith('/')||value.split('/').some(p=>p.startsWith('.namicut')))throw new Error("Unsafe archive path");
@@ -58,52 +57,19 @@ export function encodeCommunityArchive(files:{path:string;data:Buffer}[]) {
   const bytes=gzipSync(JSON.stringify({schema:'namicut.archive/1',files:files.map(f=>({path:f.path,encoding:'base64',bytes:f.data.length,hash:hash(f.data),data:f.data.toString('base64')}))}));
   decodeCommunityArchive(bytes);return bytes;
 }
-export function communityRedirectAllowed(from:URL,to:URL) {
-  if(to.protocol!=='https:'||to.username||to.password||to.port)return false;
-  const release=from.origin==='https://github.com'&&/^\/[^/]+\/[^/]+\/releases\/download\/[^/]+\/[^/]+$/.test(from.pathname);
-  return (release||from.origin==='https://release-assets.githubusercontent.com')&&to.hostname==='release-assets.githubusercontent.com';
-}
-export async function fetchCommunityArchive(entry:CommunityEntry,bundledRoot:string,signal?:AbortSignal,preferIncluded=false) {
-  signal?.throwIfAborted();
-  let bytes:Buffer;
-  const included=async(name:string)=>{safePath(name);return fs.readFile(await confined(bundledRoot,path.join(bundledRoot,name)));};
-  if(entry.bundled||preferIncluded&&entry.fallbackArtifact){bytes=await included(entry.bundled?entry.artifact:entry.fallbackArtifact!);}
-  else {
-    let url=new URL(entry.artifact);if(url.protocol!=='https:'||url.username||url.password)throw new Error("Community downloads require HTTPS without credentials");
-    let response:Response|undefined;
-    try {
-      for(let redirects=0;;redirects++){
-        response=await fetch(url,{signal,redirect:'manual',cache:'no-store'});
-        if(![301,302,303,307,308].includes(response.status))break;
-        const location=response.headers.get('location');await response.body?.cancel();
-        let next:URL|null=null;
-        try {next=location?new URL(location,url):null;}catch{throw new Error('Download redirect is not permitted');}
-        if(redirects>=3||!next||!communityRedirectAllowed(url,next))throw new Error('Download redirect is not permitted');
-        url=next;
-      }
-    } catch(error) {
-      signal?.throwIfAborted();
-      // Only unavailable transport uses the identical included starter copy.
-      // HTTP, redirect, checksum and archive failures must remain visible.
-      if(!(error instanceof TypeError)||!entry.fallbackArtifact)throw error;
-      response=undefined;
-      bytes=await included(entry.fallbackArtifact);
-    }
-    if(response){
-    if(!response.ok||!response.body)throw new Error(`Download failed (${response.status}). Retry when connected.`);
-    const chunks:Buffer[]=[];let count=0;
-    for await(const chunk of response.body as any){signal?.throwIfAborted();count+=chunk.length;if(count>archiveLimits.compressed)throw new Error("Archive exceeds 64 MB compressed limit");chunks.push(Buffer.from(chunk));}bytes=Buffer.concat(chunks);
-    }
-  }
-  signal?.throwIfAborted();const decoded=decodeCommunityArchive(bytes!,entry.sha256);
-  if(decoded.index.id!==entry.id||decoded.index.version!==entry.version)throw new Error("Catalogue and archive identity differ");
-  return bytes!;
-}
 export async function installedCommunity(workspace:string,rootId:string,id:string) {
   if(!slug.test(id))throw new Error("Invalid collection ID");
   const root=await destination(workspace,rootId);
   try {const bytes=await fs.readFile(await confined(root.path,path.join(root.path,id,'collection.json')));return {index:JSON.parse(bytes.toString()),digest:hash(bytes)};}
   catch(e:any){if(e.code==='ENOENT')return {index:null,digest:null};throw e;}
+}
+/** Which community items this workspace has, and which version. */
+export async function installedVersions(workspace:string,ids:string[]) {
+  const found=new Map<string,string>(),root=await privatePackDirectory(workspace).catch(()=>null);
+  if(root)await Promise.all(ids.map(async id=>{
+    try {const index=JSON.parse(await fs.readFile(await confined(root,path.join(root,id,'collection.json')),'utf8'));if(index.community&&version.test(index.version))found.set(id,index.version);}catch{/* Not here. */}
+  }));
+  return found;
 }
 /** The archive is data. No author script, npm command, or lifecycle hook runs. */
 export async function installCommunity(workspace:string,rootId:string,bytes:Buffer,expectedIndexDigest:string|null,signal?:AbortSignal) {

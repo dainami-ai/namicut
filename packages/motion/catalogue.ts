@@ -140,6 +140,11 @@ export async function discoverCollections(root: LibraryRoot, options?: { instruc
             if (options?.instructionsOnly && (m.schema !== "namicut.instruction/1" || typeof m.entry !== "string"))
               throw new Error("Unsupported instruction manifest");
             const i = item(c, entry.kind, manifestPath, m, entry.id);
+            if (entry.kind === "material" && m.schema === "namicut.material/1") {
+              // A sound or picture on its own. The item is the file, its manifest only describes it.
+              i.path = join(path.posix.dirname(manifestPath) === "." ? "" : path.posix.dirname(manifestPath), relative(m.file));
+              if (m.role === "music") i.tags.push("music");
+            }
             if (m.schema !== `namicut.${entry.kind}/1`) { i.native = false; i.compatibility = "Unsupported format · files remain readable"; }
             if (c.items.length >= 10000) throw new Error("Collection exceeds 10,000 items including materials");
             c.items.push(i);
@@ -335,8 +340,7 @@ export async function listLibrary(workspace: string, query: BrowseFilters & { qu
   const search = String(query.query || "").trim().toLocaleLowerCase();
   const styleText = !query.kind || query.kind === "style" ? describeStyles(all) : new Map<LibraryItem, string>();
   const included = Array.isArray(query.itemIds) ? new Set(query.itemIds) : undefined;
-  const community = new Set(collections.filter(c=>c.community).map(c=>c.id));
-  const scoped = all.filter(i => browseMatch(i,query,community.has(i.collectionId)) && (!included || included.has(i.id)) &&
+  const scoped = all.filter(i => browseMatch(i,query) && (!included || included.has(i.id)) &&
     (query.audio === undefined || (i.kind === "material" && audioFile(i) === query.audio)) && (!query.kind || i.kind === query.kind) &&
     (!query.styleId || i.id === query.styleId || i.styles.includes(query.styleId)) &&
     (!query.aspect || i.aspect === query.aspect) && (!query.collectionId || i.collectionId === query.collectionId));

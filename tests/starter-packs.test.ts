@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { checkStyles, styleParts } from "../packages/motion/style-check";
-import { encodeCommunityArchive, installCommunity, installedCommunity, fetchCommunityArchive } from "../packages/motion/community";
+import { encodeCommunityArchive, installCommunity, installedCommunity, installedVersions } from "../packages/motion/community";
 import { listLibrary } from "../packages/motion/catalogue";
 import { copyStyle } from "../packages/motion/copy-style";
 import { readLibraryStyle } from "../packages/motion/library-items";
@@ -70,15 +70,13 @@ test("a scene that shares the name of a pack file is caught", async t => {
   assert.match((await checkStyles(dir))[0].parts[2].problems.join(), /Rename the scene menu/);
 });
 test("a starter downloads into private packs, keeps its cover, and updates", async t => {
-  const base = await folder(t, []), workspace = path.join(base, "workspace"), shelf = path.join(base, "shelf");
-  await fs.mkdir(path.join(workspace, ".nami-editor"), { recursive: true }); await fs.writeFile(path.join(workspace, ".nami-editor/workspace.json"), "{}"); await fs.mkdir(shelf);
-  const save = async (version: string) => {
-    const bytes = encodeCommunityArchive(pack(version)); await fs.writeFile(path.join(shelf, "calm.namicutpack"), bytes);
-    return fetchCommunityArchive({ id: "calm", version, artifact: "calm.namicutpack", bundled: true, sha256: sha(bytes) } as any, shelf);
-  };
-  await installCommunity(workspace, "private", await save("1.0.0"), null);
+  const base = await folder(t, []), workspace = path.join(base, "workspace");
+  await fs.mkdir(path.join(workspace, ".nami-editor"), { recursive: true }); await fs.writeFile(path.join(workspace, ".nami-editor/workspace.json"), "{}");
+  assert.equal((await installedVersions(workspace, ["calm"])).size, 0);
+  await installCommunity(workspace, "private", encodeCommunityArchive(pack("1.0.0")), null);
+  assert.equal((await installedVersions(workspace, ["calm", "other"])).get("calm"), "1.0.0");
   const before = await installedCommunity(workspace, "private", "calm");
-  await installCommunity(workspace, "private", await save("1.1.0"), before.digest);
+  await installCommunity(workspace, "private", encodeCommunityArchive(pack("1.1.0")), before.digest);
   const { items, collections } = await listLibrary(workspace, { kind: "style" });
   assert.deepEqual(collections.flatMap(c => c.issues), []);
   assert.equal(items.length, 1);
@@ -102,11 +100,4 @@ test("a sound that two styles share is listed once", async t => {
   })) { const file = path.join(packs, id, f.path); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, f.data); }
   assert.equal((await listLibrary(base, { section: "assets", assetType: "music" })).total, 3, "same name and size, other sound: both stay");
   assert.equal((await listLibrary(base, { section: "assets", assetType: "music", includeParts: true })).total, 4);
-});
-test("a changed download is refused and leaves nothing behind", async t => {
-  const base = await folder(t, []), workspace = path.join(base, "workspace");
-  await fs.mkdir(path.join(workspace, ".nami-editor"), { recursive: true }); await fs.writeFile(path.join(workspace, ".nami-editor/workspace.json"), "{}");
-  await fs.writeFile(path.join(base, "calm.namicutpack"), encodeCommunityArchive(pack()));
-  await assert.rejects(fetchCommunityArchive({ id: "calm", version: "1.0.0", artifact: "calm.namicutpack", bundled: true, sha256: "0".repeat(64) } as any, base), /checksum/);
-  assert.equal((await listLibrary(workspace, {})).total, 0);
 });

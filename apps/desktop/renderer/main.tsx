@@ -2966,7 +2966,7 @@ function App() {
                     <Icon name="chevron" size={16}/>
                   </button>}
                   <div className="library-connect graphics-library-row">
-                    <button className="graphics-library-button" disabled={!state.workspace || busy} onClick={()=>{setPlaying(false);setShowLibrary({});}}><Icon name="folder" size={16}/>My Library</button>
+                    <button className="graphics-library-button" disabled={!state.workspace || busy} onClick={()=>{setPlaying(false);setShowLibrary({});}}><Icon name="folder" size={16}/>Library</button>
                     <button className="graphics-import-button" aria-label="Import component" title="Import component" disabled={!p || busy} onClick={()=>send("motionFile",{start:now(),trackId:overlayTrack})}><Icon name="plus" size={18}/></button>
                   </div>
                   <FieldRow label="Add to" className="overlay-choice">

@@ -4,7 +4,6 @@ export const categories = ["Founder tutorial", "SaaS launch", "Product walkthrou
 export type BrowseFilters = {
   section?: "assets" | "skills" | "styles";
   category?: string;
-  source?: "local" | "community";
   assetType?: string;
   includeParts?: boolean;
 };
@@ -19,8 +18,7 @@ export function assetType(i: LibraryItem) {
   return i.kind;
 }
 
-export function browseMatch(i: LibraryItem, filters: BrowseFilters, community: boolean) {
-  if (filters.source && (filters.source === "community") !== community) return false;
+export function browseMatch(i: LibraryItem, filters: BrowseFilters) {
   if (filters.section === "assets") {
     if (i.kind === "style" || i.kind === "instruction") return false;
     if (!filters.includeParts && i.styles.length && i.kind !== "material") return false;

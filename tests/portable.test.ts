@@ -64,6 +64,7 @@ import "./clip-sound-captions.test";
 import "./effects.test";
 import "./looks.test";
 import "./starter-packs.test";
+import "./shelf.test";
 
 import { ConnectionActivity, clientLabel } from "../apps/desktop/agent-access";
 import test from "node:test";
@@ -318,7 +319,6 @@ test("Library sections filter before paging and keep pack instructions and scene
   assert.equal((await listLibrary(dir,{section:"assets",limit:1})).total,2);
   assert.equal((await listLibrary(dir,{section:"assets",assetType:"music"})).items[0].path,"beat.mp3");
   assert.equal((await listLibrary(dir,{section:"assets",assetType:"audio"})).items[0].path,"hit.wav");
-  assert.equal((await listLibrary(dir,{section:"assets",source:"community"})).total,0);
   assert.equal((await listLibrary(dir,{styleId:style.id,kind:"graphic"})).items[0].posterPath,undefined);
   assert.equal((await listLibrary(dir)).total,6);
   await write("aurora.json",look);

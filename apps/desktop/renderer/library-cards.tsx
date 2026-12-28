@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { LibraryItem } from "../../../packages/motion/catalogue";
-import { audioFile } from "../../../packages/motion/library-browse";
+import { audioFile, categories } from "../../../packages/motion/library-browse";
 import { LibraryCover, previewBackdrop } from "./library-visuals";
 
 const icons: Record<string,string> = {
@@ -168,20 +168,35 @@ export function LocalMedia({url,video=false}:{url:string;video?:boolean}) {
   const src=useBlobMedia(url);
   return video?<video className="library-media" controls src={src}/>:<audio controls src={src}/>;
 }
-export function Waveform({item}:{item:LibraryItem}) {
-  const {ref,url,problem}=useMedia(item);
+const length=(seconds:number,of=seconds)=>of<10?seconds.toFixed(1)+"s":Math.floor(seconds/60)+":"+String(Math.floor(seconds%60)).padStart(2,"0");
+/** Play one sound and show its shape. */
+export function WavePlayer({name,src,bars,seconds=0,problem}:{name:string;src?:string;bars:number[];seconds?:number;problem?:string}) {
   const audio=useRef<HTMLAudioElement>(null);
-  const [duration,setDuration]=useState(0);
-  const [bars,setBars]=useState<number[]>([]),[time,setTime]=useState(0),[playing,setPlaying]=useState(false),[failed,setFailed]=useState(false);
+  const [known,setDuration]=useState(0),[time,setTime]=useState(0),[playing,setPlaying]=useState(false),[failed,setFailed]=useState(false);
+  const duration=known||seconds;
+  const play=()=>{const el=audio.current!;if(failed){setFailed(false);el.load();}el.play().catch(e=>{if(e?.name!=="AbortError")setFailed(true);});};
+  return <>
+    <audio ref={audio} src={src} onLoadedMetadata={e=>setDuration(e.currentTarget.duration)} preload={seconds?"none":"metadata"} onError={()=>setFailed(true)}
+      onTimeUpdate={e=>setTime(e.currentTarget.currentTime)} onPause={()=>setPlaying(false)}
+      onPlay={e=>{document.querySelectorAll<HTMLMediaElement>(".lib-wave audio,.library-stage video").forEach(v=>{if(v!==e.currentTarget)v.pause();});setPlaying(true);}}/>
+    {problem?<span>{problem}</span>:<>
+      <button aria-label={(playing?"Pause ":"Play ")+name} disabled={!src} onClick={()=>playing?audio.current?.pause():play()}>{playing?"Ⅱ":"▶"}</button>
+      <div className="lib-track">
+        <svg viewBox="0 0 288 36" preserveAspectRatio="none" aria-hidden="true">{bars.map((v,i)=><rect key={i} x={i*3} y={18-v} width="2" height={v*2} fill={i*duration<time*bars.length?"var(--accent)":"currentColor"}/>)}</svg>
+        <input type="range" aria-label={"Seek "+name} min={0} max={duration} value={time} step=".01" onChange={e=>{if(audio.current)audio.current.currentTime=Number(e.target.value);setTime(Number(e.target.value));}}/>
+      </div>
+      <span>{failed?"Cannot play":length(time||duration,duration)}</span>
+    </>}
+  </>;
+}
+export function Waveform({item}:{item:LibraryItem}) {
+  const {ref,url,problem}=useMedia(item),src=useBlobMedia(url);
+  const [bars,setBars]=useState<number[]>([]),[failed,setFailed]=useState(false);
   useEffect(()=>{
     if(!url)return;
     let live=true;
-    const bytes=mediaBytes(url);
-    const player=audio.current!;
-    const local=URL.createObjectURL(new Blob([bytes],{type:url.slice(5,url.indexOf(";"))}));
-    player.src=local;
     async function decode(){
-      const samples=await new OfflineAudioContext(1,1,12000).decodeAudioData(bytes.buffer);
+      const samples=await new OfflineAudioContext(1,1,12000).decodeAudioData(mediaBytes(url!).buffer);
       const levels=new Array(96).fill(0);
       for(let channel=0;channel<samples.numberOfChannels;channel++){
         const data=samples.getChannelData(channel);
@@ -194,37 +209,25 @@ export function Waveform({item}:{item:LibraryItem}) {
       if(live)setBars(levels.map(v=>Math.max(1,v/peak*17)));
     }
     decode().catch(()=>{if(live)setFailed(true);});
-    return ()=>{live=false;player.pause();URL.revokeObjectURL(local);};
+    return ()=>{live=false;};
   },[url]);
-  return <div ref={ref} className="lib-wave">
-    <audio ref={audio} onLoadedMetadata={e=>setDuration(e.currentTarget.duration)} preload="metadata" onError={()=>setFailed(true)}
-      onTimeUpdate={e=>setTime(e.currentTarget.currentTime)} onPause={()=>setPlaying(false)}
-      onPlay={e=>{document.querySelectorAll<HTMLMediaElement>(".lib-wave audio,.library-stage video").forEach(v=>{if(v!==e.currentTarget)v.pause();});setPlaying(true);}}/>
-    {failed||problem?<span>{problem||"Preview unavailable"}</span>:<>
-      <button aria-label={(playing?"Pause ":"Play ")+item.name} disabled={!url} onClick={()=>playing?audio.current?.pause():audio.current?.play().catch(()=>setFailed(true))}>{playing?"Ⅱ":"▶"}</button>
-      <div className="lib-track">
-        <svg viewBox="0 0 288 36" preserveAspectRatio="none" aria-hidden="true">{bars.map((v,i)=><rect key={i} x={i*3} y={18-v} width="2" height={v*2} fill={i*duration<time*bars.length?"var(--accent)":"currentColor"}/>)}</svg>
-        <input type="range" aria-label={"Seek "+item.name} min={0} max={duration} value={time} step=".01" onChange={e=>{if(audio.current)audio.current.currentTime=Number(e.target.value);setTime(Number(e.target.value));}}/>
-      </div>
-      <span>{(time||duration)<60?(time||duration).toFixed(1)+"s":Math.floor((time||duration)/60)+":"+String(Math.floor((time||duration)%60)).padStart(2,"0")}</span>
-    </>}
-  </div>;
+  return <div ref={ref} className="lib-wave"><WavePlayer name={item.name} src={src} bars={bars} problem={problem||(failed?"Preview unavailable":undefined)}/></div>;
 }
 
-export function ItemCard({item,open,book,collection,onAdd,working}:{onAdd?:()=>void;working?:boolean;collection?:string;item:LibraryItem;open:()=>void;book:ReturnType<typeof useFavorites>}){
+export function ItemCard({item,open,book,collection,onAdd,working,mark}:{mark?:React.ReactNode;onAdd?:()=>void;working?:boolean;collection?:string;item:LibraryItem;open:()=>void;book:ReturnType<typeof useFavorites>}){
   const skill=item.kind==="instruction",audio=isAudio(item);
   const builtins:Record<string,string>={"first-cut":"Transcribe and clean up takes","story-direction":"Plan what viewers need to see","quality-review":"Check the finished edit"};
   const needs=item.inputs?.filter(r=>r.required).map(r=>r.label).join(" · ");
-  const display=collection||needs||(item.rootId==="builtin"&&builtins[item.itemId])||(skill?item.description:"");
+  const display=collection||item.kind==="style"&&categories.find(c=>item.tags.includes(c))||needs||(item.rootId==="builtin"&&builtins[item.itemId])||(skill?item.description:"");
   return <article data-aspect={item.aspect} className={"lib-card"+(skill?" lib-skill":"")}>
     <button className="lib-open" data-item={item.id} onClick={open} aria-label={item.name}>
       {skill?<span className="lib-glyph"><LibraryIcon name={item.itemId}/></span>:
         audio?null:<Poster item={item}>{item.previewPath?<StyleFilm key={item.previewPath} item={item} cover><LibraryCover item={item}/></StyleFilm>:item.kind==="material"&&/\.(png|jpe?g|webp)$/i.test(item.path)?<ImageCover item={item}/>:<LibraryCover item={item}/>}</Poster>}
-      {item.kind==="style"&&item.width&&item.height&&<span className="lib-format">{item.width===item.height?"1:1":item.width*9===item.height*16?"16:9":item.width*16===item.height*9?"9:16":item.width+" × "+item.height}</span>}
+      {item.kind==="style"&&item.width&&item.height&&item.width*9!==item.height*16&&<span className="lib-format">{item.width===item.height?"1:1":item.width*16===item.height*9?"9:16":item.width+" × "+item.height}</span>}
       <span className="lib-caption"><strong>{audio?audioName(item.name):item.name}</strong>{display&&display!==item.name&&<span title={display}>{display}</span>}</span>
     </button>
     {audio&&<Waveform item={item}/>}
     {onAdd&&<button className="lib-add-media" disabled={working} onClick={onAdd} aria-label={"Add "+item.name}>＋ Add</button>}
-    <Favorite id={item.id} name={item.name} book={book}/>
+    {mark||<Favorite id={item.id} name={item.name} book={book}/>}
   </article>;
 }

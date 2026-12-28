@@ -23,7 +23,9 @@ import { canCreate, projectRole, resolvedAccess, permitsMethod } from "../../pac
 import { graphicMatches } from "../../packages/project-core/graphic-matches";
 import { agentSkills, editingGuidance } from "../../packages/motion/agent-skills";
 import { FileDrags, stageFile, type DragSource } from "./file-drag";
-import { fetchCommunityArchive, decodeCommunityArchive, installCommunity, installedCommunity, communityPreview, type CommunityEntry } from "../../packages/motion/community";
+import { decodeCommunityArchive, installCommunity, installedCommunity, installedVersions, communityPreview, type CommunityEntry } from "../../packages/motion/community";
+import { newer, type ShelfRow } from "../../packages/motion/shelf";
+import { CommunityShelf, SHELF } from "./community-shelf";
 import { isolateMotionFrames, motionConnections } from "../../packages/motion/isolation";
 import { packDirectory, packInstruction, packSource } from "../../packages/motion/style-pack";
 import { agentContext, readLibraryInstruction, pinLibraryInstruction, readProjectContext } from "../../packages/motion/library-instructions";
@@ -294,19 +296,13 @@ configureMediaTools();
 const instructionSavePlans = new Map<string, InstructionSavePlan>();
 const communityImports = new Map<string, {workspace:string; bytes:Buffer; entry:CommunityEntry}>();
 const communityJobs = new Map<string, AbortController>();
-const communityRoot = path.join(__dirname,"community");
-// A development build can preview a local starter catalogue before anything is published.
-const starterCatalogue = !app.isPackaged && process.env.NAMI_LIBRARY_CATALOGUE || "";
-async function communityEntries():Promise<CommunityEntry[]> {
-  const included=JSON.parse(await fs.readFile(path.join(communityRoot,"catalogue.json"),"utf8"));
-  return starterCatalogue ? [...included,...JSON.parse(await fs.readFile(starterCatalogue,"utf8"))] : included;
-}
-const communityFiles = (entry:CommunityEntry) => entry.starter && starterCatalogue ? path.dirname(starterCatalogue) : communityRoot;
-async function communitySource(id:string) {
+// A development build can look at a practice shelf on this computer before anything is published.
+const shelf = new CommunityShelf(!app.isPackaged && process.env.NAMI_LIBRARY_SHELF || SHELF, path.join(app.getPath("userData"), "community"), __NAMI_VERSION__);
+function communitySource(id:string) {
   const imported=communityImports.get(id);
-  if(imported){if(imported.workspace!==store.root)throw new Error("Workspace changed. Choose the archive again.");return imported;}
-  const entry=(await communityEntries()).find(e=>e.id===id);if(!entry)throw new Error("Collection not found");
-  return {entry,bytes:await fetchCommunityArchive(entry,communityFiles(entry),undefined,true)};
+  if(!imported)throw new Error("Choose the archive again.");
+  if(imported.workspace!==store.root)throw new Error("Workspace changed. Choose the archive again.");
+  return imported;
 }
 const templatePreviews = new Map<string, { motion: Motion; directory: string; libraryItem?: string; workspace?: string; digest?: string; defaultsKey?: string }>();
 type Recorder = ChildProcessWithoutNullStreams | WindowsRecorder;
@@ -4211,11 +4207,23 @@ async function dispatch(
       if(!store.project||a.projectId!==store.project.id)throw new Error("Open the intended project first");
       return store.project.library?.style?readPinnedStyle(store.directory,store.project.library.style):null;
     }
-    case "communityList": return communityEntries();
-    case "communityCover": {
-      const entry=(await communityEntries()).find(e=>e.id===a.id),root=entry&&communityFiles(entry);
-      if(!root||!/^[a-z0-9-]+\.jpg$/.test(entry.cover||""))return null;
-      return "data:image/jpeg;base64,"+(await fs.readFile(await confined(root,path.join(root,entry.cover!)))).toString("base64");
+    case "communityShelf": {
+      const {items,offline}=await shelf.list(a.fresh===true),installed=await installedVersions(store.root,items.map(i=>i.id));
+      const rows:ShelfRow[]=items.map(i=>{const have=installed.get(i.id);return {...i,itemId:`private:${i.id}:${i.id}`,...(have?{installed:have,update:newer(i.version,have)}:{})};});
+      return {items:rows,offline};
+    }
+    case "communityGet": {
+      if(agent)throw new Error("Add community items in NamiCut");
+      if(typeof a.requestId!=="string"||communityJobs.has(a.requestId))throw new Error("A unique request is required");
+      const workspace=store.root,controller=new AbortController();communityJobs.set(a.requestId,controller);
+      try {
+        const {item,bytes}=await shelf.pack(a.id,controller.signal,done=>emit({type:"communityProgress",requestId:a.requestId,done}));
+        if(store.root!==workspace)throw new Error("Workspace changed. Reopen the Library.");
+        const have=await installedCommunity(workspace,"private",item.id);
+        if(have.index&&!have.index.community)throw new Error(`Your library already has its own “${item.name}”. Rename yours first.`);
+        await installCommunity(workspace,"private",bytes,have.digest,controller.signal);store.onChange();
+        return {itemId:`private:${item.id}:${item.id}`};
+      }finally{communityJobs.delete(a.requestId);}
     }
     case "communityArchive": {
       if(agent)throw new Error("Choose archives in NamiCut");
@@ -4225,18 +4233,18 @@ async function dispatch(
       if(workspace!==store.root)throw new Error("Workspace changed. Choose the archive again.");
       if((await fs.stat(picked.filePaths[0])).size>64*1024**2)throw new Error("Archive exceeds 64 MB");
       const bytes=await fs.readFile(picked.filePaths[0]),pack=decodeCommunityArchive(bytes),id=uid();
-      const entry:CommunityEntry={id:pack.index.id,name:pack.index.name||pack.index.id,description:pack.index.description||"",version:pack.index.version,author:pack.index.provenance?.author||"Not specified",license:pack.index.provenance?.license||"Not specified",source:pack.index.provenance?.source||"Local archive",artifact:"",sha256:pack.digest,files:pack.files.map(f=>({path:f.path,bytes:f.data.length})),requirements:pack.index.items.flatMap((i:any)=>{try{const m=JSON.parse(pack.files.find(f=>f.path===i.manifest)!.data.toString());return Array.isArray(m.requirements)?m.requirements.filter((r:any)=>typeof r.label==="string").map((r:any)=>r.label):[];}catch{return [];}}),compatibility:"See the collection’s declared formats and instructions"};
+      const entry:CommunityEntry={id:pack.index.id,name:pack.index.name||pack.index.id,description:pack.index.description||"",version:pack.index.version,author:pack.index.provenance?.author||"Not specified",license:pack.index.provenance?.license||"Not specified",source:pack.index.provenance?.source||"Local archive",sha256:pack.digest,files:pack.files.map(f=>({path:f.path,bytes:f.data.length})),requirements:pack.index.items.flatMap((i:any)=>{try{const m=JSON.parse(pack.files.find(f=>f.path===i.manifest)!.data.toString());return Array.isArray(m.requirements)?m.requirements.filter((r:any)=>typeof r.label==="string").map((r:any)=>r.label):[];}catch{return [];}}),compatibility:"See the collection’s declared formats and instructions"};
       if(communityImports.size>=10)communityImports.delete(communityImports.keys().next().value!);
       communityImports.set(id,{workspace,bytes,entry});return {...entry,selectionId:id};
     }
     case "communityInspect": {
-      const {bytes}=await communitySource(a.id),pack=decodeCommunityArchive(bytes);
+      const {bytes}=communitySource(a.id),pack=decodeCommunityArchive(bytes);
       const file=typeof a.path==="string"?pack.files.find(f=>f.path===a.path):undefined;
       if(a.path&&!file)throw new Error("File not in this collection");
       return {index:pack.index,text:file?file.data.length<=1000000&&/\.(md|txt|json|html|js|css)$/i.test(file.path)?file.data.toString('utf8'):"Preview unavailable for this file type or size":undefined};
     }
     case "communityPreview": {
-      const {bytes,entry}=await communitySource(a.id),workspace=store.root;
+      const {bytes,entry}=communitySource(a.id),workspace=store.root;
       const key=`community:${entry.sha256}`;
       const cached=[...templatePreviews.values()].find(p=>p.libraryItem===key&&p.workspace===workspace);if(cached)return cached.motion;
       const base=path.join(app.getPath("userData"),"template-previews");await fs.mkdir(base,{recursive:true});const directory=await fs.mkdtemp(path.join(base,"community-"));
@@ -4250,10 +4258,8 @@ async function dispatch(
       if(agent)throw new Error("Add community collections in NamiCut");
       if(a.intent!=="install"||typeof a.requestId!=="string"||communityJobs.has(a.requestId))throw new Error("Explicit install intent and a unique request are required");
       const workspace=store.root,controller=new AbortController();communityJobs.set(a.requestId,controller);
-      try {const imported=communityImports.get(a.id),entry=imported?.entry||(await communityEntries()).find(e=>e.id===a.id);if(!entry)throw new Error("Collection not found");
-        if(imported&&imported.workspace!==workspace)throw new Error("Workspace changed. Choose the archive again.");
-        const bytes=imported?.bytes||await fetchCommunityArchive(entry,communityFiles(entry),controller.signal);
-        if(store.root!==workspace)throw new Error("Workspace changed. Reopen Community.");
+      try {const {bytes}=communitySource(a.id);
+        if(store.root!==workspace)throw new Error("Workspace changed. Reopen the Library.");
         const result=await installCommunity(workspace,a.rootId,bytes,a.expectedIndexDigest,controller.signal);store.onChange();return result;
       }finally{communityJobs.delete(a.requestId);}
     }
@@ -6254,6 +6260,7 @@ app.whenReady().then(async () => {
         const file = r && (kind === "video" ? r.videoPath : kind === "cover" ? r.coverPath : null);
         return file ? mediaResponse(file, request) : new Response("", { status: 404 });
       }
+      if (u.hostname === "shelf") return mediaResponse(await shelf.file(u.pathname.slice(1)), request);
       if (u.hostname === "thumbnail") {
         const picture = await homePicture(await store.directoryFor(decodeURIComponent(u.pathname.slice(1))));
         return picture ? mediaResponse(picture, request) : new Response("", { status: 404 });
