@@ -13,15 +13,17 @@ A style is a folder with six parts. Your agent reads it and edits your next vide
 
 ## Start from a style you like
 
-1. Open **Library**, then **Community**. Download a style with the arrow, then open it in **My Library**.
-2. Press **Make a copy** and give it your name.
-3. Open one of your videos, connect your agent and ask for one change at a time:
+1. Open **Library**, then **Community**, and open a style.
+2. Press **⋯**, then **Make a copy**. The copy is yours. It opens in **My Library**, ready for a new name.
+3. Press **Edit** to change the name, the description and what people need. Under **Instructions**, press **Edit** to change the words your agent follows. Open a scene to say when to use it.
 
-> Open my style "Studio notes". Make the accent colour dark green and use my logo in the ending scene. Show me the ending.
+Your agent can do all of this too, and more. Connect it, turn on **Use and edit my Library**, and ask:
 
-> In "Studio notes", titles come in too fast. Slow them down a little in every scene.
+> Copy the Quiet Launch style and call it "Studio notes". Leave out the ask box and add the name tag from my open video.
 
-The original stays as it was. Videos you already made keep the version they used.
+> In "Studio notes", say that titles stay for three seconds. Keep the rest.
+
+The agent shows what will change before it saves. Every save is a new version, and **Undo** brings back the one before. The original stays as it was. Videos you already made keep the version they used.
 
 ## Start from a video you made
 
@@ -44,6 +46,8 @@ With the source code on your computer:
 ```sh
 npm run check:style -- /path/to/your-style
 ```
+
+A style you made in the app keeps its versions in `.nami-editor/packs/<name>/versions`. Check the newest folder there.
 
 It names each part that is missing. Three mistakes are easy to make:
 

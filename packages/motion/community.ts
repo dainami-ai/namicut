@@ -3,7 +3,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { atomic, confined, publishNewDirectory } from "../project-core/store";
-import { libraryDestination } from "./instruction-save";
+import { libraryDestination } from "./write-folder";
 import { loadGraphic } from "./portable-graphic";
 import { discoverCollections, privatePackDirectory } from "./catalogue";
 

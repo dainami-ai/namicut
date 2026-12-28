@@ -11,7 +11,7 @@ const validator = new AjvJsonSchemaValidator();
 // requests from older connectors. Leave other legacy dispatchers unchanged.
 const checks = new Map(["editor_discover", "editor_guide", "editor_transcript_range", "editor_first_cut", "editor_frame", "editor_preview", "editor_reference"]
   .map(name => [name, validator.getValidator(describeTool(name).inputSchema)]));
-checks.set("editor_show_styles", validator.getValidator(describeTool("editor_show_styles").inputSchema));
+for (const name of ["editor_show_styles", "editor_library_edit", "editor_library_manage", "editor_library_add"]) checks.set(name, validator.getValidator(describeTool(name).inputSchema));
 export function validateRequest(name: string, args: any) {
   const invalid = (message: string) => { throw new ToolFailure("invalid_input", message); };
   if (!args || typeof args !== "object" || Array.isArray(args)) invalid("Send a JSON object.");

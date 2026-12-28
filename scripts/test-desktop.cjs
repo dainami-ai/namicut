@@ -365,7 +365,7 @@ async function checkPermissions(call, project) {
     const permit = async (slot, projects, extra = {}) =>
       change("approve", { id: (await read()).approvals.find(r => r.slot === slot).id, role: "full", projects, ...extra });
     await permit(manualSlot, "workspace", { folder: sourceDir, library: true, posting: true });
-    assert.equal((await tools(manual)).length, 67);
+    assert.equal((await tools(manual)).length, 70);
     await permit("cli", "workspace", { library: true, posting: true });
     assert.deepEqual(JSON.parse((await cli("discover")).stdout).tools.sort(), (await tools(manual)).sort());
     for (const name of await tools(manual)) {
@@ -645,7 +645,7 @@ async function checkPermissions(call, project) {
     assert.equal(inspection.length, 10);
     assert.ok(inspection.includes("editor_request_access") && !inspection.includes("editor_handoff_update"));
     await run(manual, "editor_export_status", { jobId: output.jobId }, true);
-    console.log("Editor with all options has 67 matching MCP and CLI schemas, lead + four helpers, split, captions, Page, title, video + audio export, isolated jobs and downgrade cancellation verified");
+    console.log("Editor with all options has 70 matching MCP and CLI schemas, lead + four helpers, split, captions, Page, title, video + audio export, isolated jobs and downgrade cancellation verified");
 
     const folder = path.join(profile, "agent-permissions");
     const records = fs.readdirSync(folder);
@@ -881,7 +881,7 @@ async function verifyLibrarySelection(win, call, evaluate, waitFor) {
   await waitFor(button);
   assert.equal(await evaluate(button + ".disabled"), false, "An unstyled video must allow the first legacy selection");
   await evaluate(button + ".click()");
-  await waitFor(button + '?.textContent === "Current style"');
+  await waitFor("!" + button + ' && document.querySelector(".style-chip")?.textContent === "Original style"');
   const selected = (await call("state")).project;
   assert.equal(selected.library.style.ref.itemId, "old");
   assert.deepEqual(selected.clips, project.clips);

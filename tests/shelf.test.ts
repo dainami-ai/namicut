@@ -8,7 +8,7 @@ import path from "node:path";
 import { CommunityShelf } from "../apps/desktop/community-shelf";
 import { encodeCommunityArchive, installCommunity } from "../packages/motion/community";
 import { listLibrary } from "../packages/motion/catalogue";
-import { newer, readShelf } from "../packages/motion/shelf";
+import { newer, readShelf, shelfFiles, shelfFile, shelfLimits } from "../packages/motion/shelf";
 
 const named = (bytes: Buffer, type: string) => createHash("sha256").update(bytes).digest("hex") + "." + type;
 const song = Buffer.from("song"), json = (v: unknown) => Buffer.from(JSON.stringify(v));
@@ -44,6 +44,25 @@ test("one bad row or one for a later app is left out and the rest still show", (
   assert.deepEqual(rows.map(i => i.id), ["good", "now"]);
   assert.throws(() => readShelf({ items: [] }, "0.16.0"), /cannot be read/);
   assert(newer("1.10.0", "1.9.9") && !newer("1.0.0", "1.0.0"));
+});
+test("scene films, notes, instructions and see-through films show before a download", () => {
+  const jpg = named(Buffer.from("cover"), "jpg"), mp4 = named(Buffer.from("scene"), "mp4"), webm = named(Buffer.from("alpha"), "webm");
+  const style = row({ id: "calm", kind: "style", sounds: [{ name: "Song", sound: named(song, "mp3"), seconds: 30, levels: [], note: "The song", music: true }, { name: "Pop", sound: named(song, "mp3"), seconds: 1, levels: [], note: "A small thing appears" }],
+    scenes: [{ name: "Opening", cover: jpg, note: "First 3 seconds. Use the name.", film: mp4 }, { name: "Plain", cover: jpg }], text: "## The look\n\nWarm.\n\n## How to edit\n\nCut." });
+  const arrow = row({ id: "arrow", kind: "graphic", sounds: undefined, cover: jpg, film: webm, tile: "#AABBCC", text: "### When to use it\n\nPoints." });
+  const [calm, shown] = readShelf(list(style, arrow), "0.16.0");
+  assert.deepEqual(calm.scenes, [{ name: "Opening", cover: jpg, note: "First 3 seconds. Use the name.", film: mp4 }, { name: "Plain", cover: jpg }]);
+  assert.deepEqual(calm.sounds!.map(s => [s.note, s.music]), [["The song", true], ["A small thing appears", undefined]]);
+  assert.match(calm.text!, /## How to edit/);
+  assert.equal(shown.film, webm); assert.equal(shown.tile, "#aabbcc");
+  assert.deepEqual([...shelfFiles([calm, shown])].sort(), [jpg, mp4, webm, named(song, "mp3")].sort(), "scene films can be served");
+  assert.equal(shelfFile.exec(webm)?.[2], "webm"); assert.equal(shelfLimits.webm, 2 * 1024 ** 2);
+  const bad = readShelf(list(
+    row({ id: "long", text: "x".repeat(200_001) }), row({ id: "fits", text: "x".repeat(200_000) }),
+    row({ id: "webm-style", kind: "style", film: webm }), row({ id: "tile-on-music", tile: "#000000" }), row({ id: "red", kind: "graphic", sounds: undefined, tile: "red" }),
+    row({ id: "scene-film", kind: "style", scenes: [{ name: "A", cover: jpg, film: webm }] }), row({ id: "scene-note", kind: "style", scenes: [{ name: "A", cover: jpg, note: 5 }] }),
+    row({ id: "note", sounds: [{ name: "Lamp", sound: named(song, "mp3"), seconds: 2, levels: [], note: "" }] })), "0.16.0");
+  assert.deepEqual(bad.map(i => i.id), ["fits"]);
 });
 test("a song plays before it is added, then lands in My Library as one item", async t => {
   const f = await online(t), shelf = f.open(), { items, offline } = await shelf.list();

@@ -10,6 +10,20 @@ Inline and file-based clips both work. Check choices[].controls against the requ
 
 Inspect source text, defaults, embedded art and linked files. Replace private content or ask for explicit inclusion before saving. A clean defaults list cannot certify the source. The pack keeps declared presentation controls, original content defaults and linked art. For requested sound effects supply sounds with assetId, name and when. Exclude narration, recordings and personal instructions. Show the choices and included files to the user. On approval repeat the same request with action save and digest from draft.review. Use the returned style id with editor_library_get before selection. For revisions send previousStyleId, the full look and workflow, and the changed components. Exact names replace designs or sounds. Other names add choices. Review retained designs and retainedSounds too. Personal preferences stay with the original version.
 
+A complete style has a sample film, a look, scenes, sounds with one song, instructions and What you need. Add needs, category, sample `{exportId}` and cover `{at}` or `{sceneId}` to the same spec, or later with editor_library_edit.
+
+## Change something already saved
+
+Use editor_library_edit for the user's own items, which editor_library_list marks `editable:true`. For a Community or folder item first use editor_library_manage action copy, then edit the copy it returns.
+
+1. Read the item with editor_library_get. Keep its digest. For a style also read the member in pack.entry, which holds How to edit. Scene ids are in pack.members and sound ids in parts.sounds.library.files.
+2. Send action draft with id, digest and only the changes. Text replaces the whole text, so return every part the user did not ask to change. Words need no open video. New scenes, a sample and a video's own sounds do.
+3. Tell the user in plain words what changes and what is removed. If mentions is not empty, the text still talks about a removed scene or sound. Suggest new words.
+4. On approval repeat the same fields with action save and review from the draft. The id stays the same. If the digest is old, read again and make a fresh draft.
+5. editor_library_manage action undo goes back one save. Videos that already use the style keep their own copy until the user picks it again.
+
+For a new skill use kind skill with name and text. Write one page of markdown: a short start, then the details.
+
 ## Save a walkthrough
 
 1. Read editor_state and editor_project_context. Watch the approved example with editor_preview. Identify the opening and result graphics. Inspect both original templates and defaults for private content. Keep project facts, recordings, crop, paths and conversation out of reusable guidance.

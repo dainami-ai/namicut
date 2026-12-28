@@ -61,7 +61,7 @@ package-manager installation are not supported.
 ## The Community shelf
 
 **Library → Community** shows one online list. People see the film, pictures, sounds and
-songs before they download anything. A downloaded item moves into the workspace's private
+songs before they download anything. A downloaded item goes into the workspace's private
 packs and appears in **My Library**. Projects keep their own copy.
 
 The shelf is a plain folder of files on a web host:
@@ -81,7 +81,9 @@ node scripts/build-shelf.mjs /path/to/packs /path/to/output [/path/to/current/ca
 ```
 
 Styles stay whole; graphics, sounds, songs and skills become one item each. The script checks the
-six parts of each style and makes small preview films. With the current list it stops when an item
+six parts of each style. It adds a small silent film for each scene, graphic and transition, and the
+words and notes people read before they download. Films are kept, so a second run only makes what
+changed. To share a style made in the app, use its newest `versions/<version>` folder. With the current list it stops when an item
 changed without a higher version. It uploads nothing. Upload new files first and `catalogue.json`
 last, so nobody sees an item whose files are missing.
 

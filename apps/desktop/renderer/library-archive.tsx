@@ -5,7 +5,7 @@ import {MotionPlayer} from "./motion-player";
 type Entry=CommunityEntry&{selectionId:string};
 const errorText=(e:unknown)=>String(e instanceof Error?e.message:e).replace(/^Error invoking remote method 'nami:call': (?:Error: )?/,"");
 /** Look inside a shared archive, then add it to a folder. */
-export function ArchiveImport({onLibrary}:{onLibrary:()=>void}) {
+export function ArchiveImport({back,onLibrary}:{back:React.ReactNode;onLibrary:()=>void}) {
  const [archivePath,setArchivePath]=useState('');
  const [selected,setSelected]=useState<Entry|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [motion,setMotion]=useState<Motion|null>(null),[playing,setPlaying]=useState(false),[time,setTime]=useState(1),[previewReady,setPreviewReady]=useState(false),[previewFailed,setPreviewFailed]=useState(false),[previewAttempt,setPreviewAttempt]=useState(0);
@@ -19,6 +19,7 @@ export function ArchiveImport({onLibrary}:{onLibrary:()=>void}) {
  async function install(){if(!selected||!root)return;setBusy(true);setError('');const id=crypto.randomUUID();setRequestId(id);try{await window.nami.call('communityInstall',{id:selected.selectionId,rootId:root.id,expectedIndexDigest:installed?.digest??null,intent:'install',requestId:id});setDone(true)}catch(e){setError(errorText(e))}finally{setBusy(false);setRequestId('')}}
  const same=installed?.index?.community?.archiveHash===selected?.sha256;
  return <div className="library-body community-body">
+ {!selected&&back}
  {error&&<div className="library-error" role="alert">{error}</div>}
  {!selected?<form className="community-archive-entry" onSubmit={e=>{e.preventDefault();void reviewArchive();}}><h3>Add an archive</h3><label className="community-search">File location<input autoFocus value={archivePath} onChange={e=>setArchivePath(e.target.value)} placeholder="Paste a .namicutpack file location"/></label><div className="library-browser-actions"><button type="submit" disabled={!archivePath.trim()}>Review archive</button><button type="button" onClick={()=>void reviewArchive(true)}>Browse…</button></div></form>:<>
  <div className="library-detail-heading"><div className="library-section-intro"><span className="library-kind">Collection</span><h3>{selected.name}</h3><p>{selected.description}</p></div><button disabled={busy} onClick={()=>setSelected(null)}>← Back</button></div>

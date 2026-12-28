@@ -20,8 +20,14 @@ export type LibraryItem = {
   /** Optional still relative to the collection. It does not enter the project. */
   posterPath?: string;
   compatibility: string; native: boolean; contentPath?: string;
+  /** Saved in this workspace: made here, or downloaded from the community. Connected folders have neither. */
+  home?: "own" | "downloaded";
+  /** Made here and complete, so the app and agents may save a new version. */
+  editable?: boolean;
+  /** Markdown that explains an editable graphic. */
+  guide?: string;
 };
-export type LibraryCollection = { community?: boolean; id: string; rootId: string; name: string; description: string; path: string; tags: string[]; issues: string[]; items: LibraryItem[] };
+export type LibraryCollection = { community?: boolean; /** Folder of the version in use. */ basePath?: string; id: string; rootId: string; name: string; description: string; path: string; tags: string[]; issues: string[]; items: LibraryItem[] };
 export type LibraryListing = {
   roots: (LibraryRoot & { available: boolean; issue?: string })[];
   collections: (Omit<LibraryCollection, "items"> & { kinds: ItemKind[] })[];
@@ -125,6 +131,8 @@ export async function discoverCollections(root: LibraryRoot, options?: { instruc
         const index = await json(root, indexPath, 4_000_000);
         if (index.schema !== "namicut.collection/1" || typeof index.id !== "string" || !slug.test(index.id) || !Array.isArray(index.items) || index.items.length > 10000) throw new Error("Unsupported or invalid collection index");
         if (/^[a-f0-9]{64}$/.test(index.community?.archiveHash)) c.community = true;
+        // Items that are saved again and again keep each version in its own folder.
+        c.basePath = c.community || index.versions === true ? join(directory, `versions/${index.version}`) : directory;
         c.id = `${root.id}:${index.id}`; c.name = String(index.name || index.id); c.description = String(index.description || ""); c.tags = list(index.tags);
         const ids = new Set<string>(), styles: { id: string; members: string[]; entry?: string }[] = [];
         const inputs = new Map<string, LibraryItem["inputs"]>();
@@ -147,11 +155,11 @@ export async function discoverCollections(root: LibraryRoot, options?: { instruc
             }
             if (m.schema !== `namicut.${entry.kind}/1`) { i.native = false; i.compatibility = "Unsupported format · files remain readable"; }
             if (c.items.length >= 10000) throw new Error("Collection exceeds 10,000 items including materials");
+            if (i.kind === "graphic" && typeof m.guide === "string") i.guide = m.guide.slice(0, 100_000);
             c.items.push(i);
             if ((i.kind==="style" || i.kind==="graphic") && typeof entry.poster==="string" &&
                 /^[a-z0-9][a-z0-9_.-]{0,160}\.(png|jpe?g|webp)$/i.test(entry.poster))
-              // Downloaded collections keep each version in its own folder.
-              i.posterPath=join(directory,(c.community?`versions/${index.version}/`:"")+entry.poster);
+              i.posterPath=join(c.basePath,entry.poster);
             if (m.schema==="namicut.style/1" && entry.kind==="style" && typeof m.preview==="string" && /\.mp4$/i.test(m.preview)) {
               // Only accept a sibling file. libraryGet still checks the connected root and media size.
               if (!/[\\/\x00-\x1f:]/.test(m.preview) && !m.preview.startsWith("."))
@@ -202,6 +210,11 @@ export async function discoverCollections(root: LibraryRoot, options?: { instruc
             const req=inputs.get(s.entry.includes(":") ? root.id+":"+s.entry : c.id+":"+s.entry);
             if (req?.length) i.inputs=req;
           }
+        }
+        if (root.id === "private") {
+          const styles = index.items.filter((e: any) => e?.kind === "style").length;
+          const editable = !c.community && !c.issues.length && !index.items.some((e: any) => e?.kind === "scene" || e?.kind === "material") && (styles === 1 || index.items.length === 1);
+          for (const i of c.items) { i.home = c.community ? "downloaded" : "own"; if (editable && (i.kind === "style" || !styles)) i.editable = true; }
         }
       } catch (error) { c.issues.push(error instanceof Error ? error.message : String(error)); }
       collections.push(c); return true;
@@ -258,13 +271,19 @@ export async function readableRoots(workspace: string, builtin?: LibraryRoot) {
   return builtin ? [builtin, ...roots.filter(root => root.id !== builtin.id)] : roots;
 }
 
+/** A save before 0.16 made one folder per version. */
+export const olderSeries = (key: string) => /^((?:style|pack)-[a-f0-9]{20})-v([1-9]\d{0,5})$/.exec(key);
+
 async function catalogue(workspace: string, builtin?: LibraryRoot) {
   const roots: LibraryListing["roots"] = [], collections: LibraryCollection[] = [];
   for (const root of await readableRoots(workspace, builtin)) {
     try { await available(root); if (!root.hidden) collections.push(...await discoverCollections(root)); if (root !== builtin && root.id !== "private") roots.push({...root,available:true}); }
     catch (error) { if (root === builtin) throw error; roots.push({...root,available:false,issue:`Folder unavailable. Locate it or download its files from cloud storage, then retry. ${error instanceof Error ? error.message : ""}`}); }
   }
-  const all = collections.flatMap(c=>c.items).sort((a,b)=>kinds.indexOf(a.kind)-kinds.indexOf(b.kind)||a.name.localeCompare(b.name,undefined,{numeric:true}));
+  // Earlier apps saved every version as its own folder. Only the newest is shown.
+  const newest = new Map<string, number>(), series = (c: LibraryCollection) => c.rootId === "private" ? olderSeries(c.id.slice("private:".length)) : null;
+  for (const c of collections) { const s = series(c); if (s) newest.set(s[1], Math.max(newest.get(s[1]) ?? 0, Number(s[2]))); }
+  const all = collections.filter(c => { const s = series(c); return !s || Number(s[2]) === newest.get(s[1]); }).flatMap(c=>c.items).sort((a,b)=>kinds.indexOf(a.kind)-kinds.indexOf(b.kind)||a.name.localeCompare(b.name,undefined,{numeric:true}));
   return { roots, collections, all };
 }
 
@@ -430,6 +449,6 @@ export async function libraryResolver(workspace: string, id: string, builtin?: L
     const file = join(collection.path, "collection.json");
     const index = await exists(root, file) ? await json(root, file, 4_000_000) : null;
     const provenance = { ...attribution(index?.provenance), ...item.provenance };
-    return { collectionPath:collection.path, item: Object.keys(provenance).length ? { ...item, provenance } : item, root, file: await safe(root, item.path), provenance };
+    return { collectionPath:collection.path, basePath:collection.basePath ?? collection.path, item: Object.keys(provenance).length ? { ...item, provenance } : item, root, file: await safe(root, item.path), provenance };
   };
 }

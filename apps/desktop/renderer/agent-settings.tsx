@@ -846,13 +846,13 @@ export function ConnectAgents({
                     </div>
                   </div>
                   <div className="sx-row">
-                    <b>Use my styles</b>
+                    <b>Use and edit my Library</b>
                     <div className="sx-right">
                       <button
                         className={`nami-settings-switch ${options.library ? "on" : ""}`}
                         role="switch"
                         aria-checked={!!options.library}
-                        aria-label="Use my styles"
+                        aria-label="Use and edit my Library"
                         onClick={() => setOptions({ ...options, library: !options.library })}
                       />
                     </div>

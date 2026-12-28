@@ -7,7 +7,6 @@ import { editPage, readPage, editPack, readPack } from "../packages/project-core
 import { ProjectStore } from "../packages/project-core/store";
 import { connectRoot, listLibrary } from "../packages/motion/catalogue";
 import { readLibraryInstruction, pinLibraryInstruction, readProjectContext, requirementResults } from "../packages/motion/library-instructions";
-import { grantInstructionDestination, planInstructionSave, saveInstruction } from "../packages/motion/instruction-save";
 import { TOOLS, PROJECT_METHODS, WRITE_METHODS } from "../packages/mcp/tools";
 async function fixture(t:any) {
   const base=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),"namicut-instructions-")));t.after(()=>fs.rm(base,{recursive:true,force:true}));
@@ -66,38 +65,6 @@ test('source changes invalidate reviewed instruction selection',async t=>{
   await f.write('SKILL.md','Changed after preview');
   await assert.rejects(pinLibraryInstruction(f.workspace,f.item.id,f.store.directory,before.digest),/changed since preview/);
   assert.equal(f.store.project!.revision,0);
-});
-test('instruction saves require a write grant; copies publish readable immutable versions with dependencies',async t=>{
-  const f=await fixture(t),readRoot=await connectRoot(f.workspace,f.dest);
-  const request={destinationRootId:readRoot.id,collectionId:'personal',itemId:'my-edit',name:'My edit',version:'1.0.0',text:f.text,sourceId:f.item.id,expectedIndexDigest:null};
-  await assert.rejects(planInstructionSave(f.workspace,request),/writable/);
-  await grantInstructionDestination(f.workspace,f.dest);
-  const plan=await planInstructionSave(f.workspace,request);
-  await assert.rejects(saveInstruction(plan,'preview','req1'),/save intent/);
-  const result=await saveInstruction(plan,'save','req1');assert.deepEqual(await saveInstruction(plan,'save','req1'),result);
-  assert.equal(await fs.readFile(path.join(f.dest,result.path,'SKILL.md'),'utf8'),f.text);
-  const saved=(await listLibrary(f.workspace,{kind:'instruction'})).items.find(i=>i.itemId==='my-edit')!;
-  const read=await readLibraryInstruction(f.workspace,saved.id);assert.equal(read.text,f.text);assert.equal(read.checks[0].status,'missing');assert.equal(read.checks[1].status,'available');
-  assert(!read.files.some(x=>x.path.endsWith('private.txt')));
-  const plan2=await planInstructionSave(f.workspace,{...request,version:'1.0.1',text:'New version',expectedIndexDigest:result.indexDigest});
-  await saveInstruction(plan2,'save','req2');
-  assert.equal(await fs.readFile(path.join(f.dest,'skills/my-edit/1.0.0/SKILL.md'),'utf8'),f.text);
-  assert.equal(await fs.readFile(path.join(f.source,'SKILL.md'),'utf8'),f.text);
-  assert.equal((await listLibrary(f.workspace,{kind:'instruction'})).items.filter(i=>i.itemId==='my-edit').length,1);
-});
-test('save conflicts, changed source, locks and symlink escapes never publish partial collection updates',async t=>{
-  const f=await fixture(t),dest=await grantInstructionDestination(f.workspace,f.dest);
-  const req={destinationRootId:dest.id,collectionId:'personal',itemId:'edit',name:'Edit',version:'1.0.0',text:f.text,sourceId:f.item.id,expectedIndexDigest:null};
-  const plan=await planInstructionSave(f.workspace,req);
-  await fs.writeFile(path.join(f.dest,'.namicut-write-lock'),'other writer');await assert.rejects(saveInstruction(plan,'save','req'),/in progress/);assert.equal(await fs.readFile(path.join(f.dest,'.namicut-write-lock'),'utf8'),'other writer');await fs.rm(path.join(f.dest,'.namicut-write-lock'));
-  await f.write('SKILL.md','Changed');await assert.rejects(saveInstruction(plan,'save','req'),/changed since preview/);
-  await f.write('SKILL.md',f.text);
-  const outside=path.join(f.base,'outside');await fs.mkdir(outside);await fs.symlink(outside,path.join(f.dest,'skills'));
-  await assert.rejects(saveInstruction(plan,'save','req'),/outside|escape|allowed/i);assert.deepEqual(await fs.readdir(outside),[]);
-  await fs.rm(path.join(f.dest,'skills'));
-  const result=await saveInstruction(plan,'save','req');
-  await assert.rejects(planInstructionSave(f.workspace,{...req,version:'1.0.1'}),/Collection changed/);
-  assert(result.indexDigest);
 });
 test('context tools require explicit project targets and use the shared writer guard',()=>{
   for(const name of ['editor_project_context','editor_select_guidance'])assert(TOOLS.find(t=>t.name===name)!.inputSchema.required.includes('projectId'));

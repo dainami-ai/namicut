@@ -1,6 +1,6 @@
 import { projectRole, canCreate, isRole, permitsMethod, type ToolAccess } from "./roles";
 import type { BatchableCommand, Command } from "../project-core/index";
-import { TOOL_METHODS } from "./tools";
+import { editNeedsVideo, TOOL_METHODS } from "./tools";
 import { ToolFailure } from "./failures";
 
 // These inputs come from the editor's grant store, never the tool arguments,
@@ -115,6 +115,10 @@ const rules: Record<string, Rule> = {
   showStyles: (_, full) => full ? catalogue : denied(),
   graphicMatches: (_, full) => full ? view : denied(),
   libraryGraphicAdd: (_, full) => full ? need("project", "library", "edit") : denied(),
+  libraryAddMedia: (_, full) => full ? need("project", "library", "edit") : denied(),
+  // Never overwrites: a save is a new version, and removing asks the user in the app.
+  libraryManage: (_, full) => full ? need("catalogue", "library", "preferences") : denied(),
+  libraryEdit: (a, full) => full ? need(editNeedsVideo(a) ? "project" : "catalogue", "library", "preferences") : denied(),
   privatePack(a, full) {
     if (!full) denied();
     if (a.action === "draft") return need("project", "library");

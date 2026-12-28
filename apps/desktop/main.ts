@@ -29,11 +29,11 @@ import { CommunityShelf, SHELF } from "./community-shelf";
 import { isolateMotionFrames, motionConnections } from "../../packages/motion/isolation";
 import { packDirectory, packInstruction, packSource } from "../../packages/motion/style-pack";
 import { agentContext, readLibraryInstruction, pinLibraryInstruction, readProjectContext } from "../../packages/motion/library-instructions";
-import { grantInstructionDestination, planInstructionSave, saveInstruction, type InstructionSavePlan } from "../../packages/motion/instruction-save";
-import { authorPack } from "../../packages/motion/author-style";
+import { grantInstructionDestination } from "../../packages/motion/write-folder";
+import { authorPack, inTemp, readyChanges } from "../../packages/motion/author-style";
 import { readPrivatePack } from "../../packages/motion/private-pack";
 import { applyWalkthrough, prepareWalkthrough } from "../../packages/motion/walkthrough";
-import { checkGraphic, describeGraphic, graphicParameters, loadLibraryGraphic, readLibraryStyle, pinLibraryStyle, readPinnedStyle } from "../../packages/motion/library-items";
+import { checkGraphic, describeGraphic, loadLibraryGraphic, readLibraryStyle, pinLibraryStyle, readPinnedStyle } from "../../packages/motion/library-items";
 import { addStylePref, graphicPreferences, styleLessons, readStylePrefs, styleIdForPin, withGraphicDefaults } from "../../packages/motion/style-prefs";
 import { saveGraphic } from "../../packages/motion/portable-graphic";
 import { createHash } from "node:crypto";
@@ -57,7 +57,9 @@ import {parameterKey} from "../../packages/motion/preview-session";
 import { prepareCompositionMedia } from "../../packages/motion/prepare-media";
 import { configureMediaRuntime, configureMotionRuntime } from "../../packages/motion/index";
 import { assetRoots, grantAssetRoot, approvedFile, type AssetRoot } from "../../packages/project-core/asset-roots";
-import { copyStyle } from "../../packages/motion/copy-style";
+import { clearRemoved, copyItem, editItem, itemDigest, removeItem, restoreItem, undoEdit } from "../../packages/motion/own-items";
+import { libraryPage, pinnedPage } from "../../packages/motion/library-page";
+import { communityId, communityItem, communityRows, COMMUNITY, LIBRARY_METHODS, plainly } from "./library-agent";
 import { bundledSkills, resolveLibraryGraphicId, listLibrary, readLibraryFile, resolveLibraryItem, connectRoot, updateRoot } from "../../packages/motion/catalogue";
 import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, pinVariableAssets, pinProjectImages } from "../../packages/motion/source-package";
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
@@ -98,7 +100,7 @@ import { readLocalDraft, writeLocalDraft } from "./agent-drafts";
 import { AccessProblem, accessSummary, explainAccess, sessionTools } from "./agent-access-help";
 import { pairedExample, accessHelp, teamGuide } from "../../packages/mcp/paired";
 import { handoff } from "../../packages/project-core/handoff";
-import { pairedOnly, TOOLS, TOOL_METHODS, PROJECT_METHODS } from "../../packages/mcp/tools";
+import { editNeedsVideo, pairedOnly, TOOLS, TOOL_METHODS, PROJECT_METHODS } from "../../packages/mcp/tools";
 import { AGENT_GUIDE } from "../../packages/mcp/guide";
 import { changesPicture, guide, LOOK, PICTURE_TOPIC, STILL } from "../../packages/mcp/topics";
 import { describeTool, recordsEdit } from "../../packages/mcp/contract";
@@ -293,11 +295,21 @@ if (process.platform === "win32") {
   });
 }
 configureMediaTools();
-const instructionSavePlans = new Map<string, InstructionSavePlan>();
 const communityImports = new Map<string, {workspace:string; bytes:Buffer; entry:CommunityEntry}>();
 const communityJobs = new Map<string, AbortController>();
 // A development build can look at a practice shelf on this computer before anything is published.
 const shelf = new CommunityShelf(!app.isPackaged && process.env.NAMI_LIBRARY_SHELF || SHELF, path.join(app.getPath("userData"), "community"), __NAMI_VERSION__);
+/** Only items on the checked online list. The bytes must match the row that was shown. */
+async function downloadCommunity(workspace:string,id:string,signal:AbortSignal,progress:(done:number)=>void,check?:()=>void) {
+  const {item,bytes}=await shelf.pack(id,signal,progress);
+  check?.();
+  if(ui.root!==workspace)throw new Error("Workspace changed. Reopen the Library.");
+  const have=await installedCommunity(workspace,"private",item.id);
+  if(have.index&&!have.index.community)throw new Error(`Your library already has its own “${item.name}”. Rename yours first.`);
+  const result=await installCommunity(workspace,"private",bytes,have.digest,signal);
+  return {id:`private:${item.id}:${item.id}`,name:item.name,version:item.version,...(result.alreadyInstalled?{alreadyHere:true}:{})};
+}
+const fileDigest=async(file:string)=>createHash("sha256").update(await fs.readFile(file)).digest("hex");
 function communitySource(id:string) {
   const imported=communityImports.get(id);
   if(!imported)throw new Error("Choose the archive again.");
@@ -3857,6 +3869,7 @@ async function dispatch(
       await store.setWorkspace(resolved, { deferListing: true });
       startupWorkspace="";
       libraries = await readLibraries(store.root);
+      void clearRemoved(store.root).catch(e => console.warn("[library] removed items", e));
       if (store.root !== previousRoot && (await readAccess(accessFile))?.enabled) {
         await disableMcp();
         await writeAccess(accessFile, false, previousRoot);
@@ -4039,14 +4052,6 @@ async function dispatch(
         return result;
       } catch(e){await fs.rm(directory,{recursive:true,force:true});throw e;}
     }
-    case "libraryPreviewValues": {
-      if(agent)throw new Error("Edit library previews in the app");
-      const preview=templatePreviews.get(a.previewId);
-      if(!preview?.libraryItem||preview.workspace!==store.root)throw new Error("Preview expired. Reopen the graphic.");
-      const values=graphicParameters(preview.motion,a.parameters);
-      preview.motion={...preview.motion,parameters:values,revision:preview.motion.revision+1};
-      return preview.motion;
-    }
     case "libraryGraphicAdd": {
       ensureIdle(store,agent);
       const project=store.project,directory=store.directory,workspace=store.root;
@@ -4069,26 +4074,75 @@ async function dispatch(
       };
       return state(store);
     }
-    case "libraryCopyStyle": {
-      if(agent || a.workspace!==store.root)throw new Error("Make a copy from the current Library.");
-      const id=await copyStyle(store.root,a.id,a.digest,a.name);
-      return {id};
+    case "libraryEdit": {
+      const workspace=store.root;
+      if(a.action!=="draft"&&a.action!=="save")throw new Error("Choose draft or save.");
+      const {id,digest,kind,changes,review}=a;
+      const result=await inTemp(async temp=>{
+        const ready=await readyChanges(store,changes,id,temp);
+        ctx.check?.();
+        if(store.root!==workspace)throw new Error("Workspace changed. Reopen the Library.");
+        return editItem(workspace,{id,digest,kind,changes:ready,review},a.action==="save",{checked:agent});
+      });
+      if(result.saved)emit({type:"libraryChanged",id:result.id});
+      return result;
+    }
+    case "libraryManage": {
+      const workspace=store.root;
+      const done=async(id:string,more={})=>{emit({type:"libraryChanged",id});return {id,digest:await itemDigest(workspace,id).catch(()=>undefined),...more};};
+      if(a.action==="restore"){const back=await restoreItem(workspace,a.receipt);emit({type:"libraryChanged"});return back;}
+      if(typeof a.id!=="string"||!a.id)throw new Error("Give the id of a Library item.");
+      const online=communityId(a.id);
+      if(a.action==="download"||a.action==="update"){
+        if(!online)throw new Error("Choose a community id from editor_library_list with source community. Web addresses are not accepted.");
+        const {id,...more}=await downloadCommunity(workspace,online,new AbortController().signal,()=>{},ctx.check);
+        return done(id,more);
+      }
+      if(a.action==="copy"){
+        let id=a.id;
+        if(id.startsWith(COMMUNITY)&&online){id=`private:${online}:${online}`;if(!(await installedVersions(workspace,[online])).size)await downloadCommunity(workspace,online,new AbortController().signal,()=>{},ctx.check);}
+        const {item}=await resolveLibraryItem(workspace,id,defaultSkills);
+        ctx.check?.();
+        const copy=await copyItem(workspace,id,a.digest,a.name??item.name+" copy",defaultSkills);
+        emit({type:"libraryChanged",id:copy.id});return copy;
+      }
+      if(a.action==="undo"){const back=await undoEdit(workspace,a.id);emit({type:"libraryChanged",id:a.id});return back;}
+      if(a.action==="remove"){
+        const {item}=await resolveLibraryItem(workspace,a.id,defaultSkills);
+        if(agent){
+          const answer=await dialog.showMessageBox(win,{type:"question",message:`Remove “${item.name}” from My Library?`,detail:`${ctx.client??"Your agent"} asks. Videos that use it keep their own copy.`,buttons:["Keep","Remove"],cancelId:0,defaultId:0});
+          ctx.check?.();
+          if(answer.response!==1)throw new ToolFailure("invalid_input","The user kept it. Nothing was removed. Do not ask again.",{guided:true});
+        }
+        const gone=await removeItem(workspace,a.id);emit({type:"libraryChanged"});return gone;
+      }
+      throw new Error("Choose download, update, copy, undo, remove or restore.");
     }
     case "libraryAddMedia": {
-      if(agent)throw new Error("Add media from the Library in the app.");
       ensureIdle(store,agent);
       const project=store.project;
-      if(!project || project.id!==a.projectId || project.revision!==a.revision || !Number.isSafeInteger(a.start) || a.start<0)
+      if(!project || (!agent && project.id!==a.projectId) || project.revision!==a.revision || !Number.isSafeInteger(a.start) || a.start<0)
         throw new Error("Project changed. Reopen the Library.");
       const {item,file}=await resolveLibraryItem(store.root,a.id);
       if(item.kind!=="material" || !/\.(mp3|wav|m4a|png|webp|jpe?g|mp4)$/i.test(file))throw new Error("Choose a picture, sound or video.");
+      if(agent && a.digest!==await fileDigest(file))throw new Error("This item changed. Read it again with editor_library_get.");
       if(store.project!==project)throw new Error("Project changed. Reopen the Library.");
       await job(store,"Adding media…",()=>store.importFiles([file],a.revision,{trusted:true,mode:"copy",start:a.start}));
       if(store.project?.id===project.id){
         const added=store.project.assets.filter(v=>!project.assets.some(old=>old.id===v.id));
-        await materials.addImported(store,added.map(v=>v.id),"user").catch(e=>console.warn("[materials] library import",e));
+        await materials.addImported(store,added.map(v=>v.id),agent?"agent":"user").catch(e=>console.warn("[materials] library import",e));
+        if(agent){
+          const ids=new Set(added.map(v=>v.id)),saved=store.project;
+          return {revision:saved.revision,name:item.name,assetIds:[...ids],clipIds:saved.clips.filter(c=>c.assetId&&ids.has(c.assetId)).map(c=>c.id)};
+        }
       }
       return state(store);
+    }
+    case "libraryPage": {
+      if(agent)throw new Error("Read this with editor_library_get.");
+      if(a.id!==undefined)return libraryPage(store.root,a.id,defaultSkills).catch(e=>{throw e?.code==="ENOENT"?new Error("This is no longer in your Library."):e;});
+      if(!store.project||store.project.id!==a.projectId)throw new Error("Open the intended project first");
+      return pinnedPage(store.project,store.directory);
     }
     case "libraryStyle": {
       const result=await readLibraryStyle(store.root,a.id);
@@ -4099,11 +4153,16 @@ async function dispatch(
       if (!agent) throw new Error("Use a connected agent to prepare a private pack.");
       if (a.action === "draft") return authorPack(store, a);
       ensureIdle(store, agent);
-      if (a.action === "save") return authorPack(store, a, true);
+      if (a.action === "save") { const saved = await authorPack(store, a, true); emit({ type: "libraryChanged", id: saved.id }); return saved; }
       if (a.action === "apply") return applyWalkthrough(store, a.revision, a.walkthrough, a.review, ctx.owner);
       throw new Error("Choose draft, save or apply.");
     }
     case "libraryItem": {
+      if (String(a.id).startsWith(COMMUNITY)) {
+        const items = (await shelf.list()).items, found = items.find(i => COMMUNITY + i.id === a.id);
+        if (!found) throw new Error("This is no longer in the community.");
+        return communityItem(found, await installedVersions(store.root, [found.id]));
+      }
       const style = ctx.store?.project?.library?.style;
       const member = style?.pack?.members.find(m => m.id === a.id);
       if (ctx.store && !member) throw new Error("Choose a selected pack member from editor_project_context or omit projectId to inspect the workspace library.");
@@ -4118,7 +4177,7 @@ async function dispatch(
         try { return describeGraphic(await loadLibraryGraphic(store.root, item.id, dir, style, store.directory)); }
         finally { await fs.rm(dir, { recursive: true, force: true }); }
       }
-      if(item.kind!=="style"&&item.kind!=="instruction")throw new Error("Choose a graphic, style or instruction.");
+      if(item.kind==="material"){const {file}=await resolveLibraryItem(store.root,a.id,defaultSkills);return {item,digest:await fileDigest(file),bytes:(await fs.stat(file)).size};}
       return dispatch(item.kind==="style"?"libraryStyle":"libraryInstruction",a,agent,ctx);
     }
     case "libraryInstruction": {
@@ -4190,19 +4249,6 @@ async function dispatch(
       if(store.root!==workspace)throw new Error("Workspace changed. Choose the folder again.");
       return grantInstructionDestination(workspace,result.filePaths[0]);
     }
-    case "librarySavePlan": {
-      const plan=await planInstructionSave(store.root,a);
-      for(const [id,p] of instructionSavePlans)if(p.expiresAt<Date.now())instructionSavePlans.delete(id);
-      if(instructionSavePlans.size>=100)instructionSavePlans.delete(instructionSavePlans.keys().next().value!);
-      const planId=uid();instructionSavePlans.set(planId,plan);
-      return {planId,expiresAt:plan.expiresAt,name:plan.manifest.name,version:plan.request.version,files:["SKILL.md","instruction.json",...plan.files.map(f=>f.path)],requirements:plan.manifest.requirements};
-    }
-    case "librarySave": {
-      const plan=instructionSavePlans.get(a.planId);
-      if(!plan||plan.workspace!==store.root)throw new Error("Save preview expired. Review it again.");
-      const result=await saveInstruction(plan,a.intent,a.requestId);
-      store.onChange();return result;
-    }
     case "projectStyle": {
       if(!store.project||a.projectId!==store.project.id)throw new Error("Open the intended project first");
       return store.project.library?.style?readPinnedStyle(store.directory,store.project.library.style):null;
@@ -4217,12 +4263,8 @@ async function dispatch(
       if(typeof a.requestId!=="string"||communityJobs.has(a.requestId))throw new Error("A unique request is required");
       const workspace=store.root,controller=new AbortController();communityJobs.set(a.requestId,controller);
       try {
-        const {item,bytes}=await shelf.pack(a.id,controller.signal,done=>emit({type:"communityProgress",requestId:a.requestId,done}));
-        if(store.root!==workspace)throw new Error("Workspace changed. Reopen the Library.");
-        const have=await installedCommunity(workspace,"private",item.id);
-        if(have.index&&!have.index.community)throw new Error(`Your library already has its own “${item.name}”. Rename yours first.`);
-        await installCommunity(workspace,"private",bytes,have.digest,controller.signal);store.onChange();
-        return {itemId:`private:${item.id}:${item.id}`};
+        const {id}=await downloadCommunity(workspace,a.id,controller.signal,done=>emit({type:"communityProgress",requestId:a.requestId,done}));store.onChange();
+        return {itemId:id};
       }finally{communityJobs.delete(a.requestId);}
     }
     case "communityArchive": {
@@ -4269,6 +4311,10 @@ async function dispatch(
         libraryView = a.open ? {workspace:store.root, styleId:a.styleId, editing:!!a.editing} : undefined;
       return true;
     case "libraryList": {
+      if (agent && a.source === "community") {
+        const { items } = await shelf.list();
+        return communityRows(items, await installedVersions(store.root, items.map(i => i.id)), a);
+      }
       const listing = await listLibrary(store.root, a, defaultSkills);
       const id = libraryView?.workspace === store.root && libraryView.styleId;
       return {...listing,workspaceId:store.root,
@@ -5253,7 +5299,11 @@ const agentRequests = new RequestResults();
 async function showStyles(session: AgentSession, args: any, callId: string, check: () => void, allowed: (id: string) => boolean) {
   const workspace = ui.root;
   const ids: string[] = args.styleIds ?? [];
-  if (ids.length) {
+  const online = ids.filter(id => id.startsWith(COMMUNITY));
+  if (online.length) {
+    if (ids.length > 1) throw new Error("Show one community style at a time.");
+    if (!(await shelf.list()).items.some(i => i.kind === "style" && COMMUNITY + i.id === online[0])) throw new Error("This style is no longer in the community.");
+  } else if (ids.length) {
     const styles = await listLibrary(workspace, {kind:"style", itemIds:ids}, defaultSkills);
     if (styles.total !== ids.length) throw new Error("Style unavailable. List the current workspace styles again.");
   }
@@ -5270,7 +5320,7 @@ async function showStyles(session: AgentSession, args: any, callId: string, chec
   if (win.isMinimized()) win.restore();
   win.showInactive();
   const result = args.beside ? await beside.show({sessionId: session.id, client:session.client, connectorPid:session.pid, video:"My Library", library:true})
-    : {message:"Opened My Library.", movedAgent:false};
+    : {message:"Opened the Library.", movedAgent:false};
   return {styleIds:ids, projectId, ...result};
 }
 
@@ -5336,8 +5386,8 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
       throw new ToolFailure("denied", "Agent access changed.");
   }, () => true);
   // Library browsing stays project-free. An explicit project requests an immutable member.
-  const projectMember = method === "libraryItem" && args.projectId !== undefined;
-  if (projectMember && (typeof args.projectId !== "string" || !args.projectId)) throw new Error("Choose a projectId.");
+  const projectMember = (method === "libraryItem" && args.projectId !== undefined) || (method === "libraryEdit" && editNeedsVideo(args));
+  if (projectMember && method === "libraryItem" && (typeof args.projectId !== "string" || !args.projectId)) throw new Error("Choose a projectId.");
   if (!PROJECT_METHODS.has(method) && !projectMember) return dispatch(method, args, true);
   const nameOf = (id: string) => `"${ui.sessions.find((s) => s.id === id)?.project.name || id}"`;
   const { projectId, pinnedNow } = agents.resolve(
@@ -5652,8 +5702,8 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
       if (response.response !== 1) return reject();
       return showStyles(session, a, randomUUID(), check, id => includesProject(grant, id));
     }
-    if (name === "editor_library_list" || (name === "editor_library_get" && !proof.target.projectId)) {
-      return projectResult(await dispatch(TOOL_METHODS[name], a, true));
+    if (["editor_library_list", "editor_library_get", "editor_library_edit", "editor_library_manage"].includes(name) && !proof.target.projectId) {
+      return projectResult(await operationScope.run({ check }, () => plainly(dispatch(TOOL_METHODS[name], a, true, { client: row.name, check }))));
     }
     const projectId = proof.target.projectId;
     if (!projectId) return reject();
@@ -5801,7 +5851,6 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
             : "Call editor_cutout again with this assetId to check progress.";
           return projectResult({ ...result, hint, ...(asset ? {asset: {id:asset.id, name:asset.name}} : {}) });
         }
-        if (method === "privatePack" && a.action === "save") await confirm("Save this private style to My Library?");
         if (method === "stylePrefs" && writesStylePrefs(a)) await confirm("Update shared style preferences?");
         if (method === "export" || method === "exportSubmit") {
           const job = await dispatch("exportSubmit", { ...args, projectId }, true, ctx);
@@ -5871,7 +5920,8 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
           agents.noteWrite(session, projectId);
           agents.activity(session, "editing", "Editing");
         }
-        const result = await operationScope.run({ check: verify, inputs }, () => dispatch(method, args, true, ctx));
+        const run = () => dispatch(method, args, true, ctx);
+        const result = await operationScope.run({ check: verify, inputs }, () => LIBRARY_METHODS.has(method) ? plainly(run()) : run());
         verify();
         if (method === "reference" && args.saved) {
           return projectResult({ revision: result.revision, looks: result.looks.map(({ copy, ...look }: { copy: unknown }) => look) });
@@ -6404,6 +6454,7 @@ app.whenReady().then(async () => {
     }
   }
   libraries = await readLibraries(store.root);
+  void clearRemoved(store.root).catch(e => console.warn("[library] removed items", e));
   // Access the user left on comes back with a fresh port and key; configured agents reconnect.
   if (shouldRestore(await readAccess(accessFile), store.root))
     await enableMcp().catch(async () => { await disableMcp(); console.error("Agent access could not restart"); });

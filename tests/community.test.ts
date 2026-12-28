@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {gzipSync,gunzipSync} from 'node:zlib';
 import {ProjectStore} from '../packages/project-core/store';
-import {grantInstructionDestination} from '../packages/motion/instruction-save';
+import {grantInstructionDestination} from '../packages/motion/write-folder';
 import {archiveLimits,decodeCommunityArchive,encodeCommunityArchive,installCommunity,installedCommunity,communityPreview} from '../packages/motion/community';
 import {listLibrary} from '../packages/motion/catalogue';
 import {loadLibraryGraphic,readPinnedStyle} from '../packages/motion/library-items';

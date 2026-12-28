@@ -21,7 +21,7 @@ export function assetType(i: LibraryItem) {
 export function browseMatch(i: LibraryItem, filters: BrowseFilters) {
   if (filters.section === "assets") {
     if (i.kind === "style" || i.kind === "instruction") return false;
-    if (!filters.includeParts && i.styles.length && i.kind !== "material") return false;
+    if (!filters.includeParts && i.styles.length && (i.kind !== "material" || i.home)) return false;
     if (filters.assetType && assetType(i) !== filters.assetType) return false;
   }
   if (filters.section === "skills" && (i.kind !== "instruction" || (!filters.includeParts && i.styles.length))) return false;

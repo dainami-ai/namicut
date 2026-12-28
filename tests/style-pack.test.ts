@@ -206,7 +206,7 @@ test("image variables: portable graphics declare them; older manifests still loa
 });
 
 import { addStylePref, readStylePrefs, styleIdForPin } from "../packages/motion/style-prefs";
-import { grantInstructionDestination } from "../packages/motion/instruction-save";
+import { grantInstructionDestination } from "../packages/motion/write-folder";
 import { TOOLS } from "../packages/mcp/tools";
 import { AGENT_GUIDE } from "../packages/mcp/guide";
 
