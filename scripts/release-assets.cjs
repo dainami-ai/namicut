@@ -5,6 +5,21 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
 
+function cleanRevision() {
+  const git = (...args) => require("node:child_process").execFileSync("git", args, { cwd: path.join(__dirname, ".."), encoding: "utf8" }).trim();
+  const head = git("rev-parse", "HEAD");
+  if (!/^[a-f0-9]{40}$/.test(head)) throw Error("Expected a full Git commit.");
+  if (git("status", "--porcelain")) throw Error("The checkout has uncommitted changes.");
+  return head;
+}
+
+function checkMacBuild(read, version, head) {
+  const built = read("CFBundleShortVersionString");
+  if (built !== version) throw Error(`the archived app is ${built}, package.json says ${version}.`);
+  if (read("NamiCutBuildCommit") !== head)
+    throw Error("The archived Mac app must be rebuilt from the release commit.");
+}
+
 function checkFeed(feed) {
   if (feed?.provider !== "github" || feed.owner !== "dainami-ai" || feed.repo !== "namicut" ||
       feed.releaseType !== "release" || feed.private || "token" in feed || feed.host || feed.protocol || feed.channel)
@@ -35,5 +50,5 @@ function checkAsset(metadata, file, version) {
   return bytes;
 }
 
-module.exports = { checkFeed, checkBundle, checkAsset };
+module.exports = { cleanRevision, checkMacBuild, checkFeed, checkBundle, checkAsset };
 if (require.main === module) checkBundle(process.argv[2], process.env.WINDOWS_PUBLISHER_NAME || "");

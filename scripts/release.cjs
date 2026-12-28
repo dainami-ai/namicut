@@ -10,7 +10,7 @@ const { execFileSync, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
-const { checkFeed, checkBundle, checkAsset } = require("./release-assets.cjs");
+const { cleanRevision, checkMacBuild, checkFeed, checkBundle, checkAsset } = require("./release-assets.cjs");
 const { windowsFiles } = require("./release-windows.cjs");
 
 const root = path.join(__dirname, "..");
@@ -49,14 +49,16 @@ const body = entry.split("\n").slice(1).filter((l) => !/^\[Full release on GitHu
 if (!title || !body) fail(`the CHANGELOG.md entry for ${version} needs a title and a list of changes.`);
 
 // Check the app inside the actual download. A valid app beside an old ZIP is insufficient.
-function verifyMacArchive() {
+function verifyMacArchive(head) {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "namicut-release-"));
   try {
     execFileSync("/usr/bin/ditto", ["-x", "-k", files[0], scratch]);
     const app = path.join(scratch, "NamiCut.app");
     const plist = path.join(app, "Contents", "Info.plist");
-    const built = execFileSync("/usr/bin/defaults", ["read", plist, "CFBundleShortVersionString"], { encoding: "utf8" }).trim();
-    if (built !== version) throw Error(`the archived app is ${built}, package.json says ${version}.`);
+    checkMacBuild(key => {
+      const value = run("/usr/bin/defaults", ["read", plist, key]);
+      return value.status === 0 ? value.stdout.trim() : null;
+    }, version, head);
     if (run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]).status !== 0) throw Error("the archived app's signature does not verify.");
     const identity = run("/usr/bin/codesign", ["-dv", "--verbose=2", app]);
     if (identity.status !== 0 || !/^Identifier=ai\.nami\.editor$/m.test(identity.stderr) ||
@@ -68,10 +70,12 @@ function verifyMacArchive() {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 }
-try { verifyMacArchive(); } catch (error) { fail(error.message); }
+let head;
+try {
+  head = cleanRevision();
+  verifyMacArchive(head);
+} catch (error) { fail(error.message); }
 
-const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
-if (execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }).trim()) fail("the checkout has uncommitted changes.");
 // Publisher authentication and repository visibility are independent of app authentication.
 function api(endpoint) {
   const result = run("gh", ["api", endpoint]);

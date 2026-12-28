@@ -6,6 +6,8 @@ const path = require("node:path");
 const { withScratch } = require("./scratch.cjs");
 const { execFileSync, spawnSync } = require("node:child_process");
 
+const { cleanRevision } = require("./release-assets.cjs");
+
 function findIdentity() {
   const out = spawnSync("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"], { encoding: "utf8" }).stdout || "";
   const names = [...out.matchAll(/"Developer ID Application: ([^"]+)"/g)].map((match) => match[1]);
@@ -15,12 +17,13 @@ function findIdentity() {
 }
 
 /** electron-builder overrides for a signed (optionally notarized) build. Base configuration comes from package.json. */
-function signedConfig({ identity, notarize, notaryArgs, extra = {} }) {
+function signedConfig({ revision, identity, notarize, notaryArgs, extra = {} }) {
   return {
     forceCodeSigning: true,
     ...extra,
     mac: {
       identity,
+      extendInfo: { ...require("../package.json").build.mac.extendInfo, NamiCutBuildCommit: revision },
       hardenedRuntime: true,
       notarize: false,
       entitlements: "build/entitlements.mac.plist",
@@ -49,6 +52,10 @@ function notarizeBundle(bundle, notaryArgs, execute = execFileSync) {
 
 /** Signs the app, then writes release/mac-arm64/NamiCut.app plus the zip, blockmap and latest-mac.yml in-app updates use. */
 async function pack({ notarize = false, extra } = {}) {
+  const revision = cleanRevision();
+  for (const task of ["build:transcription", "build:export-browser", "build:icons", "build:native", "build"])
+    execFileSync("npm", ["run", task], { cwd: path.join(__dirname, ".."), stdio: "inherit" });
+  if (cleanRevision() !== revision) throw Error("The source commit changed during the Mac build.");
   const notaryArgs = process.env.NAMI_NOTARY_PROFILE
     ? ["--keychain-profile", process.env.NAMI_NOTARY_PROFILE]
     : process.env.APPLE_API_KEY && process.env.APPLE_API_KEY_ID && process.env.APPLE_API_ISSUER
@@ -59,10 +66,10 @@ async function pack({ notarize = false, extra } = {}) {
   const identity = process.env.NAMI_SIGNING_IDENTITY || findIdentity();
   console.log(`Signing with: ${identity}`);
   // The zip target also leaves the signed app in release/mac-arm64; it is zipped after afterSign, so it carries the staple.
-  await build({ config: signedConfig({ identity, notarize, notaryArgs, extra }), targets: Platform.MAC.createTarget(["zip"], Arch.arm64), publish: "never" });
+  await build({ config: signedConfig({ revision, identity, notarize, notaryArgs, extra }), targets: Platform.MAC.createTarget(["zip"], Arch.arm64), publish: "never" });
   console.log(notarize ? "Signed and notarized local app built. Nothing published." : "Signed local app built (not notarized). Nothing published.");
 }
-module.exports = { pack, notarizeBundle };
+module.exports = { pack, notarizeBundle, signedConfig };
 if (require.main !== module) return;
 pack({ notarize: process.argv.includes("--notarize") }).catch((error) => {
   console.error("Signed packaging failed:", error.message);

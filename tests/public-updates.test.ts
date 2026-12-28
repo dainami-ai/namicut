@@ -75,6 +75,21 @@ for (const [platform, channel, suffix] of [["darwin", "latest-mac.yml", "arm64-m
   });
 }
 
+test("the signed Mac bundle must match the release commit even when versions match", () => {
+  const { signedConfig } = load("./scripts/pack-signed.cjs");
+  const { checkMacBuild } = load("./scripts/release-assets.cjs");
+  const head = "a".repeat(40);
+  const { extendInfo } = signedConfig({ revision: head }).mac;
+  assert.deepEqual(extendInfo, { ...pkg.build.mac.extendInfo, NamiCutBuildCommit: head });
+  const plist: Record<string, string | undefined> = { ...extendInfo, CFBundleShortVersionString: pkg.version };
+  const verify = () => checkMacBuild((key: string) => plist[key], pkg.version, head);
+  verify();
+  for (const stale of ["b".repeat(40), head.slice(0, 7), "", undefined]) {
+    plist.NamiCutBuildCommit = stale;
+    assert.throws(verify, /release commit/);
+  }
+});
+
 test("bundled metadata must be public and pin the expected Windows publisher", async t => {
   const { checkBundle } = load("./scripts/release-assets.cjs");
   const dir = await mkdtemp(path.join(os.tmpdir(), "bundle-"));

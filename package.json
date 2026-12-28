@@ -29,7 +29,7 @@
     "build:icons": "node scripts/build-icons.mjs",
     "build:transcription": "node scripts/bundle-whisper.mjs",
     "build:export-browser": "node scripts/bundle-export-browser.mjs",
-    "pack:signed": "npm run build:transcription && npm run build:export-browser && npm run build:icons && npm run build:native && npm run build && node scripts/pack-signed.cjs",
+    "pack:signed": "node scripts/pack-signed.cjs",
     "check:style": "node scripts/check-style.mjs",
     "test:community": "node scripts/test-community.mjs",
     "release": "node scripts/release.cjs"
