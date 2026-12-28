@@ -22,6 +22,7 @@ import { shortStep, undoStep, type UndoStep } from "./undo-steps";
 import { readPosts } from "./project-home";
 import { deriveStage, shownStage } from "./home-types";
 import { hasMedia, postFacts, readTimelineEdited } from "./project-stage";
+import { pictureAsset } from "./media-buckets";
 import { PendingHistory, prepareChange, finishChange, recoverChange, markTakeover, readChangeValues, readChanges, recordTakeover, savedReceipts, savedTakeovers } from "./change-log";
 import { RECEIPT_LIMIT, changeSummary, newChangeId, rebase, touchedValues, touches, type ChangeOwner, type Receipt } from "./change-touch";
 import { UndoBlocked, ownerAfter, takeBack, undoRight, type ChangeValues, type Takeover, type UndoActor } from "./selective-undo";
@@ -1117,7 +1118,7 @@ export class ProjectStore {
         const picture: string | undefined = draft.pack?.covers?.find((c: { picked?: boolean }) => c.picked)?.path;
         const hasPreview = !!picture ||
           delivery.exports.some((r) => !r.kind || r.kind === "video") ||
-          p.assets.some((a: Asset) => a.kind === "video" || a.kind === "image");
+          !!pictureAsset(p);
         const recordingByAsset = new Map((p as Project).takes.flatMap(t =>
           t.assetIds.map(id => [id, t.sceneId || t.id] as const)));
         return {

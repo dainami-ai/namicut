@@ -38,6 +38,15 @@ export function appKind(p: Source, a: Asset, wallpapers = wallpaperIds(p)): AppK
   if (a.kind === "image" && !a.originalPath && WALLPAPER_NAME.test(a.name)) return "wallpaper";
   return undefined;
 }
+/** The media a project's Home picture comes from: its first video or image, never a wallpaper or a style's own file. */
+export function pictureAsset(p: Source) {
+  const wallpapers = wallpaperIds(p);
+  return p.assets.find((a) => {
+    if (a.kind !== "video" && a.kind !== "image") return false;
+    const kind = appKind(p, a, wallpapers);
+    return kind !== "wallpaper" && kind !== "style";
+  });
+}
 /** Record takes and the Page's filmed video. With `suggested`, also the footage the Page offers as the film. */
 export function filmIds(p: Source, m: Listed, suggested = true) {
   const ids = new Set<string>();
