@@ -1,12 +1,12 @@
 # Updating NamiCut
 
-Use **Settings → Version → Check for updates**. Choose **Download**, then **Restart to update** after saving your work and finishing recordings and exports. Public builds need no GitHub account or GitHub CLI. The app checks after launch and every six hours unless you turn off automatic checks. You choose when to download and restart.
+Open **Settings → About** and click the refresh icon (**Check for updates**). Choose **Update to** followed by the new version number, then **Restart to update** after saving your work and finishing recordings and exports. Public builds need no GitHub account or GitHub CLI. The app checks after launch and every six hours unless you turn off **Check automatically** under **Settings → General → Updates**. You choose when to download and restart.
 
 ## Moving from a private build
 
 Older installations, including 0.16.0, keep the feed settings they shipped with. Making the repository public cannot remove their GitHub login prompt.
 
-* If you already have working GitHub CLI access, check for a newer signed full release in Settings. Install the first version with public updates once through the old updater. If access fails, use the manual option below.
+* If you already have working GitHub CLI access, check for a newer signed full release under **Settings → About** (called **Version** in some older builds). Install the first version with public updates once through the old updater. If access fails, use the manual option below.
 * Without a login, wait until the new release is public. Download the app once from [official NamiCut releases](https://github.com/dainami-ai/namicut/releases/latest). Use the version identified in the release notes as supporting public updates, or a newer version. Builds without an updater (including 0.3.0 and earlier) and unsigned Windows builds also need this step.
 * On Apple Silicon, quit NamiCut, unzip the `arm64-mac.zip` file and replace NamiCut in Applications. On Windows x64, quit NamiCut and run the signed `windows-x64-setup.exe` installer under the same user account. If the latest release omits Windows, wait for a newer Windows release. Never install a test artifact or disable OS signature checks.
 * Keep your workspace, projects and app data. Back up important projects first. Reopen a saved project, confirm the version in Settings and check for updates again. Future public builds use the same release page without a login.
