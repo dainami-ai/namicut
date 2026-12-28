@@ -123,32 +123,33 @@ export function LibraryBrowser({projects=[],embedded=false,suspended,start:openi
     return item;
   };
   async function getRow(i:ShelfRow){if(await shelf.get(i))setGeneration(v=>v+1);}
-  /** The library id of a community item, downloading what is shown first. */
-  const bring=async(i:ShelfRow)=>i.installed&&!i.update?i.itemId:shelf.get(i).then(id=>{if(id)setGeneration(v=>v+1);return id;});
+  /** The library id of a community item, downloading what is shown first, and the digest of what was shown. */
+  const bring=async(i:ShelfRow)=>i.installed&&!i.update?{id:i.itemId,digest:here?.item.id===i.itemId?here.digest:undefined}:shelf.get(i).then(got=>{if(got)setGeneration(v=>v+1);return got;});
   // What an open form started from. An agent's save in between must not be written over.
   const began=useRef<{id:string;digest?:string}|null>(null);
   useEffect(()=>{if(!editing&&!writing)began.current=null;else if(here&&began.current?.id!==here.item.id)began.current={id:here.item.id,digest:here.digest};},[editing,writing,here]);
   const asking=useRef(open);asking.current=open;
   async function useRow(i:ShelfRow){
-    const from=open,seen=i.installed&&!i.update?here?.digest:undefined,id=await bring(i);
+    const from=open,got=await bring(i);
     // The person moved on while it was coming. It is in their library now.
-    if(id&&asking.current===from)await use(await find(id),seen);
+    if(got&&asking.current===from)await use(await find(got.id),got.digest);
   }
-  /** `digest`: what the open page shows. Something else is never used in its place. */
-  async function use(item:LibraryItem,digest?:string){if(project)await attempt(()=>put(item,project,digest));else setChoosing({item,digest});}
-  async function put(item:LibraryItem,before:Project,seen?:string){
+  /** `shown`: the digest of the open page, or of the card at the click. Something else is never used in its place. */
+  async function use(item:LibraryItem,shown?:string){await attempt(async()=>{
+    const digest=shown??(await window.nami.call("libraryPage",{id:item.id})).digest;
+    if(project)await put(item,project,digest);else setChoosing({item,digest});
+  });}
+  async function put(item:LibraryItem,before:Project,digest?:string){
     const args={projectId:before.id,revision:before.revision};let state;
     if(item.kind==="style"){
-      const digest=seen??(await window.nami.call("libraryPage",{id:item.id})).digest;
       state=await window.nami.call("selectGuidance",{...args,style:item.id,styleDigest:digest});
     }else if(item.kind==="instruction"){
-      const digest=seen??(await window.nami.call("libraryPage",{id:item.id})).digest;
       state=await window.nami.call("selectGuidance",{...args,instructions:[...otherSkills(before,item),{id:item.id,digest}]});
     }else if(item.kind==="graphic"){
-      const {motion,digest}=await window.nami.call("libraryGraphicPreview",{id:item.id});
-      if(seen&&digest!==seen)throw new Error("This just changed. Look at it again, then retry.");
+      const {motion,digest:now}=await window.nami.call("libraryGraphicPreview",{id:item.id});
+      if(digest&&now!==digest)throw new Error("This just changed. Look at it again, then retry.");
       state=await window.nami.call("libraryGraphicAdd",{...args,previewId:motion.id,start:project?time:0,trackId:project?trackId:"motion",fitToCanvas:true});
-    }else state=await window.nami.call("libraryAddMedia",{...args,id:item.id,start:project?time:0});
+    }else state=await window.nami.call("libraryAddMedia",{...args,id:item.id,digest,start:project?time:0});
     onState(state);onUsed(state,item.kind,item.name,before);
   }
   async function putIn(projectId:string|null){
@@ -156,11 +157,11 @@ export function LibraryBrowser({projects=[],embedded=false,suspended,start:openi
     if(!opened?.project||opened.workspace!==workspace)throw new Error("Reopen the Library, then try again.");
     onState(opened);await put(item,opened.project,digest);
   }
-  async function copy(from:{id?:string;row?:ShelfRow;name:string}){
+  async function copy(from:{id?:string;digest?:string;row?:ShelfRow;name:string}){
     await attempt(async()=>{
-      const id=from.id??(from.row&&await bring(from.row));
-      if(!id)return;
-      const made=await window.nami.call("libraryManage",{action:"copy",id,name:(from.name+" copy").slice(0,60)});
+      const got=from.id?{id:from.id,digest:from.digest}:from.row&&await bring(from.row);
+      if(!got)return;
+      const made=await window.nami.call("libraryManage",{action:"copy",...got,name:(from.name+" copy").slice(0,60)});
       setSide("mine");localStorage.setItem(sideKey,"mine");show({id:made.id});setEditing(true);
     });
   }
@@ -219,9 +220,9 @@ export function LibraryBrowser({projects=[],embedded=false,suspended,start:openi
     return <ItemPage key={open!.row??open!.id} row={shownRow} page={here} films={films} error={error} menu={menu} job={job} failed={failure(row?.id)} onStop={()=>row&&shelf.cancel(row.id)}
       use={skill?{label:"Remove from this video",primary:false,disabled:working,run:()=>void attempt(async()=>{
         onState(await window.nami.call("selectGuidance",{projectId:project!.id,revision:project!.revision,instructions:otherSkills(project!,item!)}));toast("Removed from this video");
-      })}:usable?{label,disabled:working||!!current||!shownRow&&!item,run:go}:undefined}
+      })}:usable?{label,disabled:working||!!current||!item&&(!shownRow||!!shownRow.installed&&!shownRow.update),run:go}:undefined}
       onUpdate={row?.update?()=>void getRow(row):undefined}
-      onCopy={(item?here!.copyable:!!row)?()=>void copy(item?{id:item.id,name:item.name}:{row:row!,name:row!.name}):undefined}
+      onCopy={(item?here!.copyable:!!row)?()=>void copy(item?{id:item.id,digest:here!.digest,name:item.name}:{row:row!,name:row!.name}):undefined}
       editing={editing} setEditing={setEditing} onBusy={setWriting} save={item?.editable&&here?save:undefined} onFilm={isStyle&&item?.editable&&here?()=>setFilming(true):undefined}
       onFile={item&&!item.home&&item.rootId!=="builtin"?()=>setView("files"):undefined}/>;
   }

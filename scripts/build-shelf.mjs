@@ -18,8 +18,8 @@ import {spawn} from 'node:child_process';
 import path from 'node:path';
 const [from,out,current]=process.argv.slice(2);
 if(!from||!out)throw Error('Usage: node scripts/build-shelf.mjs <packs-folder> <output-folder> [current catalogue.json]');
-for(const name of ['community','style-check','shelf','instructions-text'])await build({entryPoints:[`packages/motion/${name}.ts`],bundle:true,platform:'node',format:'esm',packages:'external',outfile:`dist/shelf-${name}.mjs`,logLevel:'error'});
-const {encodeCommunityArchive}=await import('../dist/shelf-community.mjs'),{checkStyles,describeCheck}=await import('../dist/shelf-style-check.mjs'),{newer,readShelf,shelfFile,shelfLimits}=await import('../dist/shelf-shelf.mjs'),{joinInstructions}=await import('../dist/shelf-instructions-text.mjs');
+for(const name of ['motion/community','motion/style-check','motion/shelf','motion/instructions-text','project-core/store'])await build({entryPoints:[`packages/${name}.ts`],bundle:true,platform:'node',format:'esm',packages:'external',outfile:`dist/shelf-${path.basename(name)}.mjs`,logLevel:'error'});
+const {encodeCommunityArchive}=await import('../dist/shelf-community.mjs'),{checkStyles,describeCheck}=await import('../dist/shelf-style-check.mjs'),{newer,readShelf,shelfFile,shelfLimits}=await import('../dist/shelf-shelf.mjs'),{joinInstructions}=await import('../dist/shelf-instructions-text.mjs'),{confined}=await import('../dist/shelf-store.mjs');
 const run=promisify(execFile),sha=b=>createHash('sha256').update(b).digest('hex'),ffmpeg=(args,o={})=>run('ffmpeg',['-v','error','-nostdin',...args],{maxBuffer:256*1024**2,...o});
 const folder=path.join(out,'files'),films=path.join(out,'.films');
 await fs.mkdir(folder,{recursive:true});await fs.mkdir(films,{recursive:true});
@@ -57,11 +57,17 @@ async function film(source) {
 // Scene and graphic films. Jobs are collected first, then made together, at most three at a time.
 // Raise FILMS when shelf-films.cjs draws differently, so every film is made again.
 const FILMS='namicut.shelf-films/1',renderer=path.resolve('scripts/shelf-films.cjs'),later=[];
-function sceneFilm(target,{root,all,manifest,id,width,height,size,seconds,alpha,stage,over}){
+/** A file in the pack's own check/ folder. A path or a link that leads anywhere else stops the build. */
+async function inCheck(root,file){
+ const check=await confined(root,path.join(root,'check')).catch(()=>null),found=check&&await confined(check,path.join(check,file)).catch(()=>null);
+ if(!found||!existsSync(found))throw Error(`${path.basename(root)}: ${file} is not a file in check/`);
+ return found;
+}
+async function sceneFilm(target,{root,all,manifest,id,width,height,size,seconds,alpha,stage,over}){
  const home=path.posix.dirname(manifest),m=JSON.parse(all.find(f=>f.path===manifest).data),type=alpha?'webm':'mp4';
- const made=path.join(root,'check','films',`${id}.${type}`);
- if(existsSync(made)){later.push({target,kept:made,type});return;}
- const own=[m.entry,...(m.files??[]).map(f=>f.path)].map(f=>path.posix.join(home,f)),art=[stage?.startsWith('img:')&&stage.slice(4),over].filter(Boolean).map(f=>path.join(root,'check',f));
+ const made=path.join('films',`${id}.${type}`);
+ if(existsSync(path.join(root,'check',made))){later.push({target,kept:await inCheck(root,made),type});return;}
+ const own=[m.entry,...(m.files??[]).map(f=>f.path)].map(f=>path.posix.join(home,f)),art=await Promise.all([stage?.startsWith('img:')&&stage.slice(4),over].filter(Boolean).map(f=>inCheck(root,f)));
  const key=createHash('sha256').update(FILMS).update(JSON.stringify({width,height,size,seconds,alpha,stage,over}));
  for(const f of [...new Set(own)].sort()){const d=all.find(x=>x.path===f)?.data;if(!d)throw Error(`${manifest}: ${f} is missing`);key.update(f).update(d);}
  for(const f of art)key.update(readFileSync(f));
@@ -141,7 +147,7 @@ for(const e of (await fs.readdir(from,{withFileTypes:true})).sort((a,b)=>a.name<
    const g=index.items.find(i=>i.id===id);
    if(!g?.poster)throw Error(`${index.name}: add a poster to the scene ${id}`);
    const m=json(g.manifest),scene={name:m.name,cover:await put(need(g.poster).data,'jpg'),...(m.description?.trim()?{note:m.description.trim()}:{})};
-   sceneFilm(scene,{root,all,manifest:g.manifest,id,width:m.width||style.width,height:m.height||style.height,size:portrait?360:640,seconds:Math.min(8,(m.duration||4e6)/1e6),alpha:false,...stages[id]});
+   await sceneFilm(scene,{root,all,manifest:g.manifest,id,width:m.width||style.width,height:m.height||style.height,size:portrait?360:640,seconds:Math.min(8,(m.duration||4e6)/1e6),alpha:false,stage:stages[id]?.stage,over:stages[id]?.over});
    scenes.push(scene);
   }
   const mix=json(path.posix.join(home,style.sounds)),listed=(mix.library?.files??[]).sort((a,b)=>(b.group==='music')-(a.group==='music'));
@@ -174,7 +180,7 @@ for(const e of (await fs.readdir(from,{withFileTypes:true})).sort((a,b)=>a.name<
   const item={id:part.id,kind,name:m.name,description:m.description||'',version:part.version,...common,tags,...(words?.trim()?{text:words.trim()}:{}),
    ...(part.kind==='graphic'?{cover:await put(need(part.poster).data,'jpg'),tile:await tile(need(part.poster).data),aspect:m.width===m.height?'square':m.height>m.width?'portrait':'landscape'}:{}),
    ...(part.kind==='material'?{sounds:[await sound(need(at(m.file)),m.name)]}:{}),pack:await put(encodeCommunityArchive(pack),'namicutpack')};
-  if(part.kind==='graphic')sceneFilm(item,{root,all,manifest:part.manifest,id:part.id,width:m.width,height:m.height,size:m.width>=m.height?640:360,seconds:Math.min(8,(m.duration||4e6)/1e6),alpha:true});
+  if(part.kind==='graphic')await sceneFilm(item,{root,all,manifest:part.manifest,id:part.id,width:m.width,height:m.height,size:m.width>=m.height?640:360,seconds:Math.min(8,(m.duration||4e6)/1e6),alpha:true});
   await add(item);
  }
 }

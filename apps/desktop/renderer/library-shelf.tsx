@@ -3,11 +3,12 @@ import type { ShelfRow } from "../../../packages/motion/shelf";
 import { onApp } from "./app-events";
 import { errorText } from "./library-visuals";
 
+type Got={id:string;digest?:string};
 /** The online list and its downloads. Leaving the Library stops an unfinished download. */
 export function useShelf(workspace:string,generation:number) {
   const [items,setItems]=useState<ShelfRow[]|null>(null),[offline,setOffline]=useState(false),[error,setError]=useState("");
   const [getting,setGetting]=useState<Record<string,{request:string;done:number}>>({}),[failed,setFailed]=useState<{id:string;text:string}|null>(null);
-  const [attempt,setAttempt]=useState(0),jobs=useRef(new Map<string,{request:string;result:Promise<string|undefined>}>());
+  const [attempt,setAttempt]=useState(0),jobs=useRef(new Map<string,{request:string;result:Promise<Got|undefined>}>());
   useEffect(()=>{
     let live=true;setError("");
     window.nami.call("communityShelf",{fresh:attempt>0}).then((v:{items:ShelfRow[];offline:boolean})=>{if(live){setItems(v.items);setOffline(v.offline);}})
@@ -26,16 +27,16 @@ export function useShelf(workspace:string,generation:number) {
     return ()=>{stop();for(const {request} of jobs.current.values())void window.nami.call("communityCancel",{requestId:request});jobs.current.clear();};
   },[]);
   function drop(id:string){jobs.current.delete(id);setGetting(all=>{const {[id]:_,...rest}=all;return rest;});}
-  /** The library id once it is on this computer, or nothing when it was stopped or failed. A second call joins the first. */
-  function get(item:ShelfRow):Promise<string|undefined> {
+  /** The library id and digest once it is on this computer, or nothing when it was stopped or failed. A second call joins the first. */
+  function get(item:ShelfRow):Promise<Got|undefined> {
     const busy=jobs.current.get(item.id);
     if(busy)return busy.result;
     const request=crypto.randomUUID(),mine=()=>jobs.current.get(item.id)?.request===request;
     setFailed(null);setGetting(all=>({...all,[item.id]:{request,done:0}}));
     const result=(async()=>{
       try{
-        const {itemId}=await window.nami.call("communityGet",{id:item.id,pack:item.pack,requestId:request});
-        return mine()?itemId:undefined;
+        const {itemId,digest}=await window.nami.call("communityGet",{id:item.id,pack:item.pack,requestId:request});
+        return mine()?{id:itemId,digest}:undefined;
       }catch(e){if(mine())setFailed({id:item.id,text:errorText(e)});if(/just updated/.test(errorText(e)))setAttempt(v=>v+1);}
       finally{if(mine())drop(item.id);}
     })();

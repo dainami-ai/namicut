@@ -4153,7 +4153,7 @@ async function dispatch(
         throw new Error("Project changed. Reopen the Library.");
       const {item,file}=await resolveLibraryItem(store.root,a.id);
       if(item.kind!=="material" || !/\.(mp3|wav|m4a|png|webp|jpe?g|mp4)$/i.test(file))throw new Error("Choose a picture, sound or video.");
-      if(agent && a.digest!==await fileDigest(file))throw new Error("This item changed. Read it again with editor_library_get.");
+      if((agent||a.digest!==undefined) && a.digest!==await fileDigest(file))throw new Error(agent?"This item changed. Read it again with editor_library_get.":"This just changed. Look at it again, then retry.");
       if(store.project!==project)throw new Error("Project changed. Reopen the Library.");
       await job(store,"Adding media…",()=>store.importFiles([file],a.revision,{trusted:true,mode:"copy",start:a.start}));
       if(store.project?.id===project.id){
@@ -4293,7 +4293,10 @@ async function dispatch(
       const workspace=store.root,controller=new AbortController();communityJobs.set(a.requestId,controller);
       try {
         const {id}=await downloadCommunity(workspace,a.id,controller.signal,done=>emit({type:"communityProgress",requestId:a.requestId,done}),undefined,a.pack);store.onChange();
-        return {itemId:id};
+        // What the person reviewed, named before anything else can take its place.
+        const {digest}=await libraryPage(workspace,id,defaultSkills),{index}=await installedCommunity(workspace,"private",a.id);
+        if(`${index?.community?.archiveHash}.namicutpack`!==a.pack)throw new Error("This was just updated. Look at the new version, then try again.");
+        return {itemId:id,digest};
       }finally{communityJobs.delete(a.requestId);}
     }
     case "communityArchive": {

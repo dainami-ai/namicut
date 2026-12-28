@@ -197,6 +197,17 @@ test("a removal that stopped halfway leaves the whole item in the library", asyn
   await clearRemoved(workspace);
   assert.ok(await row(copy)); await fs.access(path.join(packs, key, "collection.json"));
   assert.deepEqual(await fs.readdir(path.join(removed, receipt)), []);
+  // Something newer took its place: the original is kept, however old, until the place is free.
+  const { receipt: late } = await removeItem(workspace, copy), kept = path.join(removed, late);
+  await fs.writeFile(path.join(kept, "moving.json"), JSON.stringify({ keys: [key] }));
+  await fs.mkdir(path.join(packs, key)); await fs.writeFile(path.join(packs, key, "newer.txt"), "newer");
+  await clearRemoved(workspace, Date.now() + 8 * 864e5);
+  await fs.access(path.join(kept, key, "collection.json")); await fs.access(path.join(kept, "moving.json"));
+  assert.deepEqual(await fs.readdir(path.join(packs, key)), ["newer.txt"]);
+  await assert.rejects(restoreItem(workspace, late), /already in your library/);
+  await fs.rm(path.join(packs, key), { recursive: true });
+  await clearRemoved(workspace);
+  assert.ok(await row(copy)); assert.deepEqual(await fs.readdir(kept), []);
   // One part cannot move: the parts before it go back.
   const name = "style-" + "b".repeat(20);
   for (const n of [1, 2]) { await fs.cp(path.join(packs, key, "versions/1.0.0"), path.join(packs, `${name}-v${n}`), { recursive: true }); const f = path.join(packs, `${name}-v${n}/collection.json`), index = JSON.parse(await fs.readFile(f, "utf8")); index.id = `${name}-v${n}`; await fs.writeFile(f, JSON.stringify(index)); }

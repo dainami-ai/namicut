@@ -428,12 +428,16 @@ async function moveAll(keys: string[], from: string, to: string, away: string) {
   }
   await fs.rm(note, { force: true });
 }
+/** False while something newer sits in a place in the library. Then the original and the note stay here until that place is free. */
 async function settle(packs: string, away: string) {
   const note = path.join(away, MOVING);
-  if (!await there(note)) return;
-  for (const k of await fs.readdir(away)) if (k !== MOVING && !await there(path.join(packs, k))) await moveFile(path.join(away, k), path.join(packs, k));
+  if (!await there(note)) return true;
+  for (const k of await parked(away)) if (!await there(path.join(packs, k))) await moveFile(path.join(away, k), path.join(packs, k));
+  if ((await parked(away)).length) return false;
   await fs.rm(note, { force: true });
+  return true;
 }
+const parked = async (away: string) => (await fs.readdir(away)).filter(k => k !== MOVING);
 const removedFolder = async (workspace: string) => confined(workspace, path.join(workspace, ".nami-editor", "removed"));
 /** Take it out of My Library. Videos keep their own copies. The receipt brings it back. */
 export function removeItem(workspace: string, id: string) {
@@ -455,7 +459,7 @@ export function restoreItem(workspace: string, receipt: string) {
   return inTurn(workspace, async () => {
     if (typeof receipt !== "string" || !/^\d{13}-[a-f0-9-]{36}$/.test(receipt)) throw new Error("Use the receipt from the removal.");
     const packs = await privatePackDirectory(workspace, true), away = path.join(await removedFolder(workspace).catch(() => { throw new Error("This can no longer be brought back."); }), receipt);
-    const keys = await fs.readdir(away).catch(() => { throw new Error("This can no longer be brought back."); });
+    const keys = await parked(away).catch(() => { throw new Error("This can no longer be brought back."); });
     for (const k of keys) if (await there(path.join(packs, k))) throw new Error("It is already in your library.");
     checkOperation();
     await moveAll(keys, away, packs, away);
@@ -470,8 +474,8 @@ export function clearRemoved(workspace: string, now = Date.now()) {
     if (!folder) return;
     const packs = await privatePackDirectory(workspace, true);
     for (const name of await fs.readdir(folder).catch(() => [])) if (/^\d{13}-/.test(name)) {
-      await settle(packs, path.join(folder, name));
-      if (Number(name.slice(0, 13)) < now - 7 * 864e5) await fs.rm(path.join(folder, name), { recursive: true, force: true }).catch(() => {});
+      const settled = await settle(packs, path.join(folder, name)).catch(e => { console.warn("[library] removed items", e); return false; });
+      if (settled && Number(name.slice(0, 13)) < now - 7 * 864e5) await fs.rm(path.join(folder, name), { recursive: true, force: true }).catch(() => {});
     }
   });
 }

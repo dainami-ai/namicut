@@ -22,7 +22,7 @@ const sentence = (s?: string) => s?.trim() ? s.trim().replace(/^./, c => c.toUpp
 
 /** One item as its page shows it: the same words an agent reads, in the order a person needs them. */
 export async function libraryPage(workspace: string, id: string, builtin?: LibraryRoot): Promise<LibraryPage> {
-  const resolve = await libraryResolver(workspace, id, builtin), { item, root } = await resolve(id);
+  const resolve = await libraryResolver(workspace, id, builtin), { item, root, file } = await resolve(id);
   const page: LibraryPage = { item, text: "", scenes: [], sounds: [], copyable: false };
   if (item.kind === "instruction") {
     const skill = await readLibraryInstruction(workspace, id, builtin);
@@ -32,6 +32,7 @@ export async function libraryPage(workspace: string, id: string, builtin?: Libra
     const digest = await itemDigest(workspace, id, builtin).catch(() => undefined);
     return { ...page, digest, text: item.guide ?? "", copyable: !!digest };
   }
+  if (item.kind === "material") return { ...page, digest: createHash("sha256").update(await fs.readFile(file)).digest("hex") };
   if (item.kind !== "style") return page;
   const style = await readLibraryStyle(workspace, id), pack = style.pack;
   if (!pack) return { ...page, digest: style.digest, text: instructionBody(style.text) };
