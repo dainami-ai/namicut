@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { binary, confined, run, type ProjectStore } from "../project-core/store";
 import { readDelivery, resolveExportPath } from "../project-core/delivery";
 import { privatePackDirectory, resolveLibraryItem } from "./catalogue";
+import { approvedFile, assetRoots } from "../project-core/asset-roots";
 import { graphicSettings } from "../project-core/graphic-matches";
 import type { Motion } from "../project-core";
 import { loadSourcePackage, validateVariables, type Variable } from "./source-package";
@@ -14,7 +15,9 @@ import { editItem, itemDigest, portable, type Changes, type ReadyScene, type Rea
 
 type Choice = { clipId: string; name: string; when: string; kind: "graphic" | "scene" | "transition" };
 type Sound = { assetId?: string; libraryId?: string; name: string; when: string; music?: boolean };
-type Extras = { needs?: string[]; category?: string; sample?: { exportId: string }; cover?: { sceneId: string } | { at: number } };
+/** An export of the open video, the newest export of any video, or a file. */
+export type Film = { exportId: string } | { projectId: string } | { path: string };
+type Extras = { needs?: string[]; category?: string; sample?: Film; cover?: { sceneId: string } | { at: number } };
 type Kit = Extras & { name: string; purpose?: string; look: string; workflow: string; components: Choice[]; sounds?: Sound[]; previousStyleId?: string };
 /** What an agent asks for. Clips, sounds and films are named here and read from the open video. */
 export type RequestedChanges = Omit<Changes, "addScenes" | "addSounds" | "sample" | "cover"> & Extras & { addScenes?: Choice[]; addSounds?: Sound[] };
@@ -116,39 +119,61 @@ async function readySounds(store: ProjectStore, sounds: Sound[]): Promise<ReadyS
   return result;
 }
 
-/** A finished export of the open video. A big one becomes a smaller copy. */
-async function readySample(store: ProjectStore, exportId: string, temp: string) {
-  if (!store.project) throw new Error("Open the video with this export first.");
-  const record = (await readDelivery(store.directory)).exports.find(r => r.id === exportId);
-  if (!record || (record.kind && record.kind !== "video")) throw new Error("Choose a finished video export of the open video.");
-  const file = await resolveExportPath(store.directory, exportId), seconds = record.duration / 1e6;
-  if (/\.mp4$/i.test(file) && (await fs.stat(file)).size <= SAMPLE) return { file, data: await fs.readFile(file) };
-  const out = path.join(temp, "sample.mp4"), rate = Math.floor(Math.min(3_000_000, SAMPLE * 0.88 * 8 / Math.max(1, seconds) - 128_000));
-  if (rate < 250_000) throw new Error("This video is too long for a sample. Export a shorter one.");
-  await run(binary("ffmpeg"), ["-v","error","-nostdin","-y","-i",file,"-vf","scale=w=1280:h=1280:force_original_aspect_ratio=decrease:force_divisible_by=2",
-    "-c:v","libx264","-preset","veryfast","-b:v",String(rate),"-maxrate",String(rate),"-bufsize",String(rate),"-pix_fmt","yuv420p","-c:a","aac","-b:a","128k","-movflags","+faststart",out]);
-  const data = await fs.readFile(out);
-  if (data.length > SAMPLE) throw new Error("This video is too long for a sample. Export a shorter one.");
-  return { file, data };
+const newestFilm = async (directory: string) => (await readDelivery(directory)).exports.filter(r => !r.kind || r.kind === "video").sort((a, b) => a.createdAt < b.createdAt ? 1 : -1)[0]?.id;
+/** Agents name an export of the open video or a file they may read. A person picks one of their videos or any file. */
+async function filmFile(store: ProjectStore, film: Film, agent: boolean) {
+  if ("path" in film) return agent ? approvedFile(await assetRoots(store.root), film.path) : film.path;
+  if ("exportId" in film) {
+    if (!store.project) throw new Error("Open the video with this export first.");
+    const record = (await readDelivery(store.directory)).exports.find(r => r.id === film.exportId);
+    if (!record || (record.kind && record.kind !== "video")) throw new Error("Choose a finished video export of the open video.");
+    return resolveExportPath(store.directory, film.exportId);
+  }
+  if (agent) throw new Error("Give an exportId of the open video, or a path.");
+  const directory = await store.directoryFor(film.projectId), id = await newestFilm(directory);
+  if (!id) throw new Error("This video has no export yet. Export it first.");
+  return resolveExportPath(directory, id);
 }
-async function frameAt(file: string, seconds: number, temp: string) {
-  if (!Number.isFinite(seconds) || seconds < 0) throw new Error("Give the cover time in seconds from the start of the sample.");
-  const out = path.join(temp, "cover.jpg");
-  await run(binary("ffmpeg"), ["-v","error","-nostdin","-y","-ss",seconds.toFixed(3),"-i",file,"-frames:v","1","-vf","scale=w=1280:h=1280:force_original_aspect_ratio=decrease","-q:v","3",out]);
+async function probe(file: string) {
+  const { streams = [], format } = JSON.parse(await run(binary("ffprobe"), ["-v","error","-show_entries","stream=codec_type,codec_name,pix_fmt:stream_disposition=attached_pic:format=duration","-of","json",file]).catch(() => "{}"));
+  const picture = streams.find((s: any) => s.codec_type === "video" && !s.disposition?.attached_pic), seconds = Number(format?.duration);
+  if (!picture || !(seconds > 0)) throw new Error("Choose a video file.");
+  return { seconds, picture, sound: streams.find((s: any) => s.codec_type === "audio") };
+}
+/** The film as the Library keeps it: an mp4 that plays everywhere, under 24 MB. */
+async function readySample(file: string, temp: string) {
+  const { seconds, picture, sound } = await probe(file);
+  if (/\.mp4$/i.test(file) && picture.codec_name === "h264" && picture.pix_fmt === "yuv420p" && (!sound || sound.codec_name === "aac") && (await fs.stat(file)).size <= SAMPLE) return { file, data: await fs.readFile(file) };
+  const out = path.join(temp, "sample.mp4"), rate = Math.floor(Math.min(3_000_000, SAMPLE * 0.88 * 8 / Math.max(1, seconds) - 128_000)), long = "This video is too long. Choose one under 7 minutes.";
+  if (rate < 250_000) throw new Error(long);
+  await run(binary("ffmpeg"), ["-v","error","-nostdin","-y","-i",file,"-map","0:V:0","-map","0:a:0?","-vf","scale=w=1280:h=1280:force_original_aspect_ratio=decrease:force_divisible_by=2",
+    "-c:v","libx264","-preset","veryfast","-b:v",String(rate),"-maxrate",String(rate),"-bufsize",String(rate),"-pix_fmt","yuv420p","-c:a","aac","-b:a","128k","-ac","2","-movflags","+faststart",out]);
+  const data = await fs.readFile(out);
+  if (data.length > SAMPLE) throw new Error(long);
+  return { file: out, data };
+}
+/** One picture of a film. Without a time, a clear moment near the start. */
+async function frameAt(file: string, seconds: number | undefined, temp: string, width = 1280) {
+  if (seconds !== undefined && (!Number.isFinite(seconds) || seconds < 0)) throw new Error("Give the cover time in seconds from the start of the sample.");
+  const out = path.join(temp, "cover.jpg"), size = `scale=w=${width}:h=${width}:force_original_aspect_ratio=decrease`;
+  await run(binary("ffmpeg"), ["-v","error","-nostdin","-y","-ss",(seconds ?? (await probe(file)).seconds * 0.2).toFixed(3),"-i",file,"-frames:v","1","-vf",seconds === undefined ? "thumbnail=60," + size : size,"-q:v","3",out]);
   const data = await fs.readFile(out).catch(() => { throw new Error("The sample is shorter than that. Choose an earlier time."); });
   return { data, extension: ".jpg" };
 }
+/** What the chooser shows for a file from the computer. */
+export const filmPicture = (file: string) => inTemp(async temp => "data:image/jpeg;base64," + (await frameAt(file, undefined, temp, 480)).data.toString("base64"));
 
-const FIELDS = ["name","description","category","needs","text","look","workflow","mix","scenes","sounds","addScenes","addSounds","sample","cover"];
+const FIELDS = ["name","description","category","needs","text","look","workflow","mix","scenes","sounds","addScenes","addSounds","menu","kit","sample","cover"];
 /** Read what a change needs from the open video. Nothing is written to it. */
-export async function readyChanges(store: ProjectStore, r: RequestedChanges, itemId: string | undefined, temp: string): Promise<Changes> {
+export async function readyChanges(store: ProjectStore, r: RequestedChanges, itemId: string | undefined, temp: string, agent = true): Promise<Changes> {
   if (!r || typeof r !== "object" || Array.isArray(r) || Object.keys(r).some(k => !FIELDS.includes(k))) throw new Error("Use only these changes: " + FIELDS.join(", ") + ".");
   const { addScenes, addSounds, sample, cover, ...words } = r, ready: Changes = { ...words };
   if (addScenes) ready.addScenes = await readyScenes(store, addScenes, temp);
   if (addSounds) ready.addSounds = await readySounds(store, addSounds);
-  const film = sample && await readySample(store, sample.exportId, temp);
+  const film = sample && await readySample(await filmFile(store, sample, agent), temp);
   if (film) ready.sample = film.data;
   if (cover && "sceneId" in cover) ready.cover = { sceneId: cover.sceneId };
+  else if (!cover && film) ready.cover = await frameAt(film.file, undefined, temp);
   else if (cover) {
     let file = film?.file;
     if (!file && itemId) {

@@ -115,7 +115,7 @@ Place an editable library graphic at timeline start (µs). Use the exact id, dig
 
 **Editor + connected styles and instructions** · library
 
-Change one of the user's own styles, graphics or skills (editable:true in editor_library_list), or make a new skill with kind skill, name and text. First action draft with id, the digest from editor_library_get and only the changes. Show the user what changes, what is removed and mentions, places whose words still name a removed part. Then action save with the same fields and review from the draft. The id stays the same and each save is a new version. Text fields replace the whole text. Scene and sound ids come from editor_library_get. addScenes and sample read the open video. The same name replaces a scene or sound. Items from Community or folders need a copy first.
+Change one of the user's own styles, graphics or skills (editable:true in editor_library_list), or make a new skill with kind skill, name and text. First action draft with id, the digest from editor_library_get and only the changes. Show the user what changes, what is removed and mentions, places whose words still name a removed part. Then action save with the same fields and review from the draft. The id stays the same and each save is a new version. Text fields replace the whole text. Scene and sound ids come from editor_library_get. addScenes and sample use the open video. A result with video:old means the style's own video no longer matches. Follow its next. The same name replaces a scene or sound. Items from Community or folders need a copy first.
 
 ```json
 {
@@ -132,7 +132,7 @@ Change one of the user's own styles, graphics or skills (editable:true in editor
 
 **Editor + connected styles and instructions** · library
 
-Look after My Library. download or update takes a community id from editor_library_list {source:"community"}. copy makes the user's own editable version of a style, graphic or skill and returns its id and digest. A community item is downloaded first. undo goes back to the version before the last save. remove asks the user in NamiCut and returns a receipt. restore with that receipt brings it back within 7 days. Videos keep their own copy. Use it only when the user asks.
+Look after My Library. download or update takes a community id from editor_library_list {source:"community"}. copy makes the user's own editable version of a style, graphic or skill and returns its id and digest. A community item is downloaded or updated first. undo goes back to the version before the last save. remove asks the user in NamiCut and returns a receipt. restore with that receipt brings it back within 7 days. Videos keep their own copy. Use it only when the user asks.
 
 ```json
 {

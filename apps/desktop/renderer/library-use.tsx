@@ -31,27 +31,52 @@ export function Popup({name,className="",close,busy=false,children}:{name:string
   </div>,document.body);
 }
 
+type Card={id:string;picture:React.ReactNode;name:string;date?:string};
+const VideoCard=({id,picture,name,date,picked,busy,pick,go}:Card&{picked:boolean;busy:boolean;pick:(id:string)=>void;go?:(id:string)=>void})=><button className="lib-video" aria-pressed={picked} disabled={busy} onClick={()=>pick(id)} onDoubleClick={go&&(()=>go(id))}>
+  <span className="lib-video-picture">{picture}{picked&&<DoneMark/>}</span><b>{name}</b>{date&&<small>{date}</small>}</button>;
+const ProjectPicture=({p}:{p:ProjectRow})=><HomePicture id={p.id} has={p.hasPreview} kind={p.kind} version={`${p.updatedAt??""}|${p.picture??""}`}/>;
+const matches=(p:ProjectRow,words:string)=>!p.unavailable&&p.stage!=="Archived"&&(!words||p.name.toLowerCase().includes(words));
+const latest=(a:ProjectRow,b:ProjectRow)=>(b.updatedAt??"").localeCompare(a.updatedAt??"");
+const Search=({value,change}:{value:string;change:(v:string)=>void})=><label className="lib-search"><LibraryIcon name="source-material"/><input type="search" placeholder="Search videos" aria-label="Search videos" value={value} onChange={e=>change(e.target.value)}/></label>;
+
+/** The film on a style's page: a finished video of theirs, or a file. */
+export function ChooseFilm({name,tall,cover,projects,apply,close}:{name:string;tall:boolean;cover:React.ReactNode;projects:ProjectRow[];apply:(film:{projectId:string}|{path:string})=>Promise<void>;close:()=>void}) {
+  const [query,setQuery]=useState(""),[picked,setPicked]=useState<string|null>(null),[file,setFile]=useState<{path:string;name:string;picture:string}|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  const words=query.trim().toLowerCase(),rows=projects.filter(p=>p.hasFilm&&matches(p,words)).sort(latest);
+  const run=async(work:()=>Promise<void>)=>{setBusy(true);setError("");try{await work();}catch(e){setError(errorText(e));}finally{setBusy(false);}};
+  const browse=()=>void run(async()=>{const found=await window.nami.call("libraryPickFilm");if(found){setFile(found);setPicked("");}});
+  const go=(id=picked)=>{if(id!==null&&!busy)void run(()=>apply(id?{projectId:id}:{path:file!.path}));};
+  return <Popup name={"Choose a video for "+name} className="lib-choose" close={close} busy={busy}>
+    <div className="lib-choose-item"><div className={"lib-choose-film"+(tall?" tall":"")}>{cover}</div><h2>{name}</h2></div>
+    <div className="lib-choose-side">
+      <div className="lib-choose-top"><h3>Choose a video</h3><Search value={query} change={setQuery}/></div>
+      <div className="lib-videos">{!words&&<VideoCard id="" picture={file?<img src={file.picture} alt=""/>:<Line name="plus" size={22}/>} name={file?.name??"From your computer"} picked={picked===""} busy={busy} pick={browse}/>}
+        {rows.map(p=><VideoCard key={p.id} id={p.id} picture={<ProjectPicture p={p}/>} name={p.name} date={p.updatedAt&&shortDate(p.updatedAt)} picked={picked===p.id} busy={busy} pick={setPicked} go={go}/>)}
+        {!rows.length&&words&&<p>No videos match.</p>}</div>
+      <div className="lib-choose-foot">{error&&<span role="alert">{error}</span>}<button disabled={busy} onClick={close}>Cancel</button><button className="primary" disabled={busy||picked===null} onClick={()=>go()}>{busy?"One moment…":"Use this video"}</button></div>
+    </div>
+  </Popup>;
+}
+
 /** Which video gets it: the person's own videos, as Home shows them. */
 export function ChooseVideo({item,line,cover,projects,apply,close}:{item:{name:string;kind:string;aspect?:string};line:string;cover:React.ReactNode;projects:ProjectRow[];apply:(projectId:string|null)=>Promise<void>;close:()=>void}) {
   const [query,setQuery]=useState(""),[stage,setStage]=useState("All stages"),[sort,setSort]=useState("recent"),[picked,setPicked]=useState<string|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
   const words=query.trim().toLowerCase(),all=stage==="All stages";
-  const rows=projects.filter(p=>!p.unavailable&&p.stage!=="Archived"&&(all||p.stage===stage)&&(!words||p.name.toLowerCase().includes(words)))
-    .sort((a,b)=>sort==="name"?a.name.localeCompare(b.name):(b.updatedAt??"").localeCompare(a.updatedAt??""));
+  const rows=projects.filter(p=>matches(p,words)&&(all||p.stage===stage)).sort((a,b)=>sort==="name"?a.name.localeCompare(b.name):latest(a,b));
   const verb=item.kind==="style"?"Use style":item.kind==="instruction"?"Use skill":"Add";
   const go=async(id=picked)=>{if(id===null||busy)return;setBusy(true);setError("");try{await apply(id||null);}catch(e){setError(errorText(e));setBusy(false);}};
-  const card=(id:string,picture:React.ReactNode,name:string,date?:string)=><button key={id} className="lib-video" aria-pressed={picked===id} disabled={busy} onClick={()=>setPicked(id)} onDoubleClick={()=>{setPicked(id);void go(id);}}>
-    <span className="lib-video-picture">{picture}{picked===id&&<DoneMark/>}</span><b>{name}</b>{date&&<small>{date}</small>}</button>;
+  const card=(id:string,picture:React.ReactNode,name:string,date?:string)=><VideoCard key={id} {...{id,picture,name,date,busy}} picked={picked===id} pick={setPicked} go={go}/>;
   return <Popup name={"Choose a video for "+item.name} className="lib-choose" close={close} busy={busy}>
     <div className="lib-choose-item"><div className={"lib-choose-film"+(item.aspect==="portrait"?" tall":"")}>{cover}</div><div><h2>{verb==="Add"?"Add":"Use"} {item.name}</h2>{line&&<p>{line}</p>}</div></div>
     <div className="lib-choose-side">
       <div className="lib-choose-top"><h3>Choose one of your videos</h3>
-        <label className="lib-search"><LibraryIcon name="source-material"/><input type="search" placeholder="Search videos" aria-label="Search videos" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+        <Search value={query} change={setQuery}/>
         <div className="lib-row">
           <HomePick label="Filter stage" value={stage} onPick={setStage} shown={all?"Stage":stage} options={[{value:"All stages",label:"All stages"},...WORK_STAGES.map((s,i)=>({value:s as string,label:s as string,dot:s,divider:i===0}))]}/>
           <HomePick label="Sort videos" value={sort} onPick={setSort} options={[{value:"recent",label:"Recently edited"},{value:"name",label:"Name"}]}/>
         </div></div>
       <div className="lib-videos">{!words&&all&&card("",<Line name="plus" size={22}/>,"New video")}
-        {rows.map(p=>card(p.id,<><HomePicture id={p.id} has={p.hasPreview} kind={p.kind} version={`${p.updatedAt??""}|${p.picture??""}`}/><StageChip stage={p.stage}/></>,p.name,p.updatedAt&&shortDate(p.updatedAt)))}
+        {rows.map(p=>card(p.id,<><ProjectPicture p={p}/><StageChip stage={p.stage}/></>,p.name,p.updatedAt&&shortDate(p.updatedAt)))}
         {!rows.length&&(words||!all)&&<p>No videos match.</p>}</div>
       <div className="lib-choose-foot">{error&&<span role="alert">{error}</span>}<button disabled={busy} onClick={close}>Cancel</button><button className="primary" disabled={busy||picked===null} onClick={()=>void go()}>{busy?"One moment…":verb}</button></div>
     </div>

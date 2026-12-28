@@ -36,9 +36,9 @@ type Props={
   row?:ShelfRow;page?:LibraryPage;films:Map<string,string>;error?:string;
   /** The main button: its words, and what it does. Nothing when this cannot go on a video. */
   use?:{label:string;disabled?:boolean;primary?:boolean;run:()=>void};job?:{done:number};failed?:string;onStop:()=>void;onUpdate?:()=>void;
-  menu:MenuRow[];onCopy?:()=>void;editing:boolean;setEditing:(on:boolean)=>void;onBusy:(on:boolean)=>void;save?:(changes:object)=>Promise<void>;onFile?:()=>void;
+  menu:MenuRow[];onCopy?:()=>void;editing:boolean;setEditing:(on:boolean)=>void;onBusy:(on:boolean)=>void;save?:(changes:object)=>Promise<void>;/** Choose another film for this style. */onFilm?:()=>void;onFile?:()=>void;
 };
-export function ItemPage({row,page,films,error,use,job,failed,onStop,onUpdate,menu,onCopy,editing,setEditing,onBusy,save,onFile}:Props) {
+export function ItemPage({row,page,films,error,use,job,failed,onStop,onUpdate,menu,onCopy,editing,setEditing,onBusy,save,onFilm,onFile}:Props) {
   const [tab,setTab]=useState("Scenes"),[shown,setShown]=useState<number|null>(null);
   if(!row&&!page)return error?<p role="alert">{error}</p>:<p role="status">Loading…</p>;
   const v=viewOf(row,page,films),item=page?.item;
@@ -70,11 +70,12 @@ export function ItemPage({row,page,films,error,use,job,failed,onStop,onUpdate,me
   if(v.kind==="instruction")return <><div className="lib-summary lib-skill-page">{summary}</div>{words}</>;
   const tall=v.aspect==="portrait";
   const film=row?.film&&shelfUrl(row.film),still=row?.cover&&shelfUrl(row.cover);
+  const change=editing&&onFilm&&<button className="lib-change-film" onClick={onFilm}>{item?.previewPath?"Change video":"Add a video"}</button>;
   const media=v.kind==="other"?<MaterialView item={item!}/>
     :v.kind==="graphic"?<div className="lib-show lib-clear">{item?<LiveGraphic key={item.id+page!.digest} id={item.id} playing/>:film&&<video key={film} src={film} autoPlay muted loop playsInline/>}</div>
     :film?<div className="library-stage"><video key={film} src={film} poster={still} aria-label={v.name+" preview"} controls autoPlay playsInline onPlay={hush}/></div>
-    :item?.previewPath?<div className="library-stage"><LocalFilm item={item} file={item.previewPath} aria-label={v.name+" preview"} controls autoPlay={!save} onPlay={hush}/></div>
-    :<div className="library-stage">{item&&<Cover item={item}/>}</div>;
+    :item?.previewPath?<div className="library-stage"><LocalFilm item={item} file={item.previewPath} aria-label={v.name+" preview"} controls autoPlay={!save} onPlay={hush}/>{change}</div>
+    :<div className="library-stage">{item&&<Cover item={item}/>}{change}</div>;
   const tabs=[["Scenes",v.scenes.length],["Sounds",v.sounds.length],["Instructions",1]].filter(t=>t[1]).map(t=>t[0] as string),active=v.kind==="style"&&tabs.includes(tab)?tab:v.kind==="style"?tabs[0]:"Instructions";
   return <>
     <div className={"library-style-detail"+(tall?" lib-vertical":"")}><div className="library-preview-column">{media}</div><div className="lib-summary">{summary}</div></div>

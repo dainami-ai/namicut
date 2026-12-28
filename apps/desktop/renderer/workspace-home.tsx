@@ -23,6 +23,8 @@ export type ProjectRow = {
   relative?: string;
   missingFolder?: boolean;
   hasPreview?: boolean;
+  /** It has a finished video export. */
+  hasFilm?: boolean;
   kind?: ProjectKind;
   /** Set when someone picked the stage (it stays until Auto); absent = the stage moves on its own. */
   stageSetBy?: "user" | "agent";

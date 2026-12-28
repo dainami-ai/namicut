@@ -11,7 +11,12 @@ import { pinLibraryStyle, readLibraryStyle, readPinnedStyle } from "../packages/
 import { readLibraryInstruction } from "../packages/motion/instruction-source";
 import { joinInstructions, splitInstructions } from "../packages/motion/instructions-text";
 import { libraryPage } from "../packages/motion/library-page";
-import { plainly } from "../apps/desktop/library-agent";
+import { filmNote, plainly } from "../apps/desktop/library-agent";
+import { filmPicture, inTemp, readyChanges } from "../packages/motion/author-style";
+import { ProjectStore, binary } from "../packages/project-core/store";
+import { recordExport } from "../packages/project-core/delivery";
+import { grantAssetRoot } from "../packages/project-core/asset-roots";
+import { execFileSync } from "node:child_process";
 
 const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
 const page = (word: string) => `<html data-composition-variables='[{"id":"text","label":"Text","type":"string","default":"${word}"}]'><body><main data-composition-id="main" data-width="1920" data-height="1080" data-duration="1"><b></b></main><script>window.__timelines={main:{seek(){},duration:()=>1}}</script></body></html>`;
@@ -95,6 +100,51 @@ test("scenes and sounds change one by one", async t => {
   assert.equal(await fs.readFile(path.join(workspace, ".nami-editor/packs", grown.item.previewPath!), "utf8"), "new film");
   await assert.rejects(change(copy, { scenes: grown.pack!.members.filter(m => m.kind === "graphic").map(m => ({ id: m.id.split(":").at(-1)!, remove: true })) }), /at least one scene/);
   await assert.rejects(change(copy, { cover: { sceneId: "none" } }), /no saved picture/);
+});
+test("the scene menu and kit change part by part", async t => {
+  const { workspace, copy, change } = await library(t), read = async () => (await readLibraryStyle(workspace, copy)).parts;
+  await change(copy, { menu: { opening: { when: "First", use: "title" }, ask: { when: "A request", use: "chart" } }, kit: { colors: ["#fff"], type: "Inter" } });
+  await change(copy, { menu: { ask: null, ending: { when: "Last", use: "title" } }, kit: { colors: ["#fde"] } });
+  const { menu, kit } = await read();
+  assert.deepEqual([Object.keys(menu), kit], [["opening", "ending"], { colors: ["#fde"], type: "Inter" }]);
+  for (const bad of [[], {}, "x"]) await assert.rejects(change(copy, { menu: bad as any }), /parts of the menu/);
+  await assert.rejects(change(copy, { kit: { background: "/Users/me/a.png" } }), /local references/);
+});
+test("a change to the look or sound says the style's video is old", async t => {
+  const { workspace, copy } = await library(t), digest = await itemDigest(workspace, copy);
+  const draft = async (changes: Changes) => (await editItem(workspace, { id: copy, digest, changes }, false)).video;
+  for (const changes of [{ look: "Pastel." }, { kit: { colors: ["#fde"] } }, { sounds: [{ id: "song", remove: true }] }, { scenes: [{ id: "chart", remove: true }] }]) assert.equal(await draft(changes), "old");
+  for (const changes of [{ workflow: "Cut late." }, { name: "Two" }, { scenes: [{ id: "chart", when: "Real numbers" }] }, { look: "Pastel.", sample: Buffer.from("film") }]) assert.equal(await draft(changes), undefined);
+  assert.match((filmNote({ video: "old" }) as any).next, /without asking.*ask once/);
+  assert.deepEqual(filmNote({ saved: true }), { saved: true });
+});
+test("a style's video comes from an export or a file, with its cover", async t => {
+  const { workspace, copy } = await library(t), store = new ProjectStore(), outside = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "film-")));
+  t.after(() => fs.rm(outside, { recursive: true, force: true }));
+  const film = (file: string, ...codec: string[]) => execFileSync(binary("ffmpeg"), ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=320x180:d=1", ...codec, file]);
+  await store.setWorkspace(workspace); await store.create("Finished"); const id = store.project!.id;
+  const ready = (sample: any, agent: boolean, cover?: any) => inTemp(temp => readyChanges(store, { sample, cover }, copy, temp, agent));
+  await assert.rejects(ready({ projectId: id }, false), /no export yet/);
+  await fs.mkdir(path.join(store.directory, "exports"), { recursive: true });
+  for (const name of ["one", "two"]) {
+    film(path.join(store.directory, "exports", name + ".mp4"), "-pix_fmt", "yuv420p", ...(name === "two" ? ["-t", "0.5"] : []));
+    await recordExport(store.directory, { path: `exports/${name}.mp4`, revision: 0, duration: 1e6, width: 320, height: 180, fps: 25 } as any);
+    await new Promise(r => setTimeout(r, 5));
+  }
+  const newest = await fs.readFile(path.join(store.directory, "exports/two.mp4"));
+  const chosen = await ready({ projectId: id }, false);
+  assert.deepEqual(chosen.sample, newest, "the newest export, as it is");
+  assert.equal((chosen.cover as any).data.subarray(0, 2).toString("hex"), "ffd8", "the cover comes with it");
+  await assert.rejects(ready({ projectId: id }, true), /exportId/);
+  // A file of another kind is made into one that plays, for a person anywhere and for an agent in an approved folder.
+  const mov = path.join(outside, "clip.mov"); film(mov, "-c:v", "prores_ks");
+  assert.equal((await ready({ path: mov }, false)).sample!.toString("latin1", 4, 8), "ftyp");
+  await assert.rejects(ready({ path: mov }, true), /access required/);
+  await grantAssetRoot(workspace, outside);
+  assert.ok((await ready({ path: mov }, true, { at: 0.2 })).cover);
+  assert.match(await filmPicture(mov), /^data:image\/jpeg/);
+  await fs.writeFile(path.join(outside, "notes.mp4"), "words");
+  await assert.rejects(ready({ path: path.join(outside, "notes.mp4") }, false), /Choose a video file/);
 });
 test("a graphic copies and keeps its own instructions; a skill can be new", async t => {
   const { workspace, change, row, copy } = await library(t);

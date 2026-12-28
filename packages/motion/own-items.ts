@@ -23,6 +23,7 @@ export type Changes = {
   scenes?: { id: string; name?: string; when?: string; remove?: boolean }[];
   sounds?: { id: string; name?: string; when?: string; remove?: boolean }[];
   addScenes?: ReadyScene[]; addSounds?: ReadySound[];
+  /** Parts to put in, or null to take one out. The rest stays. */ menu?: Record<string, unknown>; kit?: Record<string, unknown>;
   /** A finished mp4, ready to save. */ sample?: Buffer;
   /** A picture, or the scene whose picture to use. */ cover?: { data: Buffer; extension: string } | { sceneId: string };
 };
@@ -150,7 +151,7 @@ function titled(name: string, value: string, old = "") {
   return front + "# " + name + "\n\n" + instructionBody(body) + "\n";
 }
 
-function apply(b: Bundle, c: Changes) {
+function apply(b: Bundle, c: Changes): Pick<EditResult, "changed" | "removed" | "mentions" | "video"> {
   const changed: string[] = [], removed: string[] = [], entry = b.entries[0];
   const only = (allowed: string[]) => { for (const k of Object.keys(c)) if ((c as any)[k] !== undefined && !allowed.includes(k)) throw new Error(`A ${b.kind === "instruction" ? "skill" : b.kind} has no ${k}.`); };
   const main = read(b, b.main);
@@ -160,7 +161,7 @@ function apply(b: Bundle, c: Changes) {
     only(["name", "description", "text"]);
     if (c.text !== undefined) { main.guide = portable("the instructions", words(c.text, 100_000, "The text")); changed.push("instructions"); }
     write(b, b.main, main);
-    return { changed, removed, mentions: [] as string[] };
+    return { changed, removed, mentions: [] };
   }
   const needs = (m: any) => {
     if (!Array.isArray(c.needs) || c.needs.length > 12) throw new Error("List up to 12 things people need.");
@@ -180,9 +181,9 @@ function apply(b: Bundle, c: Changes) {
     else if (c.name !== undefined && old) write(b, file, titled(b.name, old, old));
     if (c.needs !== undefined) needs(main);
     write(b, b.main, main);
-    return { changed, removed, mentions: [] as string[] };
+    return { changed, removed, mentions: [] };
   }
-  only(["name", "description", "category", "needs", "look", "workflow", "mix", "scenes", "sounds", "addScenes", "addSounds", "sample", "cover"]);
+  only(["name", "description", "category", "needs", "look", "workflow", "mix", "scenes", "sounds", "addScenes", "addSounds", "menu", "kit", "sample", "cover"]);
   if (c.category !== undefined) { if (!categories.includes(c.category)) throw new Error("Choose a category: " + categories.join(", ") + "."); main.category = c.category; changed.push("category"); }
   const guide = at(b.main, main.guide), skill = b.entries.find(e => e.id === main.entryInstruction)!, direction = read(b, skill.manifest), steps = at(skill.manifest, direction.entry);
   for (const [value, file, label] of [[c.look, guide, "look"], [c.workflow, steps, "how to edit"]] as const) {
@@ -243,6 +244,16 @@ function apply(b: Bundle, c: Changes) {
     if (c.mix !== undefined) { if (c.mix.trim()) data.mix = portable("the song note", words(c.mix, 5000, "The song note")); else delete data.mix; changed.push("the song"); }
     write(b, file, data);
   }
+  for (const [key, label] of [["menu", "scene menu"], ["kit", "colours and layout"]] as const) {
+    const parts = c[key]; if (parts === undefined) continue;
+    if (!parts || typeof parts !== "object" || Array.isArray(parts) || !Object.keys(parts).length) throw new Error(`Give the parts of the ${key} to change, by name.`);
+    main[key] ??= key + ".json";
+    const file = at(b.main, main[key]), now = new Map(Object.entries(b.files.has(file) ? read(b, file) : {}));
+    for (const [name, value] of Object.entries(parts)) if (value === null) now.delete(name); else now.set(name, value);
+    const text = portable("the " + key, JSON.stringify(Object.fromEntries(now), null, 2));
+    if (text.length > 200_000) throw new Error(`The ${key} is too long.`);
+    write(b, file, text); changed.push(label);
+  }
   if (c.sample) {
     if (c.sample.length > 24_000_000) throw new Error("The sample exceeds the 24 MB limit.");
     main.preview = "preview.mp4"; b.files.set(at(b.main, "preview.mp4"), c.sample); changed.push("sample");
@@ -261,7 +272,9 @@ function apply(b: Bundle, c: Changes) {
   // The words still name something that is gone. The author decides what to say instead.
   const mentions = [["How to edit", steps], ["The look", guide], ...(main.menu ? [["The scene menu", at(b.main, main.menu)]] : [])]
     .filter(([, f]) => gone.some(g => new RegExp("(^|[^\\w-])" + g.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "($|[^\\w-])", "i").test(b.files.get(f)?.toString("utf8") ?? ""))).map(([label]) => label);
-  return { changed, removed, mentions };
+  // The film was made before this change, so it still shows and plays the old way.
+  const old = main.preview && !c.sample && (c.look !== undefined || c.kit || c.addScenes?.length || c.addSounds?.length || [...c.scenes ?? [], ...c.sounds ?? []].some(s => s.remove));
+  return { changed, removed, mentions, ...(old ? { video: "old" as const } : {}) };
 }
 
 function indexOf(b: Bundle, key: string) {
@@ -327,7 +340,7 @@ function blank(kind: "style" | "instruction", name: string): Bundle {
   return b;
 }
 export type EditRequest = { id?: string; digest?: string; kind?: "style" | "skill"; changes: Changes; /** From the draft that was shown. The app itself saves what the person typed. */ review?: string };
-export type EditResult = { id?: string; kind: string; name: string; version: string; digest?: string; previousVersion?: string; changed: string[]; removed: string[]; mentions: string[]; files: { path: string; bytes: number }[]; bytes: number; review: string; saved: boolean };
+export type EditResult = { id?: string; kind: string; name: string; version: string; digest?: string; previousVersion?: string; changed: string[]; removed: string[]; mentions: string[]; /** The style's film no longer matches it. */ video?: "old"; files: { path: string; bytes: number }[]; bytes: number; review: string; saved: boolean };
 
 /** `checked`: the caller must name the draft it showed. `key`: folder of a new item. `describe`: read more from the finished item. */
 export function editItem<T extends object = {}>(workspace: string, r: EditRequest, save: boolean, options: { checked?: boolean; key?: string; describe?: (read: (file: string) => any, entries: { id: string; kind: string; manifest: string }[]) => T } = {}): Promise<EditResult & T> {

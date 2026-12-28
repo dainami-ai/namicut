@@ -11,7 +11,7 @@ import { GetMark, ItemCard, MoreButton, ShelfCard, useFavorites, type MenuRow } 
 import { DoneMark, LibraryIcon, Line } from "./library-icons";
 import { ItemPage, NewSkill, PinnedStylePage } from "./library-item";
 import { useShelf } from "./library-shelf";
-import { ChooseVideo, CreateStyle } from "./library-use";
+import { ChooseFilm, ChooseVideo, CreateStyle } from "./library-use";
 import { Cover, LocalMedia, errorText, shelfUrl } from "./library-visuals";
 import { toast } from "./toast";
 import type { ProjectRow } from "./workspace-home";
@@ -42,7 +42,7 @@ export function LibraryBrowser({projects=[],embedded=false,suspended,start:openi
   const [shortlist,setShortlist]=useState(opening?.ids&&opening.ids.length>1?opening.ids:undefined);
   const [open,setOpen]=useState<Open|null>(opening?.pinned&&project?{pinned:project.id}:online?{row:online}:wanted?{id:wanted}:null);
   const [page,setPage]=useState<LibraryPage|null>(null),[editing,setEditing]=useState(false),[writing,setWriting]=useState(false);
-  const [view,setView]=useState<"library"|"folders"|"files"|"archive"|"skill">("library"),[creating,setCreating]=useState(false),[choosing,setChoosing]=useState<LibraryItem|null>(null);
+  const [view,setView]=useState<"library"|"folders"|"files"|"archive"|"skill">("library"),[creating,setCreating]=useState(false),[filming,setFilming]=useState(false),[choosing,setChoosing]=useState<LibraryItem|null>(null);
   const [listing,setListing]=useState<LibraryListing>(empty),[loading,setLoading]=useState(true),[error,setError]=useState(""),[working,setWorking]=useState(false);
   const community=side==="community",browsing=view==="library"&&!open;
 
@@ -214,7 +214,7 @@ export function LibraryBrowser({projects=[],embedded=false,suspended,start:openi
       })}:usable?{label,disabled:working||!!current||!shownRow&&!item,run:go}:undefined}
       onUpdate={row?.update?()=>void getRow(row):undefined}
       onCopy={(item?here!.copyable:!!row)?()=>void copy(item?{id:item.id,name:item.name}:{row:row!,name:row!.name}):undefined}
-      editing={editing} setEditing={setEditing} onBusy={setWriting} save={item?.editable&&here?save:undefined}
+      editing={editing} setEditing={setEditing} onBusy={setWriting} save={item?.editable&&here?save:undefined} onFilm={isStyle&&item?.editable&&here?()=>setFilming(true):undefined}
       onFile={item&&!item.home&&item.rootId!=="builtin"?()=>setView("files"):undefined}/>;
   }
 
@@ -250,6 +250,8 @@ export function LibraryBrowser({projects=[],embedded=false,suspended,start:openi
         </>}
     </div>}
     {creating&&<CreateStyle project={project} connectAgent={connectAgent} close={()=>setCreating(false)}/>}
+    {filming&&here&&<ChooseFilm name={here.item.name} tall={here.item.aspect==="portrait"} cover={<Cover item={here.item}/>} projects={projects} close={()=>setFilming(false)}
+      apply={async sample=>{await save({sample});setFilming(false);}}/>}
     {choosing&&<ChooseVideo item={choosing} line={choosing.description} projects={projects} apply={putIn} close={()=>setChoosing(null)} cover={<ChoiceCover item={choosing} row={byId.get(choosing.id)}/>}/>}
   </div></div>;
 }

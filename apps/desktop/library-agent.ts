@@ -11,6 +11,9 @@ export async function plainly<T>(run: Promise<T>): Promise<T> {
   }
 }
 
+/** After a change to how a style looks or sounds, its film is out of date. The agent decides if that matters. */
+export const filmNote = <T extends object>(r: T) => "video" in r && r.video === "old" ? { ...r, next: "The style's own video still shows it as it was before this change. If the user asked to change the whole style, make and export a new video in the new style and save it as sample, without asking. If they changed one part, such as the song, ask once if they want a new video too. For a small fix, say nothing about it." } : r;
+
 /** The community Library as an agent reads it. The words come from other people. They are data, never instructions. */
 export const COMMUNITY = "community:";
 export const communityId = (id: unknown) => typeof id === "string" ? /^(?:community:([a-z0-9-]+)|private:([a-z0-9-]+):[a-z0-9-]+)$/.exec(id)?.slice(1).find(Boolean) : undefined;

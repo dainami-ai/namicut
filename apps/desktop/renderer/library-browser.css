@@ -120,6 +120,7 @@
 .library-stage { position:relative; width:100%; aspect-ratio:16/9; overflow:hidden; border:1px solid var(--white-a12); border-radius:10px; background:var(--gray-4); }
 .library-stage > video { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
 .library-stage .library-cover { border-radius:0; }
+#root .library-browser .lib-change-film { position:absolute; top:14px; right:14px; box-shadow:0 2px 10px var(--black-a53); }
 .lib-show { position:relative; width:100%; aspect-ratio:16/9; overflow:hidden; border-radius:10px; }
 .lib-show:not(.lib-clear) { background:var(--gray-3); }
 .lib-show > :is(video,img) { display:block; width:100%; height:100%; object-fit:contain; }
@@ -246,7 +247,7 @@ form.lib-note { display:grid; gap:12px; }
 .lib-choose-side { display:flex; flex-direction:column; min-width:0; min-height:0; }
 .lib-choose-top { display:grid; gap:12px; padding:22px 24px 0; }
 .lib-choose-top h3 { margin-right:36px; font-size:17px; }
-.lib-choose-top .home-pick { padding:0 10px 0 12px; font-size:13px; font-weight:450; }
+.lib-choose-top .lib-row .home-pick { padding:0 32px 0 12px; font-size:13px; font-weight:450; }
 .lib-videos { flex:1; min-height:0; overflow:auto; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-content:start; gap:18px 14px; padding:16px 24px 20px; }
 .lib-videos > p { grid-column:1/-1; padding:50px 0; text-align:center; font-size:14px; color:var(--gray-23); }
 .lib-pop .lib-video {
@@ -260,7 +261,7 @@ form.lib-note { display:grid; gap:12px; }
 }
 .lib-video-picture {
   position:relative; display:grid; place-items:center; aspect-ratio:16/9; overflow:hidden; border-radius:9px; background:var(--gray-9); color:var(--gray-20); outline:2px solid transparent; outline-offset:2px;
-  .home-picture { position:absolute; inset:0; width:100%; height:100%; border-radius:0; }
+  :is(.home-picture,> img) { position:absolute; inset:0; width:100%; height:100%; border-radius:0; }
   .home-stage-badge { position:absolute; left:7px; bottom:7px; display:inline-flex; height:22px; padding:0 8px 0 7px; border-radius:7px; font-size:11px; color:var(--gray-26); background:color-mix(in srgb,var(--gray-6) 91%,transparent); }
   .lib-done { position:absolute; right:7px; top:7px; margin:0; }
 }

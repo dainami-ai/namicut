@@ -30,7 +30,7 @@ import { isolateMotionFrames, motionConnections } from "../../packages/motion/is
 import { packDirectory, packInstruction, packSource } from "../../packages/motion/style-pack";
 import { agentContext, readLibraryInstruction, pinLibraryInstruction, readProjectContext } from "../../packages/motion/library-instructions";
 import { grantInstructionDestination } from "../../packages/motion/write-folder";
-import { authorPack, inTemp, readyChanges } from "../../packages/motion/author-style";
+import { authorPack, filmPicture, inTemp, readyChanges } from "../../packages/motion/author-style";
 import { readPrivatePack } from "../../packages/motion/private-pack";
 import { applyWalkthrough, prepareWalkthrough } from "../../packages/motion/walkthrough";
 import { checkGraphic, describeGraphic, loadLibraryGraphic, readLibraryStyle, pinLibraryStyle, readPinnedStyle } from "../../packages/motion/library-items";
@@ -59,7 +59,7 @@ import { configureMediaRuntime, configureMotionRuntime } from "../../packages/mo
 import { assetRoots, grantAssetRoot, approvedFile, type AssetRoot } from "../../packages/project-core/asset-roots";
 import { clearRemoved, copyItem, editItem, itemDigest, removeItem, restoreItem, undoEdit } from "../../packages/motion/own-items";
 import { libraryPage, pinnedPage } from "../../packages/motion/library-page";
-import { communityId, communityItem, communityRows, COMMUNITY, LIBRARY_METHODS, plainly } from "./library-agent";
+import { communityId, communityItem, communityRows, COMMUNITY, filmNote, LIBRARY_METHODS, plainly } from "./library-agent";
 import { bundledSkills, resolveLibraryGraphicId, listLibrary, readLibraryFile, resolveLibraryItem, connectRoot, updateRoot } from "../../packages/motion/catalogue";
 import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, pinVariableAssets, pinProjectImages } from "../../packages/motion/source-package";
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
@@ -308,6 +308,13 @@ async function downloadCommunity(workspace:string,id:string,signal:AbortSignal,p
   if(have.index&&!have.index.community)throw new Error(`Your library already has its own “${item.name}”. Rename yours first.`);
   const result=await installCommunity(workspace,"private",bytes,have.digest,signal);
   return {id:`private:${item.id}:${item.id}`,name:item.name,version:item.version,...(result.alreadyInstalled?{alreadyHere:true}:{})};
+}
+/** Not here yet, or an older version than the one online. Offline, the version here will do. */
+async function outdated(workspace:string,id:string) {
+  const have=(await installedVersions(workspace,[id])).get(id);
+  if(!have)return true;
+  const now=(await shelf.list().catch(()=>undefined))?.items.find(i=>i.id===id);
+  return !!now&&newer(now.version,have);
 }
 const fileDigest=async(file:string)=>createHash("sha256").update(await fs.readFile(file)).digest("hex");
 function communitySource(id:string) {
@@ -4079,13 +4086,18 @@ async function dispatch(
       if(a.action!=="draft"&&a.action!=="save")throw new Error("Choose draft or save.");
       const {id,digest,kind,changes,review}=a;
       const result=await inTemp(async temp=>{
-        const ready=await readyChanges(store,changes,id,temp);
+        const ready=await readyChanges(store,changes,id,temp,agent);
         ctx.check?.();
         if(store.root!==workspace)throw new Error("Workspace changed. Reopen the Library.");
         return editItem(workspace,{id,digest,kind,changes:ready,review},a.action==="save",{checked:agent});
       });
       if(result.saved)emit({type:"libraryChanged",id:result.id});
-      return result;
+      return agent?filmNote(result):result;
+    }
+    case "libraryPickFilm": {
+      if(agent)throw new Error("Give a path in sample instead.");
+      const picked=await dialog.showOpenDialog(win,{title:"Choose a video",properties:["openFile"],filters:[{name:"Videos",extensions:["mp4","mov","m4v","webm","mkv"]}]}),file=picked.filePaths[0];
+      return picked.canceled||!file?null:{path:file,name:path.basename(file),picture:await filmPicture(file)};
     }
     case "libraryManage": {
       const workspace=store.root;
@@ -4100,7 +4112,7 @@ async function dispatch(
       }
       if(a.action==="copy"){
         let id=a.id;
-        if(id.startsWith(COMMUNITY)&&online){id=`private:${online}:${online}`;if(!(await installedVersions(workspace,[online])).size)await downloadCommunity(workspace,online,new AbortController().signal,()=>{},ctx.check);}
+        if(id.startsWith(COMMUNITY)&&online){id=`private:${online}:${online}`;if(await outdated(workspace,online))await downloadCommunity(workspace,online,new AbortController().signal,()=>{},ctx.check);}
         const {item}=await resolveLibraryItem(workspace,id,defaultSkills);
         ctx.check?.();
         const copy=await copyItem(workspace,id,a.digest,a.name??item.name+" copy",defaultSkills);
@@ -4151,9 +4163,9 @@ async function dispatch(
     }
     case "privatePack": {
       if (!agent) throw new Error("Use a connected agent to prepare a private pack.");
-      if (a.action === "draft") return authorPack(store, a);
+      if (a.action === "draft") return filmNote(await authorPack(store, a));
       ensureIdle(store, agent);
-      if (a.action === "save") { const saved = await authorPack(store, a, true); emit({ type: "libraryChanged", id: saved.id }); return saved; }
+      if (a.action === "save") { const saved = await authorPack(store, a, true); emit({ type: "libraryChanged", id: saved.id }); return filmNote(saved); }
       if (a.action === "apply") return applyWalkthrough(store, a.revision, a.walkthrough, a.review, ctx.owner);
       throw new Error("Choose draft, save or apply.");
     }
@@ -5904,7 +5916,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
 
         // No implicit access to the workspace's settings or other project folders.
         const inputs = ["import", "materialsImport", "motion", "motionRefresh", "motionProject",
-          "replaceMedia", "transcriptImport", "pageWrite", "publishWrite"].includes(method)
+          "replaceMedia", "transcriptImport", "pageWrite", "publishWrite"].includes(method) || method === "libraryEdit" && args.changes?.sample?.path !== undefined
           ? await inputRoots(view.directory, row, store.root, app.getPath("userData"), method === "import" ? s.project.library?.style : undefined) : undefined;
         verify();
         if (method === "motion" && inputs && args.path) {
