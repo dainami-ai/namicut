@@ -109,7 +109,7 @@ const rules: Record<string, Rule> = {
   quality: (_, full) => full ? view : denied(),
   visualCheck: (_, full) => full ? view : denied(),
   create: need("workspace", "edit"),
-  state: (a, full) => full || (a.detail === undefined && a.demo === undefined) ? view : denied(), pointer: view, show: denied, showBeside: denied,
+  state: (a, full) => full || (a.detail === undefined && a.demo === undefined) ? view : denied(), pointer: view, show: denied,
   libraryList: need("workspace", "library"),
   libraryItem: (a, full) => !full ? need("workspace", "library") : a.projectId === undefined ? catalogue : view,
   showStyles: (_, full) => full ? catalogue : denied(),
@@ -208,7 +208,7 @@ export function authorizeTool(grant: AgentGrant, context: {
   if (!Object.hasOwn(rules, method)) denied();
   const full = grant.role === "full";
   if (full && !permitsMethod(grant, method)) denied();
-  const rule = full && ["show", "showBeside", "cutout", "takeover", "motionProject"].includes(method)
+  const rule = full && ["show", "cutout", "takeover", "motionProject"].includes(method)
     ? edit : full && method === "libraryList" ? catalogue : rules[method];
   const { scope, rights } = typeof rule === "function" ? rule(args, full) : rule;
   for (const right of rights) {

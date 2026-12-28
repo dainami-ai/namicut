@@ -26,7 +26,7 @@ const roomOf=(kind:string):Room=>kind==="style"||kind==="instruction"?kind:"asse
 const canPlace=(i:LibraryItem)=>i.kind==="material"&&/\.(mp3|wav|m4a|png|webp|jpe?g|mp4)$/i.test(i.path);
 /** What is open: an item on this computer, one on the community shelf, or the copy a video keeps. */
 type Open={id?:string;row?:string;pinned?:string};
-export type LibraryOpen={key?:string;ids?:string[];pinned?:boolean;side?:"community"};
+export type LibraryOpen={key?:string;ids?:string[];pinned?:boolean;side?:"community"|"mine"};
 
 export function LibraryBrowser({projects=[],embedded=false,suspended,start:opening,connectAgent,workspace,onClose,onState,onUsed,project,time,trackId}:{
   projects?:ProjectRow[];embedded?:boolean;suspended?:boolean;start?:LibraryOpen;connectAgent?:()=>void;workspace:string;onClose:()=>void;onState:(state:any)=>void;

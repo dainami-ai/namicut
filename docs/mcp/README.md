@@ -113,16 +113,18 @@ optional measured events from an approved folder, plan focus, pace and retakes,
 then apply a reviewed command. Timeline only can revise existing zooms. The agent
 needs separate permission and a browser provider to record a page.
 
+Ask your agent to show your script, video or post draft to open Page, Edit or Post in NamiCut. Use your system’s window controls to tile the apps if you want both visible. Showing a draft never sends it.
+
 ## Choose access once
 
 - **Viewer** has 10 tools to inspect a project, its words, frames and sound.
 - **Timeline only** has 17 tools including timeline edits, captions, teams, Page
   reads, Part proposals and undo of its own or its current team's work.
-- **Editor** has 54 tools on selected projects. It adds imports, source
+- **Editor** has 53 tools on selected projects. It adds imports, source
   search, graphics, Page writes, review, local drafts and exports. **Allow new projects**
   adds project creation. Sharing connected styles
-  and instructions adds seven tools. Allowing publishing requests adds five.
-  With all three options the catalogue contains 67 tools.
+  and instructions adds ten tools. Allowing publishing requests adds five.
+  With all three options the catalogue contains 69 tools.
 
 Existing Full approvals display as Editor. They retain local transcription, dialogue processing,
 reference analysis, visual checks and quality review within the approved

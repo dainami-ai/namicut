@@ -154,11 +154,26 @@
   border-radius: 8px;
 }
 #root .app .topbar .topbar-record { height: 34px; gap: 8px; font-size: 12px; padding: 0 14px; border-radius: 8px; }
-#root .app .topbar .export-queue-trigger { box-sizing: border-box; height: 34px; display: inline-flex; align-items: center; gap: 8px; padding: 0 14px; font-size: 12px; border-radius: 8px; }
+#root .app .topbar .export-queue-trigger { box-sizing: border-box; height: 34px; display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; font-size: 12px; border-radius: 8px; }
 
 /* Below 1100: Panels becomes an icon with ⌄. */
 #root .app.narrow .topbar .panels-menu .tb-label { display: none; }
 #root .app.narrow .topbar .panels-menu > .home-button { gap: 8px; }
+#root .app.tight .topbar .export-queue-trigger {
+  position: relative;
+  overflow: visible;
+}
+#root .app.tight .topbar .export-queue-badge {
+  position: absolute;
+  top: -5px;
+  right: -4px;
+  min-width: 14px;
+  padding: 0 3px;
+  line-height: 14px;
+  font-size: 10px;
+  text-align: center;
+  box-shadow: 0 0 0 1px var(--color-panel);
+}
 /* Below 860: Panels, Record and Export become 34 px icon buttons; the tabs stay as words, tighter. */
 #root .app.tight .topbar { gap: 8px; padding-right: 10px; }
 #root .app.tight .topbar .tb-right { gap: 6px; }

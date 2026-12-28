@@ -1,4 +1,3 @@
-import { shortcuts } from "./shortcuts";
 import type { AgentRole, AccessOptions } from "../../../packages/mcp/roles";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -18,8 +17,6 @@ export type AgentRow = {
   stopped: boolean;
   closed: boolean;
   task?: { projectId: string; packetId: string; noteIds: string[]; since: number };
-  /** The app this agent's chat is in ("Terminal", "Codex", "Cloudroom"), when NamiCut could tell. */
-  host?: string;
   /** Numbered name on its video ("Codex 2") and colour index. */
   label?: string;
   color?: number;
@@ -50,14 +47,6 @@ export type ChangeEntry = {
   ownedBy?: string;
   takeover?: { id: string; userSaid: string; from: string; changeIds: string[] };
 };
-/** NamiCut sitting beside an agent's chat ("show me in NamiCut"). */
-export type BesideState = {
-  library?: boolean;
-  active: boolean; sessionId: string; host: string; client: string; mode: "" | "tiled" | "mini";
-  movedAgent: boolean; hostVisible: boolean; blocked?: number[]; minAgentW?: number; ratio: number; side: "left" | "right"; trusted: boolean; onlyNami: boolean;
-  ask: { host: string; client: string; video: string } | null;
-};
-export type BesideNoticeEvent = { text: string; undo?: boolean; backSessionId?: string; backLabel?: string };
 export type AgentApp = Omit<import("../agent-apps").AgentApp, "setupId"> & {
   pairSlot?: string;
   tracked: boolean;
@@ -167,7 +156,6 @@ export function AgentsPanel({
   onView,
   onManage,
   onJump,
-  besideSession = "",
 }: {
   enabled: boolean;
   agents: AgentRow[];
@@ -180,16 +168,7 @@ export function AgentsPanel({
   onUndo?: () => void;
   onManage: () => void;
   onJump?: (focus: NonNullable<ChangeEntry["focus"]>) => void;
-  /** The session NamiCut is sitting beside, if any. */
-  besideSession?: string;
 }) {
-  const pull = (r: AgentRow) =>
-    !shortcuts.mac ? null : besideSession === r.id ? (
-      <button className="agents-beside on" disabled title={`NamiCut is beside ${r.host || r.client}`}>⧉ Beside</button>
-    ) : (
-      <button className="agents-beside" disabled={r.state === "stopped"} title={`Put NamiCut beside ${r.client}${r.host ? " in " + r.host : ""} and show this video`} onClick={() => void send("besidePull", { sessionId: r.id })}>⧉ Pull beside</button>
-    );
-  const where = (r: AgentRow) => (r.host ? `in ${r.host} · ` : "");
   const { apps } = useConnections(enabled);
   const [allChanges, setAllChanges] = useState(false);
   /** Why an Undo/Redo the user just pressed was refused, by change id (one line under that row). */
@@ -226,7 +205,6 @@ export function AgentsPanel({
   }
   const ordered = [...grouped.values()].flatMap(group => group.sort((a, b) =>
     Number(!!b.team?.lead) - Number(!!a.team?.lead) || (a.area?.start ?? 0) - (b.area?.start ?? 0)));
-  // Connected chats on other videos are listed too (not only working ones), so Pull beside can reach them.
   const elsewhere = agents.filter((r) => r.projectId && r.projectId !== projectId && (shows(r) || (r.state === "idle" && !r.closed)));
   // Only what agents did (and takeovers): the user's own edits would bury them. Newest first. Undone rows stay,
   // greyed, with Redo; the "Undo: …" rows themselves are bookkeeping and stay out of the list.
@@ -249,11 +227,10 @@ export function AgentsPanel({
                 dot={tone(r)}
                 sub={r.team?.paired
                   ? (r.area ? mmss(r.area.start) + "–" + mmss(r.area.end) : r.label || r.client) + " · " + STATE_TEXT[r.state]
-                  : areaText(r) + where(r) + stateLine(r)}
+                  : areaText(r) + stateLine(r)}
                 stacked
                 action={
                   <div className="agent-actions">
-                    {!r.team?.paired && pull(r)}
                     {r.state === "stopped" ? (
                       <button onClick={() => send("agentClear", { id: r.id })}>Clear</button>
                     ) : r.team?.paired && r.team.lead ? (
@@ -335,11 +312,10 @@ export function AgentsPanel({
               logo={r.client}
               title={r.projectName || "A video"}
               dot={tone(r)}
-              sub={`${r.client} ${r.host ? "in " + r.host : ""} · ${stateLine(r)}`}
+              sub={`${r.client} · ${stateLine(r)}`}
               stacked
               action={
                 <div className="agent-actions">
-                  {pull(r)}
                   <button onClick={() => onView(r.projectId)}>View</button>
                 </div>
               }
@@ -369,17 +345,12 @@ export function AgentBar({
   onSeeChanges,
   onReview,
   onStop,
-  onPull,
-  beside = false,
 }: {
   row: AgentRow;
   lastChange?: string;
   onSeeChanges: () => void;
   onReview: () => void;
   onStop: () => void;
-  onPull?: () => void;
-  /** NamiCut is already beside this agent's chat. */
-  beside?: boolean;
 }) {
   const ready = row.state === "ready";
   const long = ready ? "finished work on this video" : row.state === "checking" ? "is checking this video" : row.state === "idle" ? "is working on your review notes" : "is editing this video";
@@ -397,9 +368,6 @@ export function AgentBar({
       </span>
       {lastChange && <span className="agent-bar-last">Last: “{lastChange}”</span>}
       <span className="agents-space" />
-      {onPull && !beside && row.state !== "stopped" && (
-        <button onClick={onPull} title={`Put NamiCut beside ${row.client}${row.host ? " in " + row.host : ""}`}>⧉<span className="agent-bar-label"> Beside</span></button>
-      )}
       <button onClick={ready ? onReview : onSeeChanges}>{ready ? "Check" : "Changes"}</button>
       {!ready && <button className="agents-stop" onClick={onStop}>Stop</button>}
     </div>
@@ -462,99 +430,6 @@ export function useConnections(listen: boolean, workspace = "") {
     return () => { disposed = true; clearTimeout(update); off(); window.removeEventListener("focus", refresh); clearInterval(timer); };
   }, [listen, reload, workspace]);
   return { apps, handoffs, permissions, loadError, refreshing: loaded !== reload, refresh: () => setReload(x => x + 1) };
-}
-
-/** Top bar while NamiCut sits beside a chat: sizes, mini player, swap, show the agent, detach. */
-export function BesideMenu({ beside, send }: { beside: BesideState; send: Send }) {
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => { if (!(e.target as HTMLElement).closest(".beside-menu")) setOpen(false); };
-    window.addEventListener("mousedown", close);
-    return () => window.removeEventListener("mousedown", close);
-  }, [open]);
-  const pick = (v: Record<string, unknown>) => { setOpen(false); void send("besideSet", v); };
-  const mini = beside.mode === "mini";
-  // Opening the menu re-checks the chat's window; if it's gone the whole button hides.
-  const toggle = () => { if (!open) void send("besideStatus"); setOpen(!open); };
-  return (
-    <div className="beside-menu">
-      <button className="beside-button" aria-expanded={open} onClick={toggle} title={`NamiCut is beside ${beside.host}`}>
-        <span className="beside-dot" />
-        <span className="beside-host">{beside.host}</span>
-        <span className="beside-caret">▾</span>
-      </button>
-      {open && (
-        <div className="beside-dropdown" role="menu">
-          <div className="beside-sizes" role="group" aria-label="Size">
-            {[0.5, 0.6, 0.7].map((r) => {
-              const on = !mini && Math.abs(beside.ratio - r) < 0.01;
-              const blocked = beside.blocked?.some((b) => Math.abs(b - r) < 0.01);
-              return (
-                <button key={r} role="menuitemradio" aria-checked={on} className={on ? "on" : ""} disabled={blocked}
-                  title={blocked ? `${beside.host} can't get narrower than ${beside.minAgentW} px` : `NamiCut ${Math.round(r * 100)}% · chat ${Math.round((1 - r) * 100)}%`}
-                  onClick={() => pick({ ratio: r, mode: "tiled" })}>
-                  {Math.round(r * 100)}
-                </button>
-              );
-            })}
-          </div>
-          <button role="menuitemradio" aria-checked={mini} onClick={() => pick({ mode: mini ? "tiled" : "mini" })}>
-            <span>Mini player</span>
-            {mini && <span className="beside-tick">✓</span>}
-          </button>
-          <button role="menuitem" onClick={() => pick({ swap: true })}><span>Swap sides</span></button>
-          <hr />
-          <button role="menuitem" onClick={() => pick({ detach: true })}><span>Done</span></button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** First time an agent asks: may NamiCut move the chat's window? (macOS then asks too.) */
-export function BesideAsk({ beside, send }: { beside: BesideState; send: Send }) {
-  const [waiting, setWaiting] = useState(false);
-  const ask = beside.ask;
-  if (!ask) return null;
-  return (
-    <div className="modal-backdrop beside-ask" role="dialog" aria-modal="true" aria-label={`Put NamiCut beside ${ask.host}?`}>
-      <div className="connect-sheet-box">
-        <div className="agents-row">
-          <AgentLogo name={ask.client} size="large" />
-          <strong>Put NamiCut beside {ask.host}?</strong>
-        </div>
-        <p>
-          {ask.client} asked to show you <strong>{ask.video}</strong>. NamiCut will sit on one side and move the {ask.host} window to the other.
-          To move another app's window, macOS asks once for <strong>Accessibility</strong>. NamiCut only uses it to move and resize the window your chat is in. It never reads your screen.
-        </p>
-        {waiting && <p className="beside-wait">Waiting for you to allow NamiCut in System Settings → Privacy &amp; Security → Accessibility…</p>}
-        <div className="connect-actions">
-          <button onClick={() => send("besideAnswer", { choice: "cancel" })}>Not now</button>
-          <button onClick={() => send("besideAnswer", { choice: "only" })}>Only move NamiCut</button>
-          <button className="primary" disabled={waiting} onClick={() => { setWaiting(true); void send("besideAnswer", { choice: "continue" }); }}>Continue</button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/** "Moved beside Codex · now showing Video B", with Undo and Back. Fades after a few seconds. */
-export function BesideNotice({ notice, send, onClose }: { notice: BesideNoticeEvent; send: Send; onClose: () => void }) {
-  useEffect(() => {
-    const t = setTimeout(onClose, 7000);
-    return () => clearTimeout(t);
-  }, [notice]);
-  return (
-    <div className="beside-notice" role="status">
-      <span>{notice.text}</span>
-      {notice.backSessionId && (
-        <button onClick={() => { void send("besidePull", { sessionId: notice.backSessionId }); onClose(); }}>Back to {notice.backLabel}</button>
-      )}
-      {notice.undo && <button onClick={() => { void send("besideSet", { undo: true }); onClose(); }}>Undo</button>}
-      <button className="beside-x" aria-label="Close" onClick={onClose}>✕</button>
-    </div>
-  );
 }
 
 /** A small preview an agent made with editor_preview (video), as listed by the app. */

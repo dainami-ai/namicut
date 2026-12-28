@@ -35,7 +35,6 @@ import "./cut-view.test";
 import "./motion-runtime-assets.test";
 import "./replace-media.test";
 import "./motion-still.test";
-import "./beside.test";
 import "./page.test";
 import "./publish-pack.test";
 import "./scenes.test";

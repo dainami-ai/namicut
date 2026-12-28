@@ -127,6 +127,7 @@ export function accessHelp(access: ToolAccess) {
   return {
     ...(access.role !== "viewer" ? { commands: advertisedCommands(full) } : {}),
     ...(full ? { production: [
+      "Only when asked to see work, use editor_show with tab page for scripts, edit for video, or post for the project draft. Leave the window layout to the user.",
       "For browser demos use editor_import with browser, editor_state with demo and editor_edit with the returned command. See editor_guide topic browser-demos. Browser access is separate.",
       ...(access.folder ? ["source/ starts at the approved folder. Include subfolders. Check an exact recording via editor_state demo {action:'preflight',revision,file,eventsFile?} for the import alias and decoded size."] : []),
       "For speech cleanup read editor_guide topic first-cut. Plan with editor_first_cut before applying.",

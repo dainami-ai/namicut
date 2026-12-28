@@ -343,7 +343,6 @@ export const TOOL_METHODS: Record<string, string> = {
   editor_open: "open",
   editor_show_styles: "showStyles",
   editor_show: "show",
-  editor_show_beside: "showBeside",
   editor_pointer: "pointer",
   editor_import: "import",
   editor_materials_add: "materialsImport",
@@ -390,7 +389,7 @@ export const TOOL_METHODS: Record<string, string> = {
 /** Operations that read or change one project; they resolve a target project first. */
 export const PROJECT_METHODS = new Set([
   "transcriptRange",
-  "graphicMatches", "projectContext", "selectGuidance", "stylePrefs", "state", "show", "showBeside", "pointer", "import", "materialsImport", "edit", "motion", "motionSource", "transcriptImport",
+  "graphicMatches", "projectContext", "selectGuidance", "stylePrefs", "state", "show", "pointer", "import", "materialsImport", "edit", "motion", "motionSource", "transcriptImport",
   "motionRefresh", "replaceMedia", "inspectFrame", "history", "reviewPacket", "reviewImage", "reviewResult", "reviewReport",
   "pageRead", "pageWrite", "publishRead", "publishWrite", "publishSend", "publishReviewStatus", "postRecord", "posts", "postManage",
   "privatePack", "libraryGraphicAdd", "libraryAddMedia", "agentTranscription", "processAudio", "reference", "quality", "visualCheck", "cutout", "sourceFrames", "sourceSearch", "firstCut", "partsRead", "partsWrite", "partPlace", "team", "focus", "takeover",
@@ -590,21 +589,15 @@ export const TOOLS = [
   },
   {
     name: "editor_show_styles",
-    description: "When asked to show styles, open My Library without applying anything. Omit styleIds for all styles, supply one exact ID to preview or several IDs for a shortlist from editor_library_list. One community ID opens it in Community. Use beside:true to show beside chat. No project required.",
+    description: "When asked to show styles, open My Library without applying anything. Omit styleIds for all styles, supply one exact ID to preview or several IDs for a shortlist from editor_library_list. One community ID opens it in Community. No project required.",
     inputSchema: schema({
       styleIds: { type: "array", items: {type:"string", minLength:1, maxLength:1024}, minItems:1, maxItems:12, uniqueItems:true },
-      beside: { type: "boolean" },
     }),
   },
   {
     name: "editor_show",
-    description: "Same as editor_show_beside: opens the video and puts NamiCut beside the window this chat is in. Use when the user asks to see it; editing never needs this.",
-    inputSchema: schema({ projectId }),
-  },
-  {
-    name: "editor_show_beside",
-    description: "When the user asks to see the video (\"show me in NamiCut\", /namicut-beside), call this. NamiCut opens this session's video and sits beside the window this chat is in, moving that window to the other side if macOS allows it. Returns a sentence to relay to the user.",
-    inputSchema: schema({ projectId }),
+    description: "Only when asked to see work, bring NamiCut forward. Use page for a script, edit for a video (default), post for a draft. Does not rearrange windows or publish.",
+    inputSchema: schema({ projectId: { ...projectId, minLength: 1 }, tab: { type: "string", enum: ["edit", "page", "post"] } }),
   },
   {
     name: "editor_pointer",

@@ -2,7 +2,6 @@ node_modules/
 dist/
 release/
 native/capture-macos/bin/
-native/window-macos/bin/
 .DS_Store
 *.log
 .env*

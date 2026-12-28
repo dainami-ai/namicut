@@ -2,7 +2,7 @@ import { ProjectPublish, usePack } from "./project-publish";
 import { ProjectPage } from "./project-page";
 import { usePage } from "./page-blocks";
 import type { Block } from "../../../packages/project-core/page";
-import React, { useEffect, useState, type ReactNode } from "react";
+import React, { useEffect, useState } from "react";
 import type { Project } from "../../../packages/project-core/index";
 import type { DeliveryManifest, ExportRecord } from "../../../packages/project-core/delivery";
 import { emptyDraft, type PublishDraft } from "../../../packages/project-core/home-types";
@@ -20,7 +20,6 @@ export function ProjectOverview({
   onRecord,
   onSeek,
   send,
-  beside,
   stage,
 }: {
   /** The stage Home shows for this project. */
@@ -37,8 +36,6 @@ export function ProjectOverview({
   onRecord: () => void;
   onSeek?: (timeUs: number) => void;
   send: (m: string, a?: any) => Promise<any>;
-  /** The beside-a-chat menu; shown in the page head (Page) or the top row (Post). */
-  beside?: ReactNode;
 }) {
   const [error, setError] = useState(""),
     [info, setInfo] = useState<any>(null),
@@ -117,10 +114,8 @@ export function ProjectOverview({
           onSeek={onSeek}
           onPlayAt={onPlayAt}
           onEdit={onEdit}
-          beside={beside}
         />
       )}
-      {tab === "publish" && beside && <div className="publish-beside">{beside}</div>}
       {tab === "publish" && (
         <ProjectPublish
           doc={packDoc}

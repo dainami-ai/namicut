@@ -31,7 +31,7 @@ test("each advertised tool has an explicit permission rule and known default rol
     "transcriptRange", "sourceFrames", "sourceSearch", "firstCut", "history", "motionSource", "inspectFrame",
     "agentPreview", "reviewImage", "pageRead", "partsRead"]);
   const edits = new Set(["edit", "reviewPacket", "reviewResult", "reviewReport", "pageWrite", "partsWrite", "partPlace", "team", "focus"]);
-  const blocked = new Set(["handoffUpdate", "libraryEdit", "libraryManage", "libraryAddMedia", "privatePack", "graphicMatches", "showStyles", "libraryGraphicAdd", "show", "showBeside", "cutout", "takeover", "agentTranscription", "processAudio", "visualCheck", "quality", "reference"]);
+  const blocked = new Set(["handoffUpdate", "libraryEdit", "libraryManage", "libraryAddMedia", "privatePack", "graphicMatches", "showStyles", "libraryGraphicAdd", "show", "cutout", "takeover", "agentTranscription", "processAudio", "visualCheck", "quality", "reference"]);
   for (const { name } of TOOLS) {
     const { example } = describeTool(name);
     const method = TOOL_METHODS[name];
@@ -268,7 +268,7 @@ test("future feedback and graphic defaults require approval while assessments re
     assert.equal(writesStylePrefs(args), true);
 });
 
-test("the 0.11 catalogue remains available alongside Library and project sharing operations", () => {
+test("the 0.11 catalogue retires only the window arrangement alias alongside Library and sharing additions", () => {
   const released = [
     "editor_add_motion", "editor_create", "editor_cutout", "editor_discover",
     "editor_edit", "editor_export", "editor_export_cancel", "editor_export_list",
@@ -288,7 +288,7 @@ test("the 0.11 catalogue remains available alongside Library and project sharing
     "editor_visual_check",
   ];
   const additions = ["editor_graphic_add", "editor_graphic_matches", "editor_pack", "editor_library_add", "editor_library_edit", "editor_library_manage", "editor_show_styles", "editor_handoff_update", "editor_request_access"];
-  assert.deepEqual(TOOLS.map(t => t.name).sort(), [...released, ...additions].sort());
+  assert.deepEqual(TOOLS.map(t => t.name).sort(), [...released.filter(name => name !== "editor_show_beside"), ...additions].sort());
 });
 
 test("a mistake in an edit is named, not reported as missing access", () => {

@@ -1,7 +1,7 @@
 # Local MCP tools
 
 Generated with `npm run docs:mcp`. See [access and usage](README.md) before using these examples.
-The 70 entries show the minimum role for each tool. Arguments can require more permission.
+The 69 entries show the minimum role for each tool. Arguments can require more permission.
 Use `editor_discover` for the current schema and replace sample IDs, files and revisions with live values.
 
 ### `editor_guide`
@@ -897,7 +897,7 @@ Request review of a move, edit or cancellation for a scheduled post from this ap
 
 **Editor + connected styles and instructions** · library
 
-When asked to show styles, open My Library without applying anything. Omit styleIds for all styles, supply one exact ID to preview or several IDs for a shortlist from editor_library_list. One community ID opens it in Community. Use beside:true to show beside chat. No project required.
+When asked to show styles, open My Library without applying anything. Omit styleIds for all styles, supply one exact ID to preview or several IDs for a shortlist from editor_library_list. One community ID opens it in Community. No project required.
 
 ```json
 {}
@@ -907,17 +907,7 @@ When asked to show styles, open My Library without applying anything. Omit style
 
 **Editor** · projects
 
-Same as editor_show_beside: opens the video and puts NamiCut beside the window this chat is in. Use when the user asks to see it; editing never needs this.
-
-```json
-{}
-```
-
-### `editor_show_beside`
-
-**Editor** · projects
-
-When the user asks to see the video ("show me in NamiCut", /namicut-beside), call this. NamiCut opens this session's video and sits beside the window this chat is in, moving that window to the other side if macOS allows it. Returns a sentence to relay to the user.
+Only when asked to see work, bring NamiCut forward. Use page for a script, edit for a video (default), post for a draft. Does not rearrange windows or publish.
 
 ```json
 {}
