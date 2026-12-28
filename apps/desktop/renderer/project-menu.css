@@ -76,6 +76,34 @@
 
 .home-bin { display: inline-flex; gap: 8px; align-items: center; padding: 0 10px; height: 30px; border-radius: 7px; background: var(--color-raised); border: 1px solid var(--color-border); color: var(--color-text); font-size: 12px; }
 .home-bin:hover { background: var(--color-hover); }
-.home-bin-list { max-height: 50vh; overflow: auto; }
-.home-bin-list > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--color-border); font-size: 13px; }
-.home-bin-list span { overflow-wrap: anywhere; }
+.home-bin > span { display:grid; place-items:center; border-radius:20px; min-width:18px; height:18px; padding:0 4px; font-size:11px; background:var(--gray-14); color:var(--gray-30) }
+.modal.workspace-bin { width:min(730px,calc(100vw - 40px)); max-width:none; padding:24px; border-radius:16px; border:1px solid var(--gray-14); background:var(--gray-6); color:var(--color-text); font-size:13px }
+.workspace-bin > div {outline:none}
+.bin-heading,.bin-row,.bin-info,.bin-path,.bin-legend,.bin-delete { display:flex; align-items:center; gap:14px }
+.bin-heading {margin-bottom:16px;color:var(--color-text-2)}
+.bin-heading h2 { flex:1; font-size:21px; margin:0; letter-spacing:-.45px; color:var(--gray-31) }
+.bin-rows { overflow:auto; max-height:calc(100vh - 200px) }
+.bin-item { background:var(--gray-6); border:1px solid var(--gray-12); border-radius:11px; padding:14px }
+.bin-item + .bin-item {margin-top:10px}
+.bin-item.expanded {background:var(--gray-8); border-color:var(--gray-15)}
+.workspace-bin button:not(.home-bin) {border:none; background:transparent; color:inherit; padding:6px; border-radius:6px}
+.workspace-bin button:not(.home-bin):hover {background:var(--fill-hover)}
+.workspace-bin .bin-info {flex:1; min-width:0; padding:0!important; text-align:left}
+.bin-info img {width:96px; height:54px; object-fit:cover; border-radius:6px}
+.bin-info span,.bin-path span {min-width:0; flex:1}
+.bin-info strong,.bin-info small {display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.bin-info strong {font-size:15px; font-weight:600}
+.bin-info small {margin-top:5px; font-size:12px; color:var(--gray-24)}
+.bin-row b,.bin-legend b {font-weight:500; color:var(--gray-29)}
+.bin-row button:last-child[aria-expanded=true] {transform:rotate(180deg); background:var(--fill-hover)}
+.bin-details {margin-top:14px; padding-top:14px; border-top:1px solid var(--gray-13)}
+.bin-path {gap:9px; overflow-wrap:anywhere}
+.bin-path svg {color:var(--info)}
+.bin-meter {display:flex; height:7px; overflow:hidden; gap:3px; border-radius:7px; margin:15px 0 10px}
+.bin-meter i,.bin-legend span::before {background:var(--info)}
+.bin-meter i:nth-child(2),.bin-legend span:nth-child(2)::before {background:var(--violet)}
+.bin-meter i:nth-child(3),.bin-legend span:nth-child(3)::before {background:var(--gray-20)}
+.bin-legend {font-size:12px; color:var(--color-text-2); gap:20px; flex-wrap:wrap}
+.bin-legend span::before {content:""; display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:7px}
+.workspace-bin button.bin-delete,.workspace-bin [role=alert] {color:var(--accent)}
+.bin-delete {gap:8px; margin:12px 0 -5px -6px; font-size:13px}
