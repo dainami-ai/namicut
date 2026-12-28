@@ -114,8 +114,18 @@ function authHeaders(s: Sender, key: string): Record<string, string> {
   if (!key) throw new Error("This sender needs a key. Add it in Settings → Posting.");
   return s.authKind === "bearer" ? { authorization: `Bearer ${key}` } : { [s.headerName!.toLowerCase()]: key };
 }
+/** Polling reuses the sender's credentials. A bad optional link must leave the delivery result intact. */
+function statusUrlFor(sender: Sender, raw: unknown): string | undefined {
+  if (typeof raw !== "string") return;
+  try {
+    const url = checkUrl(raw);
+    if (new URL(url).origin === new URL(sender.url).origin) return url;
+  } catch {
+    return;
+  }
+}
 /** Reads a reply in the contract shape: { posts: [{ app, status, id?, url?, error? }], statusUrl? }. */
-export function readReply(body: unknown, apps: PageApp[]): { posts: AppResult[]; statusUrl?: string } | null {
+export function readReply(body: unknown, apps: PageApp[], sender?: Sender): { posts: AppResult[]; statusUrl?: string } | null {
   if (!body || typeof body !== "object" || !Array.isArray((body as any).posts)) return null;
   const posts: AppResult[] = [];
   for (const p of (body as any).posts) {
@@ -129,7 +139,7 @@ export function readReply(body: unknown, apps: PageApp[]): { posts: AppResult[];
       ...(status === "failed" ? { error: String(p.error || "The sender said it failed but gave no reason").slice(0, 500) } : {}),
     });
   }
-  const statusUrl = typeof (body as any).statusUrl === "string" && /^https?:\/\//.test((body as any).statusUrl) ? (body as any).statusUrl : undefined;
+  const statusUrl = sender && statusUrlFor(sender, (body as any).statusUrl);
   return { posts, ...(statusUrl ? { statusUrl } : {}) };
 }
 const plain = (status: number, text: string) =>
@@ -180,7 +190,7 @@ async function deliverApps(s: Sender, key: string, payload: ReviewPayload, files
     const error = plain(res.status, text);
     return { ok: false, status: res.status, ms, error, posts: apps.map((app) => ({ app, status: "failed", error })) };
   }
-  const reply = readReply(body, apps);
+  const reply = readReply(body, apps, s);
   if (s.kind === "webhook") {
     // Webhooks only promise "received": unknown per app, unless the workflow answers in the contract shape.
     const byApp = new Map((reply?.posts ?? []).map((p) => [p.app, p]));
@@ -198,11 +208,12 @@ async function deliverApps(s: Sender, key: string, payload: ReviewPayload, files
 }
 /** Asks a sender's statusUrl how its posts are doing (same reply shape). */
 export async function checkStatus(s: Sender, key: string, statusUrl: string, apps: PageApp[]): Promise<AppResult[] | null> {
-  checkUrl(statusUrl);
+  const url = statusUrlFor(s, statusUrl);
+  if (!url) return null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TEST_TIMEOUT_MS);
   try {
-    const res = await fetch(statusUrl, { headers: { ...authHeaders(s, key), "user-agent": "NamiCut" }, signal: controller.signal, redirect: "error" });
+    const res = await fetch(url, { headers: { ...authHeaders(s, key), "user-agent": "NamiCut" }, signal: controller.signal, redirect: "error" });
     if (!res.ok) return null;
     return readReply(await res.json().catch(() => null), apps)?.posts ?? null;
   } catch {

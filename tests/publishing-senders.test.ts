@@ -8,7 +8,7 @@ import { SenderStore, deliver, checkStatus, cleanSender, readReply, type Sender,
 import type { ReviewPayload } from "../packages/project-core/posts";
 
 /** A fake sender on this Mac: records each request and answers however the test says. */
-async function mock(t: any, answer: (req: { headers: http.IncomingHttpHeaders; form: FormData | null; url: string }) => { status?: number; body?: unknown; delay?: number }) {
+async function mock(t: any, answer: (req: { headers: http.IncomingHttpHeaders; form: FormData | null; url: string }) => { status?: number; body?: unknown; delay?: number; location?: string }) {
   const seen: { headers: http.IncomingHttpHeaders; form: FormData | null; url: string }[] = [];
   const server = http.createServer(async (req, res) => {
     const chunks: Buffer[] = [];
@@ -19,6 +19,7 @@ async function mock(t: any, answer: (req: { headers: http.IncomingHttpHeaders; f
     seen.push(r);
     const a = answer(r);
     if (a.delay) await new Promise((ok) => setTimeout(ok, a.delay));
+    if (a.location) res.setHeader("location", a.location);
     res.writeHead(a.status ?? 200, { "content-type": "application/json" });
     res.end(typeof a.body === "string" ? a.body : JSON.stringify(a.body ?? {}));
   });
@@ -54,7 +55,7 @@ test("sender settings: https or this Mac only, a name, apps, and a valid header 
 
 test("the one request: payload JSON + video + cover, signed in, with the review id as Idempotency-Key", async (t) => {
   const f = await files(t);
-  const m = await mock(t, () => ({ body: { posts: [{ app: "youtube", id: "yt-9", status: "scheduled" }, { app: "tiktok", status: "live", url: "https://tiktok.com/@x/1" }], statusUrl: "https://example.com/status/1" } }));
+  const m = await mock(t, (req) => ({ body: { posts: [{ app: "youtube", id: "yt-9", status: "scheduled" }, { app: "tiktok", status: "live", url: "https://tiktok.com/@x/1" }], statusUrl: `http://${req.headers.host}/status/1` } }));
   const r = await deliver(sender(m.url), "secret-key", payload, { video: f.video, cover: f.cover });
   assert.equal(r.ok, true);
   const req = m.seen[0];
@@ -67,7 +68,7 @@ test("the one request: payload JSON + video + cover, signed in, with the review 
   assert.equal((req.form!.get("video") as File).name, "final.mp4");
   assert.equal((req.form!.get("cover") as File).size, 2_000);
   assert.deepEqual(r.posts, [{ app: "youtube", status: "scheduled", id: "yt-9" }, { app: "tiktok", status: "live", url: "https://tiktok.com/@x/1" }]);
-  assert.equal(r.statusUrl, "https://example.com/status/1");
+  assert.equal(r.statusUrl, new URL("/status/1", m.url).href);
   const h = await mock(t, () => ({ body: { posts: [] } }));
   await deliver(sender(h.url, { authKind: "header", headerName: "X-Api-Key" }), "k2", payload, {});
   assert.equal(h.seen[0].headers["x-api-key"], "k2");
@@ -114,9 +115,51 @@ test("webhooks: any 2xx is Sent with the result unknown, unless the workflow ans
   assert.deepEqual(r.posts.map((p) => p.status), ["sent", "scheduled"]);
 });
 
+test("status follow-up stays on the saved origin and preserves a scheduled post", async (t) => {
+  const other = await mock(t, () => ({ body: { posts: [] } }));
+  const post = { app: "youtube", status: "scheduled", id: "yt-9" };
+  const service = await mock(t, () => ({ body: { posts: [post], statusUrl: other.url } }));
+  for (const options of [
+    { kind: "custom", authKind: "bearer" },
+    { kind: "webhook", authKind: "header", headerName: "X-Api-Key" },
+    { kind: "webhook", authKind: "none" },
+  ] as const) {
+    const saved = sender(service.url, options);
+    const result = await deliver(saved, "fixture", payload, {});
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.posts[0], post);
+    if (result.statusUrl) await checkStatus(saved, "fixture", result.statusUrl, ["youtube"]);
+    assert.equal(other.seen.length, 0, "the second server must receive no request");
+    assert.equal(result.statusUrl, undefined);
+    assert.equal(await checkStatus(saved, "fixture", other.url, ["youtube"]), null);
+    assert.equal(other.seen.length, 0);
+  }
+  assert.equal(service.seen.length, 3, "one send per connection, no retries");
+});
+
+test("status links compare normalized origins and reject invalid or embedded sign-in details", () => {
+  const saved = sender("https://example.com/publish");
+  const link = (statusUrl: unknown) => readReply({ posts: [], statusUrl }, ["youtube"], saved)?.statusUrl;
+  assert.equal(link("https://EXAMPLE.com:443/status?id=1"), "https://example.com/status?id=1");
+  for (const value of ["https://other.example.com/status", "https://example.com:444/status",
+    "http://example.com/status", "https://user@example.com/status", "https://", "/status", 42]) {
+    assert.equal(link(value), undefined);
+  }
+});
+
+test("status requests do not follow redirects", async (t) => {
+  const other = await mock(t, () => ({ body: { posts: [] } }));
+  const service = await mock(t, () => ({ status: 307, location: other.url }));
+  assert.equal(await checkStatus(sender(service.url), "fixture", service.url, ["youtube"]), null);
+  assert.equal(service.seen.length, 1);
+  assert.equal(other.seen.length, 0);
+});
+
 test("status follow-up reads the same shape", async (t) => {
   const st = await mock(t, (req) => ({ body: req.url.includes("status") ? { posts: [{ app: "youtube", status: "live", url: "https://youtu.be/1" }] } : {} }));
-  const posts = await checkStatus(sender(st.url), "k", st.url.replace("publish", "status"), ["youtube"]);
+  const posts = await checkStatus(sender(st.url), "k", st.url.replace("publish", "status?id=1"), ["youtube"]);
+  assert.equal(st.seen[0].url, "/status?id=1");
+  assert.equal(st.seen[0].headers.authorization, "Bearer k");
   assert.deepEqual(posts, [{ app: "youtube", status: "live", url: "https://youtu.be/1" }]);
 });
 
@@ -158,7 +201,7 @@ test("saved senders: Save needs a passing test of these exact settings; keys are
   const offDir = await fs.mkdtemp(path.join(os.tmpdir(), "nami-s2-"));
   const offStore = new SenderStore(offDir, offline);
   assert.equal((await offStore.test({ ...s, id: "s9" }, "very-secret")).ok, true);
-  await assert.rejects(offStore.save({ ...s, id: "s9" }, "very-secret"), /The Mac keychain isn't available, so NamiCut can't store the key safely/);
+  await assert.rejects(offStore.save({ ...s, id: "s9" }, "very-secret"), /isn't available, so NamiCut can't store the key safely/);
   assert.deepEqual(await offStore.list(), [], "nothing saved without the keychain");
   // A brand-new sender has no id: the test and the save must still match up.
   const fresh = { kind: "custom", name: "New one", url: good.url, authKind: "bearer", apps: ["tiktok"] };

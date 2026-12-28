@@ -52,6 +52,7 @@ import "./transcript-dropdown.test";
 import "./home-calm.test";
 import "./stages-board.test";
 import "./posting.test";
+import "./publishing-senders.test";
 import "./post-queue.test";
 import "./post-manage.test";
 import "./many-accounts.test";
