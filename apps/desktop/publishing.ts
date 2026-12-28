@@ -32,7 +32,7 @@ export type Sender = {
 /** A saved sender as Settings → Posting's channels see it: each app's ticked accounts, by id and name. */
 export const connectionInfo = (s: Sender): ConnectionInfo => ({ id: s.id, kind: s.kind, name: s.name, apps: s.apps,
   ...(s.targets ? { targets: Object.fromEntries(Object.entries(s.targets).map(([app, list]) => [app, (list ?? []).map((t) => ({ id: targetId(t), label: accountName(t) }))])) } : {}) });
-/** "@calvin.hia" from "Calvin Hia (@calvin.hia)"; a Facebook Page or board by its own name. */
+/** "@sample.creator" from "Sample Creator (@sample.creator)"; a Facebook Page or board by its own name. */
 export const accountName = (t: Target) => t.pageLabel ?? /\(?(@[^\s()]+)\)?$/.exec(t.label)?.[1] ?? t.label;
 /** What the screen and agents may see: never the key. */
 export type SenderView = Sender & { hasKey: boolean };

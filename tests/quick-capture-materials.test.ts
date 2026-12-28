@@ -279,7 +279,7 @@ test("an older recorded Material with the camera inside it shows as two paired c
   const id = (n: string) => store.project!.assets.find((a) => a.name === n)!.id;
   const [scr, cam, mic] = [id("screen.mov"), id("camera.mov"), id("microphone.m4a")];
   const paths = store.project!.assets.map((a) => a.path);
-  // The shape round 1 saved (Calvin's "Intro · clip 1"): camera + mic inside the screen card's set.
+  // An earlier recording saved the camera and mic inside the screen card's set.
   const { atomic } = await import("../packages/project-core/store");
   await atomic(path.join(store.directory, "materials.nami.json"), { schemaVersion: 1, version: 3, updatedAt: "", film: null, sorted: 1, materials: [
     { assetId: scr, addedAt: "2026-12-12T17:41:00.263Z", by: "recorded", name: "Intro · clip 1", with: [cam, mic],

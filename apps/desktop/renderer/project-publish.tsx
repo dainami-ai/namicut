@@ -324,7 +324,7 @@ function Titles({ pack, edit }: { pack: Pack; edit: Edit }) {
   );
 }
 
-/** Where each row posts, and its name: "Instagram · @calvin.hia". */
+/** Where each row posts, and its name: "Instagram · @sample.creator". */
 type Route = Map<string, Channel | null>;
 const rowName = (a: PackApp, route: Route) => { const h = route.get(rowOf(a))?.handle; return `${APP_RULES[a.app].label}${h ? ` · ${h}` : ""}`; };
 

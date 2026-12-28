@@ -45,7 +45,7 @@ export type Post = {
 export type PostsFile = { schemaVersion: 1; posts: Post[] };
 
 /** What one app receives. Notes are More blocks tagged to that app (e.g. a pinned comment). */
-/** account: the channel key it goes to; accountName: that account's name, for the screen ("@calvin.hia"). */
+/** account: the channel key it goes to; accountName: that account's name, for the screen ("@sample.creator"). */
 export type PayloadPost = { app: PageApp; account?: string; accountName?: string; title?: string; text: string; privacy?: string; aiLabel?: boolean; tags?: string; link?: string; comment?: string; notes?: string[] };
 export type ReviewPayload = {
   reviewId: string;
