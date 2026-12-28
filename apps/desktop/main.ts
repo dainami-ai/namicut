@@ -18,7 +18,7 @@ import { WallpaperOriginals, installWallpaper, projectOriginal } from "./wallpap
 import { operationScope } from "../../packages/project-core/operation-scope";
 import { DemoError } from "../../packages/project-core/browser-demo";
 import { applyDemo, inspectDemo, importDemo, demoPreflight, type DemoApply } from "./agent-demo";
-import { inputRoots, sourceFolder, jobReceipt, projectResult, editDetails, ownsExport } from "./agent-production";
+import { inputRoots, sampleInputs, sourceFolder, jobReceipt, projectResult, editDetails, ownsExport } from "./agent-production";
 import { canCreate, projectRole, resolvedAccess, permitsMethod } from "../../packages/mcp/roles";
 import { graphicMatches } from "../../packages/project-core/graphic-matches";
 import { agentSkills, editingGuidance } from "../../packages/motion/agent-skills";
@@ -5912,6 +5912,10 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
           "replaceMedia", "transcriptImport", "pageWrite", "publishWrite"].includes(method) || method === "libraryEdit" && args.changes?.sample?.path !== undefined
           ? await inputRoots(view.directory, row, store.root, app.getPath("userData"), method === "import" ? s.project.library?.style : undefined) : undefined;
         verify();
+        if (method === "import" && inputs && !args.browser && Array.isArray(args.files)) {
+          const base = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), "assets");
+          inputs.push(...sampleInputs(path.join(base, "hush-one"), args.files));
+        }
         if (method === "motion" && inputs && args.path) {
           args.path = await operationScope.run({ check: verify, inputs }, () => approvedFile(inputs, args.path));
           if (!/\.html?$/i.test(args.path)) return reject();

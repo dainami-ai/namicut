@@ -3,6 +3,8 @@ import { canCreate, projectRole, roles, type AgentRole, type AccessOptions } fro
 import React, { useEffect, useRef, useState } from "react";
 import type { AgentHost } from "../agent-directory";
 import type { Connector } from "../agent-access";
+import { toast as showToast } from "./toast";
+import { samplePrompt } from "../agent-sample";
 import { agentSetupAction, manualSetup, projectScopeLabel, setupReference } from "../agent-formats";
 import { Pop, useMenu } from "./layer";
 import { SettingsIcon } from "./settings-icons";
@@ -37,7 +39,54 @@ function AgentOptions({ name, children }: { name: string; children: (close: () =
   );
 }
 
+function canTryEdit(p?: Permission) {
+  return p?.slot !== "cli" && p?.role && p.projects && canCreate({ ...p, role: p.role, projects: p.projects });
+}
+
+function SampleEdit({ agent, workspace, onClose }: { agent: Permission; workspace: string; onClose: () => void }) {
+  const [status, setStatus] = useState<"idle" | "copying" | "failed">("idle");
+  const [expanded, setExpanded] = useState(false);
+  const prompt = samplePrompt(!!agent.library);
+  const copy = async () => {
+    setStatus("copying");
+    try {
+      await window.nami.call("agentCopy", { text: prompt, workspace });
+      // editor_show waits for dialogs to close before revealing the agent's timeline.
+      onClose();
+      showToast("Prompt copied. Paste it into a new chat in " + agent.name + ".");
+    } catch {
+      setExpanded(true);
+      setStatus("failed");
+    }
+  };
+  return (
+    <section className="sx-sample">
+      <video controls muted playsInline preload="metadata" aria-label="Hush One sample ad"
+        poster="start/hush-one.jpg" src="start/hush-one.mp4" />
+      <div className="sx-row is-top-clean">
+        <div className="sx-session-copy">
+          <b>Make a headphone ad</b>
+          <span>3 sample photos · 15 seconds</span>
+        </div>
+        <button className="sx-btn is-main" disabled={status === "copying"} onClick={copy}>
+          <SettingsIcon name="copy" size={15} strokeWidth={2} />
+          Copy prompt
+        </button>
+      </div>
+      <p className="sx-sub-copy" role="status">
+        {status === "failed" ? "Couldn’t copy. Select the prompt below and copy it manually." :
+          <>Paste into a new chat in <strong>{agent.name}</strong>. Allow NamiCut to show the edit when asked.</>}
+      </p>
+      <details className="sx-details" open={expanded} onToggle={e => setExpanded(e.currentTarget.open)}>
+        <summary>View prompt</summary>
+        <p>{prompt}</p>
+      </details>
+    </section>
+  );
+}
+
 type Sheet =
+  | { action: "Try an edit"; slot: string }
   | { action: "Active sessions" | "Connection details"; key: string; name: string; rechecked?: boolean }
   | { action: "Limit agent access" }
   | { action: "Permissions" | "Revoke access"; permission: Permission }
@@ -87,6 +136,7 @@ export function ConnectAgents({
   workspace,
   send,
   chooseWorkspace,
+  onClose,
   initialProject,
   onHeader,
 }: {
@@ -96,6 +146,7 @@ export function ConnectAgents({
   workspace: string;
   send: Send;
   chooseWorkspace: () => void;
+  onClose: () => void;
   onHeader?: (h: SettingsSubHeader) => void;
 }) {
   const { apps, handoffs, permissions, loadError, refreshing, refresh } = useConnections(true, workspace);
@@ -217,6 +268,7 @@ export function ConnectAgents({
       if (act === "approve" && permission && !permission.role) {
         if (requestOnly) notify("Setup saved. Share a video link so the agent can request access.");
         else if (permission.slot === "cli") notify("Access granted. Run your NamiCut command again.");
+        else if (role === "full" && allowCreate && !initialProject) open({ action: "Try an edit", slot: permission.slot });
         else if (createOnly) notify("Start a new chat in " + permission.name + " and ask it to create a NamiCut project.");
         else notify("Start a new chat in " + permission.name + " and ask it to list your NamiCut projects.");
       } else notify(act === "switch" ? "Shared access ended" : act === "approve" ? "Permissions saved" : "Access removed");
@@ -511,7 +563,28 @@ export function ConnectAgents({
     </div>
   );
 
+  const tryEdit = (p: Permission, signal: string) =>
+    canTryEdit(p) && (signal === "Ready" || signal === "Connected") ? (
+      <button className="sx-btn" disabled={unavailable} onClick={() => open({ action: "Try an edit", slot: p.slot })}>
+        Try an edit
+      </button>
+    ) : null;
+
   /* ---------- Inline Sub-views ---------- */
+  if (sheet?.action === "Try an edit") {
+    const agent = permissions?.find(p => p.slot === sheet.slot);
+    return (
+      <div className="sx-subform sx-agent-sub">
+        {enabled && !loadError && agent && canTryEdit(agent) ? (
+          <SampleEdit key={agent.id} agent={agent} workspace={workspace} onClose={onClose} />
+        ) : (
+          <p className="sx-sub-copy" role="status">
+            {refreshing ? "Checking access…" : "Check agent access. This example needs Editor and Make new projects."}
+          </p>
+        )}
+      </div>
+    );
+  }
   if (sheet) {
     return (
       <div className="sx-subform sx-agent-sub">
@@ -1297,6 +1370,7 @@ export function ConnectAgents({
                         Review
                       </button>
                     ) : null}
+                    {tryEdit(p, signal)}
                     {controls(p.name, p.id, p)}
                   </div>
                 </div>
@@ -1456,6 +1530,7 @@ export function ConnectAgents({
                         Allow
                       </button>
                     ) : null}
+                    {grant && tryEdit(grant, signal)}
                     {controls(displayName, a.id, grant, a)}
                   </div>
                 </div>

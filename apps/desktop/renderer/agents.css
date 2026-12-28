@@ -365,3 +365,24 @@
 .sx-lock-note { display: flex; align-items: flex-start; gap: 8px; margin: 14px 0 0; font-size: 12px; line-height: 1.45; color: var(--gray-22); }
 .sx-lock-note > svg { flex: none; margin-top: 2px; }
 .sx-lock-note strong { display: block; color: var(--gray-30); font-weight: 500; }
+
+.sx-sample video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  background: var(--gray-2);
+}
+.sx-sample .sx-row { padding: 14px 0 10px; gap: 12px; flex-wrap: wrap; }
+.sx-sample .sx-session-copy { min-width: 170px; gap: 4px; }
+.sx-sample .sx-session-copy b { font-size: 15px; }
+.sx-sample .sx-details p {
+  margin: 6px 0;
+  padding: 12px;
+  line-height: 1.55;
+  border-radius: 8px;
+  background: var(--color-field);
+  color: var(--color-text);
+  user-select: text;
+  overflow-wrap: anywhere;
+}

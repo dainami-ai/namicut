@@ -101,6 +101,7 @@ test("Unsigned Windows builds use staged resources without an update feed", () =
   assert.equal(config.directories.output, "release/windows");
   assert.deepEqual(config.win.target, [{ target: "nsis", arch: ["x64"] }]);
   assert.deepEqual(config.extraResources, [
+    { from: "assets/hush-one", to: "hush-one" },
     { from: "dist/redistribution", to: "licenses" },
     { from: "dist/NamiCut.mcpb", to: "NamiCut.mcpb" },
     ...["media-tools", "transcription", "export-browser"].map(to => ({ from: "native/windows-x64/" + to, to })),

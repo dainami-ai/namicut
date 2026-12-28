@@ -305,7 +305,7 @@ Pin this session to a project from editor_projects. Read the returned skills bef
 
 **Editor** · sources
 
-Copy from source/clip.mp4 or the project's media folder. Set start in microseconds to place a clip. Linked imports are disabled. For a browser demo use one video and browser {id,eventsFile?,insert?} without start or trackId. See editor_guide topic browser-demos.
+Copy from source/clip.mp4 or the project's media folder. For the Hush One example only, sample/Oat.jpg, sample/Orchid.jpg and sample/Ocean.jpg are built in and need no source folder. Set start in microseconds to place a clip. Linked imports are disabled. For a browser demo use one video and browser {id,eventsFile?,insert?} without start or trackId. See editor_guide topic browser-demos.
 
 ```json
 {

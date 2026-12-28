@@ -5,6 +5,7 @@ import { denoisePercent } from "../../packages/project-core/sound";
 import type { ExportJob } from "../../packages/export/types";
 import type { AssetRoot } from "../../packages/project-core/asset-roots";
 import type { GuidancePin } from "../../packages/project-core/library-context";
+import { sampleFiles, samplePhotos } from "./agent-sample";
 import type { Approval } from "./agent-pairing";
 import { ToolFailure } from "../../packages/mcp/failures";
 
@@ -12,6 +13,14 @@ function denied(): never { throw new ToolFailure("denied", "Select a source fold
 function within(root: string, candidate: string) {
   const rel = path.relative(root, candidate);
   return !path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + path.sep);
+}
+
+// The media probe needs ordinary files outside app.asar. Only these three
+// individual photos are available, never their parent directory.
+export function sampleInputs(directory: string, files: readonly unknown[]): AssetRoot[] {
+  return samplePhotos.flatMap((name, i) => files.includes(sampleFiles[i])
+    ? [{ kind: "file", id: sampleFiles[i], name, path: path.join(directory, name) }]
+    : []);
 }
 
 // Folder grants are per connection. Never add them to the workspace's shared asset roots.

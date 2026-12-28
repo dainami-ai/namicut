@@ -27,6 +27,7 @@ module.exports = {
   forceCodeSigning: !!signed.azureSignOptions,
   asarUnpack: ["dist/nami-geometry.exe"],
   extraResources: [
+    { from: "assets/hush-one", to: "hush-one" },
     { from: "dist/redistribution", to: "licenses" },
     { from: "dist/NamiCut.mcpb", to: "NamiCut.mcpb" },
     ...["media-tools", "transcription", "export-browser"].map(to => ({ from: "native/windows-x64/" + to, to })),

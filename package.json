@@ -92,6 +92,10 @@
     ],
     "extraResources": [
       {
+        "from": "assets/hush-one",
+        "to": "hush-one"
+      },
+      {
         "from": "dist/redistribution",
         "to": "licenses"
       },
