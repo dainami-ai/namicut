@@ -5,13 +5,17 @@ import { gzipSync, gunzipSync } from "node:zlib";
 import { atomic, confined, publishNewDirectory } from "../project-core/store";
 import { libraryDestination } from "./instruction-save";
 import { loadGraphic } from "./portable-graphic";
-import { discoverCollections } from "./catalogue";
+import { discoverCollections, privatePackDirectory } from "./catalogue";
 
 export const archiveLimits={compressed:64*1024**2,expanded:256*1024**2,files:1500,decoded:128*1024**2};
 const hash=(v:Buffer|string)=>createHash("sha256").update(v).digest("hex");
 const slug=/^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const version=/^\d+\.\d+\.\d+$/;
-export type CommunityEntry={id:string;name:string;description:string;author:string;version:string;license:string;source:string;artifact:string;sha256:string;files:{path:string;bytes:number}[];requirements:string[];compatibility:string;bundled?:boolean;fallbackArtifact?:string};
+export type CommunityEntry={id:string;name:string;description:string;author:string;version:string;license:string;source:string;artifact:string;sha256:string;files:{path:string;bytes:number}[];requirements:string[];compatibility:string;bundled?:boolean;fallbackArtifact?:string;
+  /** Starter packs show in the Library before they are downloaded. */
+  starter?:boolean;bytes?:number;cover?:string;category?:string;portrait?:boolean;inputs?:{label:string;required:boolean}[]};
+/** Starter packs land in the workspace's own private packs. Other collections need a folder the user chose. */
+const destination=async(workspace:string,rootId:string)=>rootId==="private"?{id:rootId,path:await privatePackDirectory(workspace,true)}:libraryDestination(workspace,rootId);
 function safePath(value:unknown):asserts value is string {
   if(typeof value!=="string"||!value||value.length>1000||/[\\:\x00-\x1f]/.test(value)||value.split('/').some(p=>!p||p==='.'||p==='..')||value.startsWith('/')||value.split('/').some(p=>p.startsWith('.namicut')))throw new Error("Unsafe archive path");
 }
@@ -97,14 +101,14 @@ export async function fetchCommunityArchive(entry:CommunityEntry,bundledRoot:str
 }
 export async function installedCommunity(workspace:string,rootId:string,id:string) {
   if(!slug.test(id))throw new Error("Invalid collection ID");
-  const root=await libraryDestination(workspace,rootId);
+  const root=await destination(workspace,rootId);
   try {const bytes=await fs.readFile(await confined(root.path,path.join(root.path,id,'collection.json')));return {index:JSON.parse(bytes.toString()),digest:hash(bytes)};}
   catch(e:any){if(e.code==='ENOENT')return {index:null,digest:null};throw e;}
 }
 /** The archive is data. No author script, npm command, or lifecycle hook runs. */
 export async function installCommunity(workspace:string,rootId:string,bytes:Buffer,expectedIndexDigest:string|null,signal?:AbortSignal) {
   const pack=decodeCommunityArchive(bytes);signal?.throwIfAborted();
-  const root=await libraryDestination(workspace,rootId);
+  const root=await destination(workspace,rootId);
   if(await fs.access(path.join(root.path,'collection.json')).then(()=>true,()=>false))throw new Error('Choose a library folder that contains collections, rather than a collection itself');
   const collection=path.join(root.path,pack.index.id);
   await fs.mkdir(collection,{recursive:true});await confined(root.path,collection);

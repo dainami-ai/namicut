@@ -306,24 +306,32 @@ test("PartsHelpersService: placing a part again replaces its earlier placement i
     emit: () => {},
     stopProjectSessions: () => [],
     activeProjectHelpers: () => [],
-    loadLibraryGraphic: async () => ({
+    loadLibraryGraphic: async (_,id) => ({
       item: { name: "Tag pop" },
-      motion: { id: "mot-lib-1", name: "Tag pop", engine: "hyperframes/1", revision: 1, source: "<div data-composition-id='c' data-width='1920' data-height='1080' data-duration='3'></div>", duration: ticks(3), parameters: {} },
+      motion: { id: "mot-lib-1", name: "Tag pop", engine: "hyperframes/1", revision: 1, source: "<div data-composition-id='c' data-width='1920' data-height='1080' data-duration='3'></div>", duration: ticks(3), parameters: {},
+        ...(id==="tag-audio" ? {
+          package:{id:"tag-audio",entry:"tag.html",originalEntry:"tag.html",originalRoot:root,variables:[],scripts:{},
+            files:[{path:"a.wav",hash:"0".repeat(64),bytes:44}]},
+          media:[{id:"a",path:"a.wav",start:0,in:0,duration:ticks(3),rate:1,volume:1,hasAudio:true}]} : {}) },
     }),
     readProjectContext: async () => ({ projectId: proj.id, revision: p.revision, style: null, instructions: [], materials: [], requirements: [] }),
     prepareMotion: async (m) => m,
   });
 
   const first = await svc.place(store, { partId: "r1", graphics: [{ libraryId: "tag-pop", duration: ticks(5) }] }, store.project!.revision);
-  // The graphic is 3 s long: asking for 5 s fits it to 3 s and says so, instead of failing the part.
-  assert.equal(store.project!.clips.find((c) => c.motionId === first.placed.motionIds[0])?.duration, ticks(3));
-  assert.match((first as any).fitted?.[0] ?? "", /5\.0 s asked, 3\.0 s used/);
+  // A standalone animation holds its last frame for the rest of the requested time.
+  assert.equal(store.project!.clips.find(c=>c.motionId===first.placed.motionIds[0])?.duration,ticks(5));
+  assert.equal(store.project!.motions.find(m=>m.id===first.placed.motionIds[0])?.duration,ticks(5));
+  assert.equal((first as any).fitted?.length ?? 0,0);
   const afterFirst = store.project!;
   const firstParts = await readParts(store.directory);
   for (const id of first.placed.clipIds) assert.ok(firstParts.parts[0].placed?.clipIds.includes(id), "the part remembers what it placed");
 
   // A review note asks for a different moment: place again with a new pick. No "zooms cannot overlap" error.
-  const second = await svc.place(store, { partId: "r1", picks: [{ assetId: mat.id, in: 50 * S, out: 70 * S, zoom: 1.3 }], graphics: [{ libraryId: "tag-pop" }] }, afterFirst.revision);
+  const second = await svc.place(store, { partId: "r1", picks: [{ assetId: mat.id, in: 50 * S, out: 70 * S, zoom: 1.3 }], graphics: [{ libraryId: "tag-audio",duration:ticks(5) }] }, afterFirst.revision);
+  // A graphic with embedded audio must still report a shorter placement.
+  assert.equal(store.project!.clips.find(c=>c.motionId===second.placed.motionIds[0])?.duration,ticks(3));
+  assert.match((second as any).fitted?.[0] ?? "", /5\.0 s asked, 3\.0 s used/);
   const now = store.project!;
   assert.equal(second.revision, afterFirst.revision + 1, "one revision bump");
   const matClips = now.clips.filter((c) => c.assetId === mat.id);

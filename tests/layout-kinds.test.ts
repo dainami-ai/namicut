@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { apply, createProject, ticks, validate, type Project } from "../packages/project-core/index";
-import { evaluatedClip, layoutBoundaries, layoutPieces } from "../packages/project-core/layouts";
+import { canvasFade, evaluatedClip, layoutBoundaries, layoutPieces, unusedBoxes } from "../packages/project-core/layouts";
 import {
   computeLayout,
   glideProgress,
@@ -12,6 +12,7 @@ import {
   GLIDE_SECONDS,
   paddingOf,
   type LayoutKind,
+  sectionMove,
 } from "../packages/project-core/layout-kinds";
 import golden from "./layout-golden.json";
 import { makeLayoutPreset } from "../packages/project-core/layout-presets";
@@ -350,4 +351,126 @@ test("older projects read padded as 6.5 % or 0; a padding edit writes both field
   assert.throws(() => apply(p, { type: "layoutStyle", value: { padding: 0.3 } }, p.revision), /Padding/);
   assert.throws(() => apply(p, { type: "layoutStyle", value: { padding: -0.1 } }, p.revision), /Padding/);
   validate(JSON.parse(JSON.stringify(apply(p, { type: "layoutStyle", value: { padding: 0.25 } }, p.revision))));
+});
+
+/** Sections placed by their own rectangles: a full camera, then a small rounded box, then a computed layout. */
+function rects(transitionIn?: "glide" | "cut"): Project {
+  const base = { ...project(), layouts: [] } as Project;
+  const full = { x: 0, y: 0, width: 1, height: 1 }, small = { x: 0.6, y: 0.2, width: 0.3, height: 0.6 };
+  return { ...base, layouts: [
+    { id: "a", start: 0, duration: ticks(4), camera: { rect: full, fit: "cover" }, screen: { rect: full, visible: false } },
+    { id: "b", start: ticks(4), duration: ticks(4), transitionIn, camera: { rect: small, fit: "cover", appearance: { shape: "rounded", cornerRadius: 0.1 } },
+      screen: { rect: { x: 0.05, y: 0.2, width: 0.5, height: 0.6 }, fit: "contain" } },
+    { id: "c", start: ticks(8), duration: ticks(4), kind: "side", transitionIn },
+  ] };
+}
+
+test("a section with its own rectangles glides when asked, in preview and export alike", () => {
+  const p = rects("glide"), fps = 30;
+  const lane = (id: string) => p.clips.find((c) => c.trackId === id)!;
+  const cam = (t: number) => evaluatedClip(p, lane("camera"), ticks(t)), screen = (t: number) => evaluatedClip(p, lane("video"), ticks(t));
+  assert.deepEqual(cam(4).rect, { x: 0, y: 0, width: 1, height: 1 }, "starts exactly where it was");
+  assert(near(cam(4).appearance!.cornerRadius!, 0));
+  let last = 0;
+  for (let t = 4; t <= 4 + GLIDE_SECONDS; t += 1 / fps) {
+    const x = cam(t).rect.x;
+    assert(x >= last && x - last < 0.25, "moves steadily, never jumps");
+    last = x;
+  }
+  assert.deepEqual(cam(5).rect, { x: 0.6, y: 0.2, width: 0.3, height: 0.6 });
+  const almost = cam(4 + GLIDE_SECONDS - 1e-6);
+  assert(near(almost.rect.x, 0.6, 1e-3) && near(almost.appearance!.cornerRadius!, 0.1, 1e-3), "lands where the section puts it");
+  // The screen was hidden: it fades in where it belongs, as the part of its box it really fills.
+  assert.equal(screen(4).layoutVisible, false);
+  const appearing = screen(4.1);
+  assert(appearing.layoutOpacity! > 0 && appearing.layoutOpacity! < 1);
+  assert(near((appearing.rect.width * 1920) / (appearing.rect.height * 1080), 1920 / 1200, 1e-6), "keeps the picture's shape");
+  // On to a computed layout, from the rectangles.
+  const from = cam(8).rect, mid = cam(8.1).rect, to = cam(9).rect;
+  assert(near(from.x, 0.6) && mid.width !== to.width && (mid.width - from.width) * (to.width - mid.width) > 0, "on the way between them");
+  assert.deepEqual(glideStarts(p, ticks(12)), [ticks(4), ticks(8)]);
+  const glide = layoutPieces(p, 0, ticks(12), { origin: 0, fps }).filter((x) => x.glide);
+  assert(Math.abs(glide.length - 2 * GLIDE_SECONDS * fps) <= 2, `${glide.length} pieces`);
+});
+
+test("rectangles saved without a glide, or with Cut, still change at once", () => {
+  for (const kind of [undefined, "cut"] as const) {
+    const p = rects(kind), cam = evaluatedClip(p, p.clips.find((c) => c.trackId === "camera")!, ticks(4));
+    assert.deepEqual(cam.rect, { x: 0.6, y: 0.2, width: 0.3, height: 0.6 });
+    assert.equal(layoutPieces(p, 0, ticks(8), { origin: 0, fps: 30 }).some((x) => x.glide), false);
+  }
+});
+
+test("rectangles do not glide out of footage that has ended", () => {
+  const p = rects("glide");
+  p.clips = p.clips.map((c) => (c.trackId === "camera" ? { ...c, duration: ticks(4) } : c));
+  const screen = evaluatedClip(p, p.clips.find((c) => c.trackId === "video")!, ticks(4));
+  assert.equal(screen.layoutVisible, true, "the remaining picture is there at once");
+  assert.equal(screen.layoutOpacity ?? 1, 1);
+});
+
+test("a recording that starts with the section fades in while the camera moves", () => {
+  const p = rects("glide");
+  p.clips = p.clips.map((c) => (c.trackId === "video" ? { ...c, start: ticks(4), in: ticks(4), duration: ticks(8) } : c));
+  const screen = (t: number) => evaluatedClip(p, p.clips.find((c) => c.trackId === "video")!, ticks(t));
+  assert.equal(screen(4).layoutVisible, false);
+  assert(screen(4.1).layoutOpacity! > 0 && screen(4.1).layoutOpacity! < 1);
+  assert.equal(screen(5).layoutVisible, true);
+  assert.equal(screen(5).layoutOpacity ?? 1, 1);
+});
+
+test("a new background fades in while rectangles glide", () => {
+  const p = rects("glide");
+  p.layouts!.find((l) => l.start === ticks(4))!.background = "#ff0000";
+  const fade = canvasFade(p, ticks(4.1));
+  assert.equal(fade?.start, ticks(4));
+  assert(fade!.progress > 0 && fade!.progress < 1);
+  assert.equal(canvasFade(p, ticks(5)), null);
+});
+
+test("an agent hears when a kind makes its boxes useless", () => {
+  let p = rects("glide");
+  const l = p.layouts!.find((x) => x.start === ticks(4))!, camera = { rect: { x: 0.1, y: 0.1, width: 0.3, height: 0.3 } };
+  const update = (value: any) => ({ type: "layoutUpdate" as const, id: l.id, value });
+  assert.deepEqual(unusedBoxes(apply(p, update({ camera }), p.revision), update({ camera })), []);
+  p = apply(p, update({ kind: "camera", camera }), p.revision);
+  assert.match(unusedBoxes(p, { type: "batch", commands: [update({ camera })] })[0], /kind:null/);
+  assert.deepEqual(unusedBoxes(p, update({ kind: "camera" })), [], "only for boxes sent now");
+  p = apply(p, update({ kind: null, camera }), p.revision);
+  assert.deepEqual(unusedBoxes(p, update({ camera })), []);
+});
+
+test("a box that shows glides whole: no jump in size, corners or picture at either end", () => {
+  const boxes = [
+    { shape: "rounded", cornerRadius: 0.08 }, { padding: 0.1 }, { frame: "window" }, { shadow: 0.5 },
+  ] as const;
+  for (const appearance of boxes) for (const fit of ["contain", "cover"] as const) {
+    const p = rects("glide"), clip = p.clips.find((c) => c.trackId === "camera")!;
+    p.layouts![1].camera = { rect: { x: 0.6, y: 0.05, width: 0.3, height: 0.9 }, fit, appearance };
+    const at = (t: number) => evaluatedClip(p, clip, t), end = ticks(4) + GLIDE_SECONDS * 1e6;
+    const look = (c: any) => {
+      const g = frameGeometry(c, c.rect.width * 1920, c.rect.height * 1080);
+      return [c.rect.x * 1920, c.rect.y * 1080, c.rect.width * 1920, c.rect.height * 1080, g.radius, g.content.width, g.content.height];
+    };
+    const before = look(at(end - 1)), after = look(at(end + 1));
+    before.forEach((v, i) => assert(near(v, after[i], 1.5), `${JSON.stringify(appearance)} ${fit}: value ${i} goes from ${v} to ${after[i]}`));
+    if (fit === "contain") assert.equal(at(end - 1).fit, "contain");
+  }
+});
+
+test("a freely placed screen clip still zooms in preview", () => {
+  const p = rects(), clip = p.clips.find((c) => c.trackId === "video")!;
+  clip.freePlacement = true;
+  p.zooms = [{ id: "z", assetId: clip.assetId!, start: 0, end: ticks(8), level: 2, focus: { x: 0.5, y: 0.5 }, animation: "instant", origin: "manual" } as any];
+  assert(near(evaluatedClip(p, clip, ticks(2)).crop!.width, 0.5, 0.01));
+  assert.equal(evaluatedClip(p, clip, ticks(2), { zoom: false }).crop, clip.crop);
+});
+
+test("the shown move matches what happens after a section with its own rectangles", () => {
+  const p = rects(), [, b, c] = p.layouts!;
+  assert.deepEqual([sectionMove(p, b), sectionMove(p, c)], ["cut", "cut"]);
+  assert.deepEqual(glideStarts(p, ticks(12)), []);
+  assert.equal(sectionMove(p, { ...c, transitionIn: "glide" }), "glide");
+  p.layouts = [{ id: "k", start: 0, duration: ticks(8), kind: "camera" }, c];
+  assert.equal(sectionMove(p, c), "glide");
 });

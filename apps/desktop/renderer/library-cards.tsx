@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { LibraryItem } from "../../../packages/motion/catalogue";
-import { LibraryCover } from "./library-visuals";
+import { audioFile } from "../../../packages/motion/library-browse";
+import { LibraryCover, previewBackdrop } from "./library-visuals";
 
 const icons: Record<string,string> = {
   "first-cut":"M8 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0M8 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0M7 9l13 10M7 15L20 5",
@@ -38,8 +39,9 @@ export function Favorite({id,name,book}:{id:string;name:string;book:ReturnType<t
   </button>;
 }
 
-export function isAudio(item:LibraryItem) {
-  return item.kind==="material" && /\.(wav|mp3)$/i.test(item.path);
+export const isAudio=audioFile;
+export function audioName(name:string){
+  return name.replace(/\.(wav|mp3|m4a)$/i,"").replace(/[-_]+/g," ").replace(/^./,c=>c.toUpperCase());
 }
 
 // Load connected media only as it enters the viewport. Keep large files on disk.
@@ -62,9 +64,43 @@ function useMedia(item:LibraryItem) {
   },[item.id,item.path]);
   return {ref,url,problem};
 }
+// With a supplied still, defer fetching a movie or mounting a player until hover.
+export function Poster({item,children}:{item:LibraryItem;children:React.ReactNode}){
+  if(!item.posterPath)return <>{children}</>;
+  return <PosterStill item={item}>{children}</PosterStill>;
+}
+function PosterStill({item,children}:{item:LibraryItem;children:React.ReactNode}){
+  const {ref,url,problem}=useMedia({...item,path:item.posterPath!});
+  const [active,setActive]=useState(false);
+  useEffect(()=>{
+    const button=ref.current?.closest("button");
+    if(!button)return;
+    const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+    let timer:number|undefined;
+    const start=()=>{clearTimeout(timer);if(!reduced.matches)timer=window.setTimeout(()=>setActive(true),140);};
+    const stop=()=>{clearTimeout(timer);setActive(false);};
+    button.addEventListener("mouseenter",start);
+    button.addEventListener("mouseleave",stop);
+    button.addEventListener("focus",start);
+    button.addEventListener("blur",stop);
+    reduced.addEventListener("change",stop);
+    return ()=>{
+      clearTimeout(timer);
+      button.removeEventListener("mouseenter",start);
+      button.removeEventListener("mouseleave",stop);
+      button.removeEventListener("focus",start);
+      button.removeEventListener("blur",stop);
+      reduced.removeEventListener("change",stop);
+    };
+  },[]);
+  return <div ref={ref} className="lib-poster">
+    {active||problem?children:<div className="library-cover">{url&&<img src={url} alt=""/>}</div>}
+  </div>;
+}
+
 function ImageCover({item}:{item:LibraryItem}){
   const {ref,url,problem}=useMedia(item);
-  return <div ref={ref} className="library-cover">{url?<img src={url} alt=""/>:problem}</div>;
+  return <div ref={ref} className="library-cover" style={previewBackdrop}>{url?<img src={url} alt=""/>:problem}</div>;
 }
 // The renderer permits blob media. Do not expand its content policy for data URLs.
 function mediaBytes(url:string) {
@@ -85,6 +121,7 @@ function useBlobMedia(url?:string) {
 export function StyleFilm({item,cover=false,children}:{item:LibraryItem;cover?:boolean;children:React.ReactNode}){
   const {ref,url,problem}=useMedia({...item,path:item.previewPath!});
   const src=useBlobMedia(url);
+  const still=useMedia({...item,path:item.posterPath||""});
   const [failed,setFailed]=useState(false);
   const video=useRef<HTMLVideoElement>(null);
   useEffect(()=>{
@@ -120,7 +157,9 @@ export function StyleFilm({item,cover=false,children}:{item:LibraryItem;cover?:b
   },[src,cover]);
   if(failed||problem)return <>{children}</>;
   return <div ref={ref} className={cover?"library-cover":"library-stage"}>
-    {src&&<video ref={video} src={src} aria-label={item.name+" preview"} playsInline
+    {!cover&&item.posterPath&&<div ref={still.ref}/>}
+    {src&&<video ref={video} poster={still.url} src={src} aria-label={item.name+" preview"} playsInline
+      onPlay={()=>{if(!cover)document.querySelectorAll<HTMLAudioElement>(".lib-wave audio").forEach(a=>a.pause());}}
       muted={cover} loop={cover} controls={!cover} onError={()=>setFailed(true)}
       onLoadedMetadata={e=>{if(cover)e.currentTarget.currentTime=Math.min(1,e.currentTarget.duration/2);}}/>}
   </div>;
@@ -160,29 +199,32 @@ export function Waveform({item}:{item:LibraryItem}) {
   return <div ref={ref} className="lib-wave">
     <audio ref={audio} onLoadedMetadata={e=>setDuration(e.currentTarget.duration)} preload="metadata" onError={()=>setFailed(true)}
       onTimeUpdate={e=>setTime(e.currentTarget.currentTime)} onPause={()=>setPlaying(false)}
-      onPlay={e=>{document.querySelectorAll<HTMLAudioElement>(".lib-wave audio").forEach(v=>{if(v!==e.currentTarget)v.pause();});setPlaying(true);}}/>
+      onPlay={e=>{document.querySelectorAll<HTMLMediaElement>(".lib-wave audio,.library-stage video").forEach(v=>{if(v!==e.currentTarget)v.pause();});setPlaying(true);}}/>
     {failed||problem?<span>{problem||"Preview unavailable"}</span>:<>
       <button aria-label={(playing?"Pause ":"Play ")+item.name} disabled={!url} onClick={()=>playing?audio.current?.pause():audio.current?.play().catch(()=>setFailed(true))}>{playing?"Ⅱ":"▶"}</button>
       <div className="lib-track">
         <svg viewBox="0 0 288 36" preserveAspectRatio="none" aria-hidden="true">{bars.map((v,i)=><rect key={i} x={i*3} y={18-v} width="2" height={v*2} fill={i*duration<time*bars.length?"var(--accent)":"currentColor"}/>)}</svg>
         <input type="range" aria-label={"Seek "+item.name} min={0} max={duration} value={time} step=".01" onChange={e=>{if(audio.current)audio.current.currentTime=Number(e.target.value);setTime(Number(e.target.value));}}/>
       </div>
-      <span>{(time||duration).toFixed(1)}s</span>
+      <span>{(time||duration)<60?(time||duration).toFixed(1)+"s":Math.floor((time||duration)/60)+":"+String(Math.floor((time||duration)%60)).padStart(2,"0")}</span>
     </>}
   </div>;
 }
 
-export function ItemCard({item,open,book,collection}:{collection?:string;item:LibraryItem;open:()=>void;book:ReturnType<typeof useFavorites>}){
+export function ItemCard({item,open,book,collection,onAdd,working}:{onAdd?:()=>void;working?:boolean;collection?:string;item:LibraryItem;open:()=>void;book:ReturnType<typeof useFavorites>}){
   const skill=item.kind==="instruction",audio=isAudio(item);
   const builtins:Record<string,string>={"first-cut":"Transcribe and clean up takes","story-direction":"Plan what viewers need to see","quality-review":"Check the finished edit"};
-  const display=audio?"":collection||(item.rootId==="builtin"&&builtins[item.itemId])||(skill?item.description:"");
+  const needs=item.inputs?.filter(r=>r.required).map(r=>r.label).join(" · ");
+  const display=collection||needs||(item.rootId==="builtin"&&builtins[item.itemId])||(skill?item.description:"");
   return <article data-aspect={item.aspect} className={"lib-card"+(skill?" lib-skill":"")}>
-    {audio&&<Waveform item={item}/>}
     <button className="lib-open" data-item={item.id} onClick={open} aria-label={item.name}>
       {skill?<span className="lib-glyph"><LibraryIcon name={item.itemId}/></span>:
-        audio?null:item.previewPath?<StyleFilm key={item.previewPath} item={item} cover><LibraryCover item={item}/></StyleFilm>:item.kind==="material"&&/\.(png|jpe?g|webp)$/i.test(item.path)?<ImageCover item={item}/>:<LibraryCover item={item}/>}
-      <span className="lib-caption"><strong>{item.name}</strong>{display&&display!==item.name&&<span title={display}>{display}</span>}</span>
+        audio?null:<Poster item={item}>{item.previewPath?<StyleFilm key={item.previewPath} item={item} cover><LibraryCover item={item}/></StyleFilm>:item.kind==="material"&&/\.(png|jpe?g|webp)$/i.test(item.path)?<ImageCover item={item}/>:<LibraryCover item={item}/>}</Poster>}
+      {item.kind==="style"&&item.width&&item.height&&<span className="lib-format">{item.width===item.height?"1:1":item.width*9===item.height*16?"16:9":item.width*16===item.height*9?"9:16":item.width+" × "+item.height}</span>}
+      <span className="lib-caption"><strong>{audio?audioName(item.name):item.name}</strong>{display&&display!==item.name&&<span title={display}>{display}</span>}</span>
     </button>
+    {audio&&<Waveform item={item}/>}
+    {onAdd&&<button className="lib-add-media" disabled={working} onClick={onAdd} aria-label={"Add "+item.name}>＋ Add</button>}
     <Favorite id={item.id} name={item.name} book={book}/>
   </article>;
 }

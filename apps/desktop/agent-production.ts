@@ -4,6 +4,7 @@ import { captionGaps, captionSize, type Project } from "../../packages/project-c
 import { denoisePercent } from "../../packages/project-core/sound";
 import type { ExportJob } from "../../packages/export/types";
 import type { AssetRoot } from "../../packages/project-core/asset-roots";
+import type { GuidancePin } from "../../packages/project-core/library-context";
 import type { Approval } from "./agent-pairing";
 import { ToolFailure } from "../../packages/mcp/failures";
 
@@ -23,13 +24,19 @@ export async function sourceFolder(folder: string, workspace: string, profile: s
   return real;
 }
 
-export async function inputRoots(directory: string, row: Approval, workspace: string, profile: string) {
+/** `style` adds the sounds and pictures its saved copy in this project lists, one file at a time. */
+export async function inputRoots(directory: string, row: Approval, workspace: string, profile: string, style?: GuidancePin) {
   const roots: AssetRoot[] = [];
   const real = await fs.realpath(directory);
   for (const sub of ["media", "page-files", "exports"]) {
     const expected = path.join(real, sub);
     if (await fs.realpath(expected).catch(() => "") === expected)
       roots.push({ id: sub, name: sub, path: expected });
+  }
+  if (style && row.library) for (const f of style.files) {
+    if (!["audio", "image", "video"].includes(f.role)) continue;
+    const id = `${style.path}/${f.path}`, expected = path.join(real, ...id.split("/"));
+    if (await fs.realpath(expected).catch(() => "") === expected) roots.push({ id, name: path.basename(f.path), path: expected, kind: "file" });
   }
   if (row.folder) {
     if (await sourceFolder(row.folder, workspace, profile) !== row.folder) denied();

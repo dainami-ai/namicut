@@ -197,7 +197,7 @@ test("a graphic about to enter runs once hidden, then waits on its first frame",
 test("a graphic that enters while playing shows even when its first frame comes back late", () => {
   const f = fixture();
   try {
-    let t = 10;
+    let t = 1;
     f.session.update({ ...f.state, time: t, playing: true, active: true }); f.ready(0);
     // Each answer arrives 200 ms after it was asked for; time has moved on by then.
     for (let i = 0; i < 5 && !f.slots[0].visible; i++) {
@@ -208,5 +208,25 @@ test("a graphic that enters while playing shows even when its first frame comes 
     assert.equal(f.slots[0].visible, true);
     assert.equal(f.slots[0].paused, false, "playing on from the current time");
     assert.ok(Math.abs(f.slots[0].currentTime - t) < 0.001);
+  } finally { f.session.dispose(); }
+});
+
+test("a graphic kept longer than its animation holds its last picture while playing", () => {
+  const f = fixture();
+  const motion = { ...f.state.motion, source: '<div data-composition-id="main" data-duration="4"></div>', duration: ticks(10) };
+  try {
+    f.session.update({ ...f.state, motion, time: 3.9 }); f.ready(0); f.ack(0);
+    const port = f.slots[0] as any;
+    let plays = 0, at = 0, now = 10_000;
+    port.play = function () { this.paused = false; plays++; if (this.currentTime >= 4) this.currentTime = 0; };
+    port.sample = () => ({ time: port.currentTime, at: now });
+    f.session.update({ ...f.state, motion, time: 3.9, playing: true });
+    assert.equal(plays, 1);
+    for (let t = 3.9; t < 10; t += 1 / 60) { now += 1000 / 60; at = t; f.session.follow(t, now); }
+    f.session.update({ ...f.state, motion, time: at, playing: true });
+    assert.equal(plays, 1, "never starts again");
+    assert(port.paused && port.currentTime >= 4);
+    f.session.update({ ...f.state, motion, time: 1, playing: true });
+    assert.equal(port.paused, false, "plays again after going back");
   } finally { f.session.dispose(); }
 });

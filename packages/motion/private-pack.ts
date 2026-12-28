@@ -7,6 +7,7 @@ import { parseHTML } from "linkedom";
 import { confined, type ProjectStore } from "../project-core/store";
 import type { Motion, Project, Rect } from "../project-core";
 import { type ClipEffect, isBuiltIn } from "../project-core/effects";
+import { heldAfter } from "../project-core/scene-length";
 import { privatePackDirectory, resolveLibraryItem } from "./catalogue";
 import { encodeCommunityArchive } from "./community";
 import { loadGraphic, type GraphicManifest } from "./portable-graphic";
@@ -89,7 +90,7 @@ async function capture(project: Project, directory: string, clipId: string | und
   if (!clip || !motion || !pkg || pkg.files.length !== 1 || pkg.files[0].path !== pkg.entry ||
       !/\.html$/i.test(pkg.entry) || pkg.files[0].bytes > 2_000_000 || motion.media?.length || pkg.skipped?.length)
     throw new Error(`Choose a self-contained, editable HTML graphic for the ${role}. Keep footage and other assets on the timeline.`);
-  if (clip.in || clip.duration !== motion.duration || (clip.speed ?? 1) !== 1)
+  if (clip.in || clip.duration !== motion.duration || (clip.speed ?? 1) !== 1 || heldAfter(motion) !== undefined)
     throw new Error("Use a full, untrimmed graphic to save its animation.");
   const file = await packageAsset(directory, [pkg], pkg.id, pkg.entry);
   const bytes = await fs.readFile(file);

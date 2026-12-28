@@ -71,6 +71,12 @@ test("every MCP method has a role, a valid example, and a current reference", as
     assert.throws(() => editor.call("editor_edit", args));
     assert.throws(() => full.call("editor_edit", batch(effect, { type })));
   }
+  // Words on a placed graphic: its declared controls, never its source, files or length.
+  const words = { type: "motionUpdate", id: "m", clipId: "g", parameters: { title: "New" } };
+  assert.doesNotThrow(() => full.call("editor_edit", { revision: 1, command: words }));
+  assert.throws(() => editor.call("editor_edit", { revision: 1, command: words }));
+  for (const extra of [{ source: "<p/>" }, { package: {} }, { media: [] }, { duration: 1 }])
+    assert.throws(() => full.call("editor_edit", { revision: 1, command: { ...words, ...extra } }));
   assert.doesNotThrow(() => full.call("editor_edit", batch({ type: "caption" })));
   assert.throws(() => editor.call("editor_edit", batch({ type: "caption" })));
   for (const command of [{ type: "gradeCopy" }, { type: "gradeSave", cubePath: "x" },
@@ -116,6 +122,25 @@ test("source aliases stay inside the approved project or folder and stop on revo
       await assert.rejects(approvedFile(inputs, f));
     active = false;
     await assert.rejects(approvedFile(inputs, video), /revoked/);
+    active = true;
+  });
+  // The active style's own sounds and pictures: only those it lists, only for imports, and only with library access.
+  const pin = { path: "library-pins/abc", files: [{ path: "sounds/pop.wav", role: "audio" }, { path: "STYLE.md", role: "guide" }, { path: "sounds/linked.wav", role: "audio" }] } as any;
+  for (const f of ["abc/sounds/pop.wav", "abc/sounds/other.wav", "abc/STYLE.md", "old/sounds/pop.wav"]) {
+    await mkdir(path.dirname(path.join(directory, "library-pins", f)), { recursive: true });
+    await writeFile(path.join(directory, "library-pins", f), "");
+  }
+  if (process.platform !== "win32") await symlink(outside, path.join(directory, "library-pins/abc/sounds/linked.wav"));
+  const ids = async (library: boolean, style?: any) =>
+    (await inputRoots(directory, { ...row, library }, workspace, profile, style)).map(r => r.id).filter(id => id.startsWith("library-pins"));
+  assert.deepEqual([await ids(true, pin), await ids(false, pin), await ids(true)], [["library-pins/abc/sounds/pop.wav"], [], []]);
+  const styled = await inputRoots(directory, { ...row, library: true }, workspace, profile, pin);
+  await operationScope.run({ inputs: styled, check: () => {} }, async () => {
+    const sound = path.join(directory, "library-pins/abc/sounds/pop.wav");
+    assert.equal(await approvedFile(styled, "library-pins/abc/sounds/pop.wav"), sound);
+    assert.equal(await approvedFile(styled, sound), sound);
+    for (const f of ["abc/sounds/other.wav", "abc/STYLE.md", "old/sounds/pop.wav", "abc/sounds/linked.wav", "../../private.mp4", "abc/sounds/pop.wav/x"])
+      await assert.rejects(approvedFile(styled, "library-pins/" + f), f);
   });
 });
 

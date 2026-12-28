@@ -30,11 +30,13 @@ export async function approvedFile(roots: AssetRoot[], file: string): Promise<st
   const scope = operationScope.getStore();
   scope?.check();
   if (scope?.inputs && !path.isAbsolute(file)) {
+    const single = scope.inputs.find(r => r.kind === "file" && r.id === file);
     const [id, ...parts] = file.split("/");
-    const root = scope.inputs.find(r => r.id === id);
-    if (!root || !parts.length || parts.some(p => !p || p.startsWith(".") || p.includes("\\")))
+    const root = scope.inputs.find(r => !r.kind && r.id === id);
+    if (single) file = single.path;
+    else if (!root || !parts.length || parts.some(p => !p || p.startsWith(".") || p.includes("\\")))
       throw new Error("Use a file in a shared source folder.");
-    file = path.join(root.path, ...parts);
+    else file = path.join(root.path, ...parts);
   }
   refuseOtherServers(file, roots.map(r => r.path));
   let real: string;
@@ -44,6 +46,7 @@ export async function approvedFile(roots: AssetRoot[], file: string): Promise<st
   if (!roots.some(r => real === r.path || (!r.kind && inside(r.path, real))))
     throw new Error(`Folder access required for ${real}. Connect its asset folder in NamiCut; agents cannot grant access.`);
   if (scope?.inputs && !scope.inputs.some(r => {
+    if (r.kind) return real === r.path;
     const relative = path.relative(r.path, real);
     return relative && !path.isAbsolute(relative) && relative.split(path.sep).every(part => !part.startsWith("."));
   })) throw new Error("Use a visible file in a shared source folder.");

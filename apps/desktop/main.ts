@@ -3,6 +3,7 @@ import { trackMask } from "./track-mask";
 import { cutTransition } from "../../packages/project-core/cut-transition";
 import { layerBlend, slowZoom, zoomRepair, type LayerBlend, type SlowZoom } from "../../packages/project-core/picture-edits";
 import { describeView } from "../../packages/project-core/picture-view";
+import { unusedBoxes } from "../../packages/project-core/layouts";
 import { EditProblem } from "../../packages/project-core/edit-problem";
 import { readCube } from "../../packages/project-core/colour-tables";
 import { MediaSlots } from "./media-slots";
@@ -53,7 +54,8 @@ import { resolveMotion, graphicFootage, footageOf } from "../../packages/project
 import {parameterKey} from "../../packages/motion/preview-session";
 import { prepareCompositionMedia } from "../../packages/motion/prepare-media";
 import { configureMediaRuntime, configureMotionRuntime } from "../../packages/motion/index";
-import { assetRoots, grantAssetRoot, approvedFile } from "../../packages/project-core/asset-roots";
+import { assetRoots, grantAssetRoot, approvedFile, type AssetRoot } from "../../packages/project-core/asset-roots";
+import { copyStyle } from "../../packages/motion/copy-style";
 import { bundledSkills, resolveLibraryGraphicId, listLibrary, readLibraryFile, resolveLibraryItem, connectRoot, updateRoot } from "../../packages/motion/catalogue";
 import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, pinVariableAssets, pinProjectImages } from "../../packages/motion/source-package";
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
@@ -292,12 +294,19 @@ configureMediaTools();
 const instructionSavePlans = new Map<string, InstructionSavePlan>();
 const communityImports = new Map<string, {workspace:string; bytes:Buffer; entry:CommunityEntry}>();
 const communityJobs = new Map<string, AbortController>();
-async function communityEntries():Promise<CommunityEntry[]> {return JSON.parse(await fs.readFile(path.join(__dirname,"community/catalogue.json"),"utf8"));}
+const communityRoot = path.join(__dirname,"community");
+// A development build can preview a local starter catalogue before anything is published.
+const starterCatalogue = !app.isPackaged && process.env.NAMI_LIBRARY_CATALOGUE || "";
+async function communityEntries():Promise<CommunityEntry[]> {
+  const included=JSON.parse(await fs.readFile(path.join(communityRoot,"catalogue.json"),"utf8"));
+  return starterCatalogue ? [...included,...JSON.parse(await fs.readFile(starterCatalogue,"utf8"))] : included;
+}
+const communityFiles = (entry:CommunityEntry) => entry.starter && starterCatalogue ? path.dirname(starterCatalogue) : communityRoot;
 async function communitySource(id:string) {
   const imported=communityImports.get(id);
   if(imported){if(imported.workspace!==store.root)throw new Error("Workspace changed. Choose the archive again.");return imported;}
   const entry=(await communityEntries()).find(e=>e.id===id);if(!entry)throw new Error("Collection not found");
-  return {entry,bytes:await fetchCommunityArchive(entry,path.join(__dirname,"community"),undefined,true)};
+  return {entry,bytes:await fetchCommunityArchive(entry,communityFiles(entry),undefined,true)};
 }
 const templatePreviews = new Map<string, { motion: Motion; directory: string; libraryItem?: string; workspace?: string; digest?: string; defaultsKey?: string }>();
 type Recorder = ChildProcessWithoutNullStreams | WindowsRecorder;
@@ -581,12 +590,15 @@ async function prepareMotion(motion: Motion, parameters: Motion["parameters"] | 
 async function graphicCommand(request: any, view: ProjectStore, project: Project, destination: string, source: "library" | "project") {
   if (!request || typeof request.id !== "string" || !request.digest || !Number.isSafeInteger(request.start) || request.start < 0)
     throw new Error("Use the full graphic ID and digest from editor_library_get and a start time in µs.");
+  if (request.duration !== undefined && (!Number.isSafeInteger(request.duration) || request.duration <= 0))
+    throw new Error("duration must be timeline microseconds.");
   // The Library must add the same source it previewed. Project operations keep their offline copy.
   const loaded = await loadLibraryGraphic(view.root, request.id, destination, source === "project" ? project.library?.style : undefined, view.directory);
   try {
     const checked = checkGraphic(loaded, request, project.canvas, project.library?.style);
     const motion = await prepareMotion(checked, undefined, view, destination);
-    return { type: "motion" as const, motion, start: request.start, trackId: request.trackId };
+    return { type: "motion" as const, motion, start: request.start, trackId: request.trackId,
+      ...(request.duration !== undefined && { duration: request.duration as number }) };
   } catch (error) {
     if (loaded.motion.package) await fs.rm(path.join(destination, "motion-sources", loaded.motion.package.id), { recursive: true, force: true });
     throw error;
@@ -1875,6 +1887,27 @@ type EditRequest = Command | DemoApply | SlowZoom | LayerBlend | { type: "zoomRe
   | { type: "cutTransition"; leftId: string; rightId: string; style: Parameters<typeof cutTransition>[3]; duration: number };
 
 // Resolve source-dependent edits against one view. Ordinary edits retain the session's rebase rules.
+/** Checks new values for a graphic and copies the pictures they name into the project. Shared by every way of editing. */
+async function graphicValues(view: ProjectStore, request: any, roots: AssetRoot[]) {
+  const command = { ...request, id: request.id ?? view.project?.clips.find(c => c.id === request.clipId)?.motionId };
+  const directory = view.directory, m = view.project?.motions.find(m => m.id === command.id);
+  if (!m) throw new ToolFailure("invalid_input", "No graphic there. Send the clipId of a graphic.");
+  if (!m.package) return command;
+  if (command.source !== undefined) throw new Error("Edit the source file, then use editor_update_motion_source");
+  if (!command.parameters) return command;
+  try { validateVariables(m.package.variables, command.parameters, { assetRefs: true }); }
+  catch (error: any) { throw new ToolFailure("invalid_input", error.message); }
+  const images = await pinProjectImages(m, command.parameters, directory, async id => {
+    const asset = view.project?.assets.find(x => x.id === id);
+    if (!asset) throw new ToolFailure("invalid_input", "Image asset not found");
+    return { file: await view.assetPath(id), kind: asset.kind };
+  });
+  validateVariables(m.package.variables, images.parameters);
+  const pinned = await pinVariableAssets(images.motion, { ...m.parameters, ...images.parameters }, directory, roots);
+  const next = await prepareCompositionMedia(pinned, directory);
+  return { ...command, parameters: images.parameters, package: next.package, media: next.media || [] };
+}
+
 async function prepareEdit(view: ProjectStore, revision: number, request: EditRequest): Promise<Command> {
   const project = view.project;
   const current = () => {
@@ -3878,19 +3911,7 @@ async function dispatch(
       if (agent && ["import", "transcript", "motion", "placePart"].includes(a.command?.type))
         throw new Error("Use the dedicated import, motion or editor_part_place tool");
       if (a.command?.media !== undefined || a.command?.package !== undefined || a.command?.type === "motionSourceUpdate") throw new Error("Use the source-update action to replace pinned dependencies");
-      if (a.command?.type === "motionUpdate") {
-        const m=store.project?.motions.find(m=>m.id===a.command.id);
-        if(m?.package && a.command.parameters) {
-          const images=await pinProjectImages(m,a.command.parameters,context.directory,async id=>{const asset=store.project?.assets.find(x=>x.id===id);if(!asset)throw new Error("Image asset not found");return {file:await store.assetPath(id),kind:asset.kind};});
-          a.command.parameters=images.parameters;
-          validateVariables(m.package.variables,a.command.parameters);
-          const pinned=await pinVariableAssets(images.motion,{...m.parameters,...a.command.parameters},context.directory,await assetRoots(store.root));
-          const next=await prepareCompositionMedia(pinned,context.directory);
-          a.command.package=next.package;
-          a.command.media=next.media || [];
-        }
-        if(m?.package && a.command.source!==undefined) throw new Error("Edit the source file, then use editor_update_motion_source");
-      }
+      if (a.command?.type === "motionUpdate") a.command = await graphicValues(store, a.command, await assetRoots(store.root));
       if(a.command?.type==="gradeCopy"){
         const key=a.command.sourceProjectId;
         if(typeof key!=="string"||!key||key===context.projectId)throw Error("Choose a different source project in this workspace");
@@ -3961,6 +3982,9 @@ async function dispatch(
       }
       if (!Array.isArray(files) || !files.length || files.length > 100)
         throw new Error("Choose 1 to 100 files");
+      // Project paths (style.sounds and the like) are listed relative to the project; approvedFile still checks each one.
+      if (agent && !operationScope.getStore()?.inputs)
+        files = files.map((f: string) => typeof f === "string" && !path.isAbsolute(f) ? path.join(store.directory, f) : f);
       // Agents add media to the project; a clip is placed only where they ask (start), never also at the end.
       if (a.start !== undefined && (!Number.isSafeInteger(a.start) || a.start < 0)) throw new Error("start must be timeline microseconds");
       if (a.trackId !== undefined && !["video", "camera"].includes(a.trackId)) throw new Error("trackId must be video or camera");
@@ -4047,6 +4071,27 @@ async function dispatch(
         clipId: saved.clips.find(c => c.motionId === command.motion.id)!.id,
         motionId: command.motion.id, libraryId: command.motion.templateId, version: command.motion.templateVersion, digest: request.digest,
       };
+      return state(store);
+    }
+    case "libraryCopyStyle": {
+      if(agent || a.workspace!==store.root)throw new Error("Make a copy from the current Library.");
+      const id=await copyStyle(store.root,a.id,a.digest,a.name);
+      return {id};
+    }
+    case "libraryAddMedia": {
+      if(agent)throw new Error("Add media from the Library in the app.");
+      ensureIdle(store,agent);
+      const project=store.project;
+      if(!project || project.id!==a.projectId || project.revision!==a.revision || !Number.isSafeInteger(a.start) || a.start<0)
+        throw new Error("Project changed. Reopen the Library.");
+      const {item,file}=await resolveLibraryItem(store.root,a.id);
+      if(item.kind!=="material" || !/\.(mp3|wav|m4a|png|webp|jpe?g|mp4)$/i.test(file))throw new Error("Choose a picture, sound or video.");
+      if(store.project!==project)throw new Error("Project changed. Reopen the Library.");
+      await job(store,"Adding media…",()=>store.importFiles([file],a.revision,{trusted:true,mode:"copy",start:a.start}));
+      if(store.project?.id===project.id){
+        const added=store.project.assets.filter(v=>!project.assets.some(old=>old.id===v.id));
+        await materials.addImported(store,added.map(v=>v.id),"user").catch(e=>console.warn("[materials] library import",e));
+      }
       return state(store);
     }
     case "libraryStyle": {
@@ -4167,6 +4212,11 @@ async function dispatch(
       return store.project.library?.style?readPinnedStyle(store.directory,store.project.library.style):null;
     }
     case "communityList": return communityEntries();
+    case "communityCover": {
+      const entry=(await communityEntries()).find(e=>e.id===a.id),root=entry&&communityFiles(entry);
+      if(!root||!/^[a-z0-9-]+\.jpg$/.test(entry.cover||""))return null;
+      return "data:image/jpeg;base64,"+(await fs.readFile(await confined(root,path.join(root,entry.cover!)))).toString("base64");
+    }
     case "communityArchive": {
       if(agent)throw new Error("Choose archives in NamiCut");
       const workspace=store.root;
@@ -4202,7 +4252,7 @@ async function dispatch(
       const workspace=store.root,controller=new AbortController();communityJobs.set(a.requestId,controller);
       try {const imported=communityImports.get(a.id),entry=imported?.entry||(await communityEntries()).find(e=>e.id===a.id);if(!entry)throw new Error("Collection not found");
         if(imported&&imported.workspace!==workspace)throw new Error("Workspace changed. Choose the archive again.");
-        const bytes=imported?.bytes||await fetchCommunityArchive(entry,path.join(__dirname,"community"),controller.signal);
+        const bytes=imported?.bytes||await fetchCommunityArchive(entry,communityFiles(entry),controller.signal);
         if(store.root!==workspace)throw new Error("Workspace changed. Reopen Community.");
         const result=await installCommunity(workspace,a.rootId,bytes,a.expectedIndexDigest,controller.signal);store.onChange();return result;
       }finally{communityJobs.delete(a.requestId);}
@@ -5340,6 +5390,7 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     const warnings = made.length
       ? agents.warnings(session, projectId, ranges.length ? { start: Math.min(...ranges.map((r) => r.start)), end: Math.max(...ranges.map((r) => r.end)) } : undefined, made.some((r) => r.touches.wholeVideo))
       : [];
+    if (made.length && method === "edit") warnings.push(...unusedBoxes(view.project!, rest.command));
     return changeIds.length && result && typeof result === "object" && !Array.isArray(result)
       ? { ...result, changeId: changeIds.at(-1), ...(changeIds.length > 1 ? { changeIds } : {}), ...(warnings.length ? { warnings } : {}) }
       : result;
@@ -5799,7 +5850,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         // No implicit access to the workspace's settings or other project folders.
         const inputs = ["import", "materialsImport", "motion", "motionRefresh", "motionProject",
           "replaceMedia", "transcriptImport", "pageWrite", "publishWrite"].includes(method)
-          ? await inputRoots(view.directory, row, store.root, app.getPath("userData")) : undefined;
+          ? await inputRoots(view.directory, row, store.root, app.getPath("userData"), method === "import" ? s.project.library?.style : undefined) : undefined;
         verify();
         if (method === "motion" && inputs && args.path) {
           args.path = await operationScope.run({ check: verify, inputs }, () => approvedFile(inputs, args.path));
@@ -5885,7 +5936,11 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
       } else if (method === "partPlace") {
         result = await partsHelpers.place(view, a, a.revision, { version: a.partsVersion, check: verify });
       } else {
-        const command = await prepareEdit(view, a.revision, a.command);
+        let command: Command;
+        if (a.command?.type === "motionUpdate") {
+          const inputs = await inputRoots(view.directory, row, store.root, app.getPath("userData"));
+          command = await operationScope.run({ check: verify, inputs }, () => graphicValues(view, a.command, inputs));
+        } else command = await prepareEdit(view, a.revision, a.command);
         verify();
         // A prepared command may contain measurements from multiple clips. Recheck inside
         // the serialized commit, even if its generated edits could individually rebase.
@@ -5910,6 +5965,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         const touched = ripple ? { start: ripple.at, end: ripple.at + Math.max(1, Math.abs(ripple.delta)) } : range;
         return agents.warnings(session, projectId, touched, !!wholeVideo, true);
       });
+      warnings.push(...unusedBoxes(s.project, a.command));
       return { ...result, changeId: ids.at(-1), ...(changesPicture(a.command) && { check: LOOK }), ...(warnings.length ? { warnings } : {}) };
     };
     const operation = operationScope.run({ check: verify }, write);

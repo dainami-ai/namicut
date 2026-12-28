@@ -45,7 +45,7 @@ const firstCutOptions = schema({
   overrides: { type: "array", items: schema({ ...sourceSpan, reason: string }, ["startUs", "endUs"]) },
   reasons: { type: "object", additionalProperties: string },
 });
-const graphicFields = { id: string, digest: string, version: string, start: number, trackId: string, parameters: { type: "object" }, fitToCanvas: { type: "boolean" } };
+const graphicFields = { id: string, digest: string, version: string, start: number, trackId: string, duration: { ...number, description: "Time on the timeline in µs. Default is the graphic's own length. Longer holds its last picture." }, parameters: { type: "object" }, fitToCanvas: { type: "boolean" } };
 const graphicRequired = ["id", "digest", "start"];
 const cue = { oneOf: [schema({ phrase: string }, ["phrase"]), schema({ click: { const: true } }, ["click"]),
   schema({ verifiedAt: { ...number, description: "Timeline µs of the named action itself. The editor adds the delay. Give observation times separately." } }, ["verifiedAt"])] };

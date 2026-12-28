@@ -29,6 +29,7 @@ export type { CursorStyle } from "./cursor-data";
 import { rememberCut, rememberClipRemoval, restoreMedia, relocateDeletedJoins, rippleInsert, openLayouts, validateRemovedMedia, type RemovedMedia, type PinnedRestore } from "./removed-media";
 import { pinnedClip, cutPinnedClip, cutPinnedLayout, followFootage, trimPinnedTails, tagNeedsSync, mainFootageTrack } from "./pinned";
 import { joinPairs } from "./seams";
+import { heldAfter } from "./scene-length";
 import { layoutJoint } from "./gestures";
 import { editGrade, validateGrades, type GradeCommand, type Grade } from "./grade";
 import { applyBackground, lookApply, lookSave, type BackgroundStyle, type Look } from "./looks";
@@ -498,7 +499,9 @@ export type Command =
       assetId: string;
       analysis?: SpeechAnalysis;
     }
-  | { type: "motion"; motion: Motion; start: number; trackId?: string }
+  | { type: "motion"; motion: Motion; start: number; trackId?: string;
+      /** Time on the timeline. Longer than the graphic holds its last picture; embedded media cannot be held. */
+      duration?: number }
   | {
       type: "motionUpdate";
       id: string;
@@ -2239,7 +2242,8 @@ export function apply(
       break;
     case "canvas":
       assert(command.value && typeof command.value === "object" && !Array.isArray(command.value), "Use canvas with value containing width, height or fps");
-      p.canvas = { ...p.canvas, ...command.value };
+      // A chosen picture shows: a wallpaper or gradient set before it would cover it.
+      p.canvas = { ...p.canvas, ...(command.value.backgroundAssetId ? { wallpaperSet: null, wallpaperId: null, gradient: null } : {}), ...command.value };
       break;
     case "layout":
       if (command.background) p.canvas.background = command.background;
@@ -2736,22 +2740,26 @@ export function apply(
     case "graphicStyle":
       applyGraphicStyle(p, command, uid);
       break;
-    case "motion":
-      p.motions.push(copy(command.motion));
+    case "motion": {
+      const length = command.duration ?? command.motion.duration;
+      assert(time(length) && length > 0, "Invalid graphic length");
+      assert(length <= command.motion.duration || !command.motion.media?.length, "A graphic with its own video or sound cannot be held longer");
+      p.motions.push({ ...copy(command.motion), duration: Math.max(length, command.motion.duration) });
       p.clips.push({
         id: uid(),
-        trackId: command.trackId || freeOverlayLane(p, command.start, command.motion.duration),
+        trackId: command.trackId || freeOverlayLane(p, command.start, length),
         motionId: command.motion.id,
         name: command.motion.name,
         start: command.start,
         in: 0,
-        duration: command.motion.duration,
+        duration: length,
         rect: fullRect(),
         fit: "contain",
         volume: command.motion.media?.some(m=>m.hasAudio && m.volume>0) ? 1 : 0,
         muted: !command.motion.media?.some(m=>m.hasAudio && m.volume>0),
       });
       break;
+    }
     case "motionSourceUpdate": {
       const old=p.motions.find(m=>m.id===command.id);
       assert(old?.package,"File-backed composition not found");
@@ -2759,9 +2767,10 @@ export function apply(
       const shared=p.motions.filter(m=>motionSourceKey(m.package)===sourceKey);
       assert(command.duration===undefined || (time(command.duration) && command.duration>0),"Invalid scene length");
       for(const motion of shared) {
+        const held=heldAfter(motion)!==undefined;
         motion.source=command.source; motion.package=copy(command.package);
         if(command.mediaById)motion.media=copy(command.mediaById[motion.id] || []);
-        if(command.duration!==undefined)motion.duration=command.duration;
+        if(command.duration!==undefined)motion.duration=Math.max(command.duration,...(held?p.clips.filter(c=>c.motionId===motion.id).map(c=>command.clipDurations?.[c.id]!==undefined?0:c.in+Math.round(c.duration*(c.speed??1))):[]));
         motion.revision++;
       }
       for(const c of p.clips) if(shared.some(m=>m.id===c.motionId)) delete c.needsSync;
@@ -2879,7 +2888,7 @@ export function apply(
       }
       if (p.zooms?.length) p.zooms.sort((a, b) => a.start - b.start);
       for (const m of command.motions || []) {
-        p.motions.push(copy(m.motion));
+        p.motions.push({ ...copy(m.motion), duration: Math.max(m.duration ?? 0, m.motion.duration) });
         const hasAudio = !!m.motion.media?.some((x) => x.hasAudio && x.volume > 0);
         p.clips.push({
           id: uid(),

@@ -1,3 +1,4 @@
+import { audioFile, browseMatch, type BrowseFilters } from "./library-browse";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -11,10 +12,13 @@ export type LibraryItem = {
   id: string; rootId: string; collectionId: string; itemId: string; name: string;
   kind: ItemKind; version?: string; description: string; tags: string[]; path: string;
   capabilities?: string[];
+  inputs?: { label: string; required: boolean }[];
   styles: string[]; aspect?: string; width?: number; height?: number;
   sceneId?: string;
   /** Optional local example export. Never an input to an edit or project pin. */
   previewPath?: string;
+  /** Optional still relative to the collection. It does not enter the project. */
+  posterPath?: string;
   compatibility: string; native: boolean; contentPath?: string;
 };
 export type LibraryCollection = { community?: boolean; id: string; rootId: string; name: string; description: string; path: string; tags: string[]; issues: string[]; items: LibraryItem[] };
@@ -29,6 +33,15 @@ export type LibraryFileResult = { path: string; files?: LibraryFile[]; text?: st
 const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const kinds: ItemKind[] = ["style", "graphic", "scene", "instruction", "material"];
 const digest = (s: string) => createHash("sha256").update(s).digest("hex");
+const soundDigests = new Map<string, { stamp: string; hash: string }>();
+async function soundDigest(file: string, stamp: string) {
+  const known = soundDigests.get(file);
+  if (known?.stamp === stamp) return known.hash;
+  const hash = createHash("sha256").update(await fs.readFile(file)).digest("hex");
+  if (soundDigests.size > 2000) soundDigests.clear();
+  soundDigests.set(file, { stamp, hash });
+  return hash;
+}
 const configFile = (workspace: string) => path.join(workspace, ".nami-editor", "workspace.json");
 const list = (v: unknown, limit = 100): string[] => Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, limit) : [];
 function relative(value: string, allowEmpty = false) {
@@ -113,7 +126,8 @@ export async function discoverCollections(root: LibraryRoot, options?: { instruc
         if (index.schema !== "namicut.collection/1" || typeof index.id !== "string" || !slug.test(index.id) || !Array.isArray(index.items) || index.items.length > 10000) throw new Error("Unsupported or invalid collection index");
         if (/^[a-f0-9]{64}$/.test(index.community?.archiveHash)) c.community = true;
         c.id = `${root.id}:${index.id}`; c.name = String(index.name || index.id); c.description = String(index.description || ""); c.tags = list(index.tags);
-        const ids = new Set<string>(), styles: { id: string; members: string[] }[] = [];
+        const ids = new Set<string>(), styles: { id: string; members: string[]; entry?: string }[] = [];
+        const inputs = new Map<string, LibraryItem["inputs"]>();
         for (const entry of index.items) {
           options?.signal.throwIfAborted();
           try {
@@ -129,6 +143,10 @@ export async function discoverCollections(root: LibraryRoot, options?: { instruc
             if (m.schema !== `namicut.${entry.kind}/1`) { i.native = false; i.compatibility = "Unsupported format · files remain readable"; }
             if (c.items.length >= 10000) throw new Error("Collection exceeds 10,000 items including materials");
             c.items.push(i);
+            if ((i.kind==="style" || i.kind==="graphic") && typeof entry.poster==="string" &&
+                /^[a-z0-9][a-z0-9_.-]{0,160}\.(png|jpe?g|webp)$/i.test(entry.poster))
+              // Downloaded collections keep each version in its own folder.
+              i.posterPath=join(directory,(c.community?`versions/${index.version}/`:"")+entry.poster);
             if (m.schema==="namicut.style/1" && entry.kind==="style" && typeof m.preview==="string" && /\.mp4$/i.test(m.preview)) {
               // Only accept a sibling file. libraryGet still checks the connected root and media size.
               if (!/[\\/\x00-\x1f:]/.test(m.preview) && !m.preview.startsWith("."))
@@ -137,6 +155,20 @@ export async function discoverCollections(root: LibraryRoot, options?: { instruc
             const content = entry.kind === "instruction" ? m.entry : entry.kind === "style" ? m.guide : undefined;
             if (typeof content === "string") i.contentPath = join(path.posix.dirname(manifestPath) === "." ? "" : path.posix.dirname(manifestPath), relative(content));
             if (options?.instructionsOnly) continue;
+            if (entry.kind === "instruction" && Array.isArray(m.requirements)) {
+              inputs.set(i.id, m.requirements.slice(0,100).filter((r:any)=>r?.kind==="external" && typeof r.label==="string")
+                .map((r:any)=>({label:r.label.slice(0,1000), required:r.required===true})));
+            }
+            if (entry.kind === "style" && typeof m.category === "string") i.tags.push(m.category.slice(0,100));
+            const music = new Set<string>();
+            if (entry.kind==="style" && typeof m.sounds==="string") {
+              try {
+                const sounds=path.posix.join(path.posix.dirname(manifestPath),relative(m.sounds));
+                const files=(await json(root,sounds)).library?.files;
+                if(Array.isArray(files))for(const f of files.slice(0,500))if(f?.group==="music")
+                  music.add(path.posix.join(path.posix.dirname(sounds),relative(f.path)));
+              } catch { /* Full validation runs when opening the style. */ }
+            }
             for (const material of Array.isArray(m.materials) ? m.materials.slice(0,1000) : []) {
               if (!material || typeof material.path !== "string") continue;
               const materialPath = join(path.posix.dirname(manifestPath) === "." ? "" : path.posix.dirname(manifestPath),relative(material.path));
@@ -145,9 +177,10 @@ export async function discoverCollections(root: LibraryRoot, options?: { instruc
               if (c.items.length >= 10000) throw new Error("Collection exceeds 10,000 items including materials");
               const asset = item(c,"material",materialPath,{name:path.posix.basename(materialPath),description:material.role || "Supporting material"});
               if (entry.kind === "style") asset.styles=[i.id];
+              if (music.has(materialPath) || material.role==="music" || material.group==="music" || /(^|\/)(music|songs)\//i.test(materialPath)) asset.tags.push("music");
               c.items.push(asset);
             }
-            if (entry.kind === "style") styles.push({ id: i.id, members: [...list(m.graphics,10000), ...list(m.scenes,10000), ...list(m.instructions,10000)] });
+            if (entry.kind === "style") styles.push({ id: i.id, entry:m.entryInstruction, members: [...list(m.graphics,10000), ...list(m.scenes,10000), ...list(m.instructions,10000)] });
           } catch (error) { c.issues.push(error instanceof Error ? error.message : String(error)); }
         }
         // Portable walkthroughs have one companion scene in the same immutable collection.
@@ -158,7 +191,13 @@ export async function discoverCollections(root: LibraryRoot, options?: { instruc
           if (skill && scenes.length === 1 && scenes[0].id === "demo" && scenes[0].version === skill.version)
             skill.sceneId = c.id + ":demo";
         }
-        for (const s of styles) for (const i of c.items) if (s.members.includes(i.itemId)) i.styles.push(s.id);
+        for (const s of styles) for (const i of c.items) {
+          if (s.members.includes(i.itemId) || s.members.includes(index.id+":"+i.itemId)) i.styles.push(s.id);
+          if (i.id===s.id && typeof s.entry==="string") {
+            const req=inputs.get(s.entry.includes(":") ? root.id+":"+s.entry : c.id+":"+s.entry);
+            if (req?.length) i.inputs=req;
+          }
+        }
       } catch (error) { c.issues.push(error instanceof Error ? error.message : String(error)); }
       collections.push(c); return true;
     }
@@ -291,13 +330,14 @@ function describeStyles(all: LibraryItem[]) {
   return index;
 }
 
-export async function listLibrary(workspace: string, query: { query?: string; kind?: string; itemIds?: string[]; audio?: boolean; styleId?: string; aspect?: string; collectionId?: string; cursor?: number; limit?: number } = {}, builtin?: LibraryRoot): Promise<LibraryListing> {
+export async function listLibrary(workspace: string, query: BrowseFilters & { query?: string; kind?: string; itemIds?: string[]; audio?: boolean; styleId?: string; aspect?: string; collectionId?: string; cursor?: number; limit?: number } = {}, builtin?: LibraryRoot): Promise<LibraryListing> {
   const { roots, collections, all } = await catalogue(workspace, builtin);
   const search = String(query.query || "").trim().toLocaleLowerCase();
   const styleText = !query.kind || query.kind === "style" ? describeStyles(all) : new Map<LibraryItem, string>();
   const included = Array.isArray(query.itemIds) ? new Set(query.itemIds) : undefined;
-  const scoped = all.filter(i => (!included || included.has(i.id)) &&
-    (query.audio === undefined || (i.kind === "material" && /\.(mp3|wav)$/i.test(i.path) === query.audio)) && (!query.kind || i.kind === query.kind) &&
+  const community = new Set(collections.filter(c=>c.community).map(c=>c.id));
+  const scoped = all.filter(i => browseMatch(i,query,community.has(i.collectionId)) && (!included || included.has(i.id)) &&
+    (query.audio === undefined || (i.kind === "material" && audioFile(i) === query.audio)) && (!query.kind || i.kind === query.kind) &&
     (!query.styleId || i.id === query.styleId || i.styles.includes(query.styleId)) &&
     (!query.aspect || i.aspect === query.aspect) && (!query.collectionId || i.collectionId === query.collectionId));
   let matches = scoped.filter(i => !search || `${i.name} ${i.description} ${i.tags.join(" ")}`.toLocaleLowerCase().includes(search));
@@ -314,6 +354,26 @@ export async function listLibrary(workspace: string, query: { query?: string; ki
   if (!matches.length && search && search.length <= 1000 && (!query.kind || query.kind === "instruction")) {
     const mentions = taskMatcher(search);
     matches = scoped.filter(i => i.kind === "instruction" && (mentions(i.name) || i.tags.some(mentions)));
+  }
+  // Styles carry their own copy of a shared sound. List it once, from its own pack when there is one.
+  if (query.section === "assets" && !query.includeParts && !query.styleId && !query.collectionId) {
+    const copies = new Set<LibraryItem>(), folders = await readableRoots(workspace, builtin), alike = new Map<string, { i: LibraryItem; file: string; stamp: string }[]>();
+    for (const i of matches.filter(audioFile)) {
+      const file = path.join(folders.find(r => r.id === i.rootId)!.path, i.path), stat = await fs.stat(file).catch(() => null);
+      if (!stat) continue;
+      const key = `${path.posix.basename(i.path)}:${stat.size}`;
+      alike.set(key, [...(alike.get(key) ?? []), { i, file, stamp: `${stat.size}:${stat.mtimeMs}` }]);
+    }
+    // Only files with the same name and size are read, to be sure they are the same sound.
+    for (const group of alike.values()) if (group.length > 1) {
+      const first = new Map<string, LibraryItem>();
+      for (const { i, file, stamp } of group) {
+        const key = await soundDigest(file, stamp).catch(() => i.id), known = first.get(key);
+        if (!known || known.styles.length && !i.styles.length) { if (known) copies.add(known); first.set(key, i); }
+        else copies.add(i);
+      }
+    }
+    matches = matches.filter(i => !copies.has(i));
   }
   const cursor = Number.isSafeInteger(query.cursor) && query.cursor! >= 0 ? query.cursor! : 0;
   const limit = Number.isSafeInteger(query.limit) ? Math.min(200,Math.max(1,query.limit!)) : 50;
@@ -339,14 +399,18 @@ export async function readLibraryFile(workspace: string, rootId: string, name = 
     if (stat.size > 1_000_000) return {path:name,issue:"Text exceeds the 1 MB preview limit. Open it in your own editor."};
     return {path:name,text:await fs.readFile(file,"utf8")};
   }
-  const media: Record<string,[string,"image"|"audio"|"video"]>={".png":["image/png","image"],".jpg":["image/jpeg","image"],".jpeg":["image/jpeg","image"],".webp":["image/webp","image"],".wav":["audio/wav","audio"],".mp3":["audio/mpeg","audio"],".mp4":["video/mp4","video"]};
-  if (media[ext] && stat.size <= 8_000_000) return {path:name,media:`data:${media[ext][0]};base64,${(await fs.readFile(file)).toString("base64")}`,mediaKind:media[ext][1]};
+  const media: Record<string,[string,"image"|"audio"|"video"]>={".png":["image/png","image"],".jpg":["image/jpeg","image"],".jpeg":["image/jpeg","image"],".webp":["image/webp","image"],".wav":["audio/wav","audio"],".m4a":["audio/mp4","audio"],".mp3":["audio/mpeg","audio"],".mp4":["video/mp4","video"]};
+  // Only a declared local style sample can exceed the ordinary preview cap.
+  const film = ext === ".mp4" && stat.size > 8_000_000 && stat.size <= 24_000_000 &&
+    (await discoverCollections(root)).some(c=>c.items.some(i=>i.kind==="style" && i.previewPath===name));
+  if (media[ext] && (stat.size <= 8_000_000 || film)) return {path:name,media:`data:${media[ext][0]};base64,${(await fs.readFile(file)).toString("base64")}`,mediaKind:media[ext][1]};
   return {path:name,issue:"This file has no built-in preview. It remains in your connected folder."};
 }
 
 /** Resolve against today's approved connections; a renderer item ID is not a path grant. */
 export async function resolveLibraryItem(workspace: string, id: string, builtin?: LibraryRoot) {
-  return (await libraryResolver(workspace, id, builtin))(id);
+  const {item,root,file,provenance}=await (await libraryResolver(workspace, id, builtin))(id);
+  return {item,root,file,provenance};
 }
 
 // Resolve a complete style against a single discovery of the approved root.
@@ -362,6 +426,6 @@ export async function libraryResolver(workspace: string, id: string, builtin?: L
     const file = join(collection.path, "collection.json");
     const index = await exists(root, file) ? await json(root, file, 4_000_000) : null;
     const provenance = { ...attribution(index?.provenance), ...item.provenance };
-    return { item: Object.keys(provenance).length ? { ...item, provenance } : item, root, file: await safe(root, item.path), provenance };
+    return { collectionPath:collection.path, item: Object.keys(provenance).length ? { ...item, provenance } : item, root, file: await safe(root, item.path), provenance };
   };
 }

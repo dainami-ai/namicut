@@ -78,7 +78,8 @@ async function sourceFrameStarts(file: string, from: number, to: number, signal?
   const read = (interval?: string) =>
     run(binary("ffprobe"), ["-v", "error", "-select_streams", "v:0", ...(interval ? ["-read_intervals", interval] : []),
       "-show_entries", "packet=pts_time", "-of", "csv=p=0", file], { signal, maxBytes: 256 * 1024 ** 2 })
-      .then((out) => out.split("\n").filter((l) => l.trim()).map((l) => Number(l) - origin / 1e6).filter(Number.isFinite).sort((a, b) => a - b));
+      // A frame with side data (the see-through part of a cut-out) prints a comma after its time.
+      .then((out) => out.split("\n").filter((l) => l.trim()).map((l) => Number(l.split(",")[0]) - origin / 1e6).filter(Number.isFinite).sort((a, b) => a - b));
   if (index) {
     const windows = index.get(file) ?? [];
     index.set(file, windows);
@@ -574,6 +575,21 @@ export async function exportProject(
             tag = `${source.v}_${i}`,
             inputLabel = `${source.v}:v`,
             timing = source.timing(start, end);
+          // The mask file of the clip, read from this piece's start (null when no mask uses one).
+          const openMaskFile = async () => {
+            const maskAsset = clipMaskFile(original), uses = maskFileUses(original);
+            if (!maskAsset || !uses) return null;
+            const a = p.assets.find((x) => x.id === maskAsset);
+            const file = a && await confinedMedia(root, a.path).catch(() => null);
+            if (!a || !file || !(await fs.stat(file).then((v) => v.size > 0, () => false)))
+              throw new Error(`The mask file of "${original.name}" is missing${a ? ` (${a.name})` : ""}: make the cut-out again or remove that mask`);
+            const channel = [...(original.masks ?? []), ...(original.effects ?? []).flatMap((e) => e.masks ?? [])].find((m) => m.source.kind === "file")?.source as { channel?: string };
+            const alpha = channel.channel === "alpha" || (channel.channel !== "luma" && await fileHasAlpha(file));
+            const mv = input++, speed = original.speed ?? 1;
+            args.push(...await alphaInputOptions(file), "-ss", String(seconds(original.in + Math.round((start - original.start) * speed))), "-t", String(seconds(end - start) * speed + 0.1), "-i", file);
+            const labels = Array.from({ length: uses }, (_, k) => `mf${tag}_${k}`);
+            return { alpha, labels, stream: `[${mv}:v]setpts=(PTS-STARTPTS)/${speed}`, split: `split=${uses}${labels.map((o) => `[${o}]`).join("")}` };
+          };
           if (pieces[i].frames) {
             const layer = await glideLayer({ frames: pieces[i].frames!, canvas: { width: w, height: h }, fps, offset, cache });
             if (!layer) {
@@ -594,9 +610,24 @@ export async function exportProject(
               `[${inputLabel}]${timing},settb=1/1000000,${layer.crop},setpts=PTS+${start - offset},settb=1/2000000,setpts=PTS-1,fps=${fps}:round=up,format=rgba,${layer.scale}[glide${tag}]`);
             filters.push(
               `color=c=black@0:s=${layer.width}x${layer.height}:r=${fps}:d=${(layer.count + 1) / fps},format=rgba,setpts=PTS+${layer.first}[gbase${tag}]`,
-              `[gbase${tag}][glide${tag}]overlay=x='${layer.x}':y='${layer.y}':eval=frame:format=rgb,format=gbrap[gplaced${tag}]`,
+              `[gbase${tag}][glide${tag}]overlay=x='${layer.x}':y='${layer.y}':eval=frame:format=rgb,format=rgba[gplaced${tag}]`,
+            );
+            // Colour, blur and masks as on a fixed piece, so they do not switch off while the picture moves.
+            const matte = await openMaskFile();
+            if (matte) filters.push(
+              // The matte travels in the alpha of a clear layer, through the picture's own crop, scale and place.
+              matte.alpha ? `${matte.stream},format=rgba[gmatte${tag}]`
+                : `${matte.stream},split[gmattea${tag}][gmatteb${tag}];[gmattea${tag}]format=rgba[gmattec${tag}];[gmatteb${tag}]format=gray[gmatted${tag}];[gmattec${tag}][gmatted${tag}]alphamerge[gmatte${tag}]`,
+              `[gmatte${tag}]settb=1/1000000,${layer.crop},setpts=PTS+${start - offset},settb=1/2000000,setpts=PTS-1,fps=${fps}:round=up,format=rgba,${layer.scale}[gmattes${tag}]`,
+              `color=c=black@0:s=${layer.width}x${layer.height}:r=${fps}:d=${(layer.count + 1) / fps},format=rgba,setpts=PTS+${layer.first}[gmattebase${tag}]`,
+              `[gmattebase${tag}][gmattes${tag}]overlay=x='${layer.x}':y='${layer.y}':eval=frame:format=rgb,format=rgba,alphaextract,${matte.split}`);
+            const placed = await pictureEffects({ args, filters, nextInput: () => input++, cache, maskFile: async () => matte!.labels.shift()!,
+              movingShapes: async (masks, combine) => ({ args: sequence(await layer.shapes(masks, combine)), first: layer.first }) },
+              original, `gplaced${tag}`, layer.width, layer.height, h, seconds(offset - original.start), `gfx${tag}`);
+            filters.push(
+              `[${placed}]format=gbrap[gready${tag}]`,
               `[${mask}:v]format=gbrap,setpts=PTS+${layer.first}[gmask${tag}]`,
-              `[gplaced${tag}][gmask${tag}]blend=c3_mode=multiply,format=rgba[gshaped${tag}]`,
+              `[gready${tag}][gmask${tag}]blend=c3_mode=multiply,format=rgba[gshaped${tag}]`,
             );
             let shaped = `gshaped${tag}`;
             if (layer.chrome) {
@@ -642,24 +673,12 @@ export async function exportProject(
           // Effects and masks (effects.ts / masks.ts): blur, colour, then the clip's masks, on the boxed picture.
           let boxed = `boxed${tag}`;
           if (original.masks?.length || original.effects?.some((e) => e.type === "blur" || e.type === "colour")) {
-            const maskAsset = clipMaskFile(original), uses = maskFileUses(original), maskLabels: string[] = [];
-            if (maskAsset && uses) {
-              const a = p.assets.find((x) => x.id === maskAsset);
-              const file = a && await confinedMedia(root, a.path).catch(() => null);
-              if (!a || !file || !(await fs.stat(file).then((v) => v.size > 0, () => false)))
-                throw new Error(`The mask file of "${original.name}" is missing${a ? ` (${a.name})` : ""}: make the cut-out again or remove that mask`);
-              const channel = [...(original.masks ?? []), ...(original.effects ?? []).flatMap((e) => e.masks ?? [])].find((m) => m.source.kind === "file")?.source as { channel?: string };
-              const alpha = channel.channel === "alpha" || (channel.channel !== "luma" && await fileHasAlpha(file));
-              const mv = input++, speed = original.speed ?? 1;
-              args.push(...await alphaInputOptions(file), "-ss", String(seconds(original.in + Math.round((start - original.start) * speed))), "-t", String(seconds(end - start) * speed + 0.1), "-i", file);
-              // WebM rounds timestamps to milliseconds. Hold the last matte through
-              // frame sync at EOF. The picture clip still controls the end of the composite.
-              const outs = Array.from({ length: uses }, (_, k) => `mf${tag}_${k}`);
-              filters.push(`[${mv}:v]setpts=(PTS-STARTPTS)/${speed},${crop}${fit}${zoomFilter(original,g.width,g.height,elapsed)},pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1,${alpha ? "format=rgba,alphaextract" : "format=gray"},tpad=stop_mode=clone:stop=2,split=${uses}${outs.map((o) => `[${o}]`).join("")}`);
-              maskLabels.push(...outs);
-            }
+            const matte = await openMaskFile();
+            // WebM rounds timestamps to milliseconds. Hold the last matte through
+            // frame sync at EOF. The picture clip still controls the end of the composite.
+            if (matte) filters.push(`${matte.stream},${crop}${fit}${zoomFilter(original,g.width,g.height,elapsed)},pad=${rw}:${rh}:${g.x}:${g.y}:color=black@0,setsar=1,${matte.alpha ? "format=rgba,alphaextract" : "format=gray"},tpad=stop_mode=clone:stop=2,${matte.split}`);
             const opaque = info?.h264 && !zoomPlan && c.fit === "cover" && g.width === rw && g.height === rh;
-            boxed = await pictureEffects({ opaque, args, filters, nextInput: () => input++, cache, maskFile: async () => maskLabels.shift()! }, original, boxed, rw, rh, h, elapsed, `fx${tag}`);
+            boxed = await pictureEffects({ opaque, args, filters, nextInput: () => input++, cache, maskFile: async () => matte!.labels.shift()! }, original, boxed, rw, rh, h, elapsed, `fx${tag}`);
           }
           // The shape is one still multiplied into the alpha (its single frame stays for every frame).
           const shape = await shapeMaskFile(c, rw, rh, cache);

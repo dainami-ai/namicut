@@ -1,3 +1,4 @@
+import { sectionMove } from "../../../packages/project-core/layout-kinds";
 import { shortcuts } from "./shortcuts";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -304,16 +305,17 @@ function SeamItems({ seam, project, run, runAll }: {
   const cuts = cutsAtSeam(project, seam.at);
   const layout = project.layouts?.find((l) => Math.abs(l.start - seam.at) <= 2);
   const fade = seam.right.transition?.kind === "fade";
-  const now = fade ? "fade" : layout && (layout.transitionIn ?? "glide") === "glide" ? "glide" : "cut";
+  const move = layout && sectionMove(project, layout);
+  const now = fade ? "fade" : move === "glide" ? "glide" : "cut";
   const pick = (kind: "cut" | "fade" | "glide") => {
     if (kind === now) return;
     const list: Command[] = [];
     if (kind === "fade") list.push({ type: "patch", id: seam.right.id, value: { transition: { kind: "fade", duration: 400_000 } } });
     else if (seam.right.transition) list.push({ type: "patch", id: seam.right.id, value: { transition: undefined } });
     // One move per joint: a fade turns the layout glide off; Cut and Glide set the layout move.
-    const move = kind === "glide" ? "glide" : "cut";
-    if (layout && (layout.transitionIn ?? "glide") !== move)
-      list.push({ type: "layoutUpdate", id: layout.id, value: { transitionIn: move } });
+    const next = kind === "glide" ? "glide" : "cut";
+    if (layout && move !== next)
+      list.push({ type: "layoutUpdate", id: layout.id, value: { transitionIn: next } });
     void runAll(list);
   };
   const join = joinPairs(project, seam.left);

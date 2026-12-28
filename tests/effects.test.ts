@@ -27,6 +27,11 @@ const clipOf = (p: Project, id = "c1") => p.clips.find((c) => c.id === id)!;
 const zoom = (from: number, to: number, scale = 1.5, more: Partial<ClipEffect["params"]> = {}): Command =>
   ({ type: "effectAdd", clipId: "c1", effect: { type: "zoom", from, to, params: { scale, rampIn: ticks(0.3), rampOut: ticks(0.3), ...more } } });
 
+test("effects: a zoom with its ramps beside params is refused, not turned into a jump", () => {
+  const effect = { type: "zoom", from: ticks(11), to: ticks(13), rampIn: ticks(1), params: { scale: 1.12 } } as Omit<ClipEffect, "id">;
+  assert.throws(() => run(project(), { type: "effectAdd", clipId: "c1", effect }), /rampIn is not an effect field.*inside params/);
+});
+
 test("effects: agent run adds 3 zooms and a slide with zero splits and zero new lanes", () => {
   const p0 = project();
   const p1 = run(p0, { type: "batch", commands: [
