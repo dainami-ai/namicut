@@ -2079,10 +2079,9 @@ function App() {
     }
     const refresh = () => { void send("projects"); };
     refresh();
-    if (home) {
-      window.addEventListener("focus", refresh);
-      return () => window.removeEventListener("focus", refresh);
-    }
+    // A user can rename the active folder in Finder while editing.
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
   }, [home, state.workspace, p?.id, p?.name]);
   async function chooseWorkspace() {
     const v = await send("workspace");

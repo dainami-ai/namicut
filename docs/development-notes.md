@@ -83,7 +83,7 @@ The app repository is separate from user content. A user-selected workspace cont
 .nami-editor/projects.json        Stable project IDs → workspace-relative folders
 .nami-editor/catalog.json         App collections (do not move files)
 .nami-editor/layouts.json         User-saved layout presets
-NamiCut Projects/<name>--<short-id>/  Default for new projects
+NamiCut Projects/<name>/          Numbered on collision, identity stays in the manifest
   project.nami.json               Authoritative editable project
   publish.nami.json               Local stage, publishing text and optional brief link
   page.nami.json                  The project Page: free-form blocks and "made for" apps
@@ -1023,3 +1023,10 @@ Scope hints and safeguards rely on English wording and can misread intent. The a
 ### Showing styles from chat
 
 Use `editor_library_list` with kind `style` to inspect available styles. Search uses declared purpose and connected graphic and scene metadata. Inferred formats and task matches are suggestions. Verify the specific component before using it. When the user asks to see styles, `editor_show_styles` opens the browser, an exact style or a shortlist of up to twelve local IDs. Optional `beside` uses the existing desktop window permissions. Listing can return `viewingStyleId` while a detail is open. Viewing never selects a style. The Graphics panel opens the project's saved copy through Project context. Creating a style still uses the user's connected agent chat and requires approval to save.
+
+
+### Project folders and fallback Bin
+
+Managed project folders follow a video rename and use portable filenames. Registry paths stay relative. Existing folders retain their paths until explicitly renamed. Discovery reconnects a single renamed sibling by project ID when the previous directory is gone. A real duplicate blocks that ID until the extra copy is moved outside the projects directory. Arbitrary folders registered through Locate keep their physical names. Recordings and media inside the project keep their relative paths.
+
+The system Trash is tried first. After definite refusal, the user can hide a project in the workspace Bin. There is no automatic expiry. Home shows this Bin only while it has entries. Sizes are logical file sizes. Permanent removal requires a fresh inventory of a managed directory and separate desktop confirmation. Connected drives can interrupt deletion partway through. Restore can only recover files still present.

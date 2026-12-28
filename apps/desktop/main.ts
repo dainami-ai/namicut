@@ -134,6 +134,7 @@ import { captureFrameRate } from "../../packages/project-core/capture-selection"
 import { captureImport, type CaptureRole } from "../../packages/project-core/capture-take";
 import { captureDestination } from "../../packages/project-core/material-place";
 import { autoZoomFor, cursorImages, loadCursorTracks } from "../../packages/project-core/cursor-file";
+import { binDetails, purgeBinProject, recoverBinCleanup } from "../../packages/project-core/bin-files";
 import { registerLocation, discoverLocations } from "../../packages/project-core/project-locations";
 import { workspaceParent } from "../../packages/project-core/workspace-root";
 import { DEFAULT_PROJECT_NAME, isEmptyDraft, markDraft, moveToSystemTrash, changeBin, readBin, trashableFolder } from "../../packages/project-core/project-trash";
@@ -1166,7 +1167,7 @@ function trashBlocked(projectId: string) {
 async function removeProject(root: string, id: string, directory: string, revision: number, mode: "trash" | "bin" | "draft") {
   await historyWrites.drain();
   await store.changeProjectList(root, async () => {
-    const locations = await discoverLocations(root);
+    const locations = await discoverLocations(root,undefined,undefined,{target:id});
     const folder = await trashableFolder(root, directory, id, locations);
     const manifest = await confined(folder, path.join(folder, "project.nami.json"));
     const disk = JSON.parse(await fs.readFile(manifest, "utf8"));
@@ -3726,14 +3727,48 @@ async function dispatch(
         return catalog;
       });
     }
-    case "workspaceBin":
-      if (agent || !store.root) throw Error("Open the Bin in NamiCut.");
-      return (await readBin(store.root)).map(({id,name,removedAt})=>({id,name,removedAt}));
+    case "workspaceBin": {
+      const root=store.root;
+      if (agent || !root) throw Error("Open the Bin in NamiCut.");
+      const rows=await store.changeProjectList(root,()=>recoverBinCleanup(root).catch(()=>readBin(root)));
+      return rows.map(({id,name,removedAt})=>({id,name,removedAt}));
+    }
+    case "binProject": {
+      const root=store.root;
+      if (agent || !root || root!==a.workspace || typeof a.id!=="string") throw Error("Reopen the workspace Bin.");
+      const item=await binDetails(root,a.id);
+      if (root!==store.root) throw Error("Reopen the workspace Bin.");
+      if (a.action==="reveal") {
+        const error=await shell.openPath(item.dir);
+        if(error) throw Error(error);
+        return true;
+      }
+      if (a.action==="delete") {
+        if (!item.stamp || a.stamp!==item.stamp) throw Error("Files changed. Reopen the Bin.");
+        const answer=await dialog.showMessageBox(win,{
+          type:"warning",message:"Delete “"+item.name+"” forever?",
+          detail:item.dir+"\n\nThe entire folder, including recordings, edits and exports, will be permanently deleted.",
+          checkboxLabel:"I understand this cannot be undone.",checkboxChecked:false,
+          buttons:["Cancel","Delete permanently"],cancelId:0,defaultId:0,noLink:true
+        });
+        if (answer.response!==1 || !answer.checkboxChecked) return false;
+        await store.changeProjectList(root,async()=>{
+          const blocked=trashBlocked(a.id);
+          if(blocked || store.sessions.some(s=>s.id===a.id)) throw Error(blocked||"Close the project first.");
+          await purgeBinProject(root,a.id,item.stamp!);
+        });
+        emit({type:"projectsChanged"});
+        return true;
+      }
+      return item;
+    }
     case "restoreProject": {
       const root=store.root;
       if (agent || !root || root!==a.workspace || typeof a.id!=="string") throw Error("Reopen the workspace Bin.");
       await store.changeProjectList(root, async () => {
-        await changeBin(root,a.id,await discoverLocations(root),true);
+        const moves=new Map<string,string>();
+        const locations=await discoverLocations(root,undefined,undefined,{target:a.id,moves});
+        await changeBin(root,a.id,locations,true,moves.get(a.id));
       });
       emit({type:"projectsChanged"});
       return true;
@@ -3775,29 +3810,10 @@ async function dispatch(
         return state(store);
       }
       if (a.type !== "rename") throw new Error("Unknown project action");
-      const open = ui.sessions.find((s) => s.id === a.id);
-      if (open)
-        await open.commit(
-          { type: "rename", name: String(a.name || "") },
-          open.project.revision,
-        );
-      else
-        await store.exclusive(async () => {
-          const file = await confined(
-            store.root,
-            path.join(dir, "project.nami.json"),
-          );
-          const project = JSON.parse(await fs.readFile(file, "utf8"));
-          const { apply } = await import("../../packages/project-core/index");
-          await atomic(
-            file,
-            apply(
-              project,
-              { type: "rename", name: String(a.name || "") },
-              project.revision,
-            ),
-          );
-        });
+      const blocked=trashBlocked(a.id);
+      if(blocked) throw Error(blocked);
+      const target=await store.load(a.id);
+      await target.commit({type:"rename",name:String(a.name||"")},target.project!.revision);
       store.onChange();
       return state(store);
     }

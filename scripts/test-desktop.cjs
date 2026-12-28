@@ -674,7 +674,12 @@ async function checkPermissions(call, project) {
       await run(manual, "editor_edit", { revision: beforeLoss.revision, command: { type: "rename", name: "Revoked" } }, true);
     } finally { fs.promises.open = openFile; }
     assert.ok(interrupted);
-    const unchanged = JSON.parse(fs.readFileSync(interrupted));
+    // Revoking the edit must also roll back the folder rename.
+    const projects = path.join(workspace, "NamiCut Projects");
+    assert.equal(interrupted, path.join(projects, "Revoked", "project.nami.json"));
+    assert.equal(fs.existsSync(path.dirname(interrupted)), false);
+    const unchanged = JSON.parse(fs.readFileSync(path.join(projects, beforeLoss.name, "project.nami.json")));
+    assert.equal(unchanged.id, film.id);
     assert.equal(unchanged.name, beforeLoss.name);
     assert.equal(unchanged.revision, beforeLoss.revision);
     await run(manual, "editor_projects", {}, true);
