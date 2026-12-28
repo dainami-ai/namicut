@@ -1,5 +1,5 @@
 // Separate from the Mac resources and update feed. Nothing here publishes.
-const { appId, productName, files, publish } = require("../package.json").build;
+const { appId, productName, files, publish, beforePack } = require("../package.json").build;
 
 // Signed only when the build is given a certificate. Sign-in comes from the build machine, never from here.
 function signing(env) {
@@ -17,7 +17,7 @@ const signed = signing(process.env);
 const updateTest = process.env.WINDOWS_UPDATE_TEST === "1";
 
 module.exports = {
-  appId, productName,
+  appId, productName, beforePack,
   files: [...files.map(pattern => pattern.replace("onnxruntime-node/bin/napi-v6/win32/", "onnxruntime-node/bin/napi-v6/darwin/")),
     "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**/*"],
   directories: { output: updateTest ? "release/windows-next" : "release/windows" },
@@ -27,6 +27,7 @@ module.exports = {
   forceCodeSigning: !!signed.azureSignOptions,
   asarUnpack: ["dist/nami-geometry.exe"],
   extraResources: [
+    { from: "dist/redistribution", to: "licenses" },
     { from: "dist/NamiCut.mcpb", to: "NamiCut.mcpb" },
     ...["media-tools", "transcription", "export-browser"].map(to => ({ from: "native/windows-x64/" + to, to })),
     // Cut-outs load these from beside their engine.

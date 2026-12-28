@@ -488,6 +488,10 @@ Transcription uses bundled local Silero VAD to distinguish speech from backgroun
 
 Development review can use NAMI_USER_DATA pointing to a separate app profile together with --workspace pointing to disposable media. This keeps model settings, connection metadata and app preferences separate from the normal app.
 
+### Desktop redistribution
+
+Both builders stage notices in the app resources. Follow the [distribution checks](redistribution.md) for each final build. Packaging alone cannot verify corresponding source availability or artwork rights.
+
 ### Disposable test runs
 
 `npm test` and the motion preview and export checks in `npm run test:community` give each worker a fresh temporary folder. The Electron checks also use a private profile. Signed packaging uses a separate temporary ZIP for Apple and removes it after submission and stapling. The release files stay in `release/`.

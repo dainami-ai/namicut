@@ -57,14 +57,31 @@
     "esbuild": "0.25.12",
     "typescript": "7.0.2"
   },
+  "overrides": {
+    "htmlparser2@10.1.0": {
+      "domutils": "4.1.2"
+    },
+    "css-select@7.0.0": {
+      "domutils": "4.1.2"
+    },
+    "semver@~7.7.3": "7.8.6",
+    "app-builder-lib@26.15.3": {
+      "tar": "8.2.3"
+    },
+    "node-gyp@12.4.0": {
+      "tar": "8.2.3"
+    }
+  },
   "build": {
     "appId": "ai.nami.editor",
     "productName": "NamiCut",
     "directories": {
       "output": "release"
     },
+    "beforePack": "./scripts/redistribution.cjs",
     "files": [
       "dist/**/*",
+      "!dist/redistribution/**/*",
       "!dist/**/*.map",
       "!dist/*.mcpb",
       "!dist/**/*.test.*",
@@ -74,6 +91,10 @@
       "package.json"
     ],
     "extraResources": [
+      {
+        "from": "dist/redistribution",
+        "to": "licenses"
+      },
       {
         "from": "dist/NamiCut.mcpb",
         "to": "NamiCut.mcpb"

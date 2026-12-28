@@ -20,3 +20,21 @@ no attribution required) with NamiCut interface pieces.
 
 The preview player reads media files with mediabunny (MPL-2.0, used unmodified from npm;
 source at https://github.com/Vanilagy/mediabunny).
+
+Desktop distributions
+
+The desktop app includes third-party components under their own terms. See
+the licenses folder in the app's Resources directory on macOS or resources
+directory on Windows. npm.txt contains dependency versions and notices.
+The agent extension contains a separate set of notices for its bundled code.
+
+- Mediabunny 1.66.7 is distributed under MPL 2.0. The unmodified source is in
+  the src directory of https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.7.tgz
+- The ONNX Runtime licence and upstream third-party notices accompany the app.
+- Image processing uses sharp and libvips. See the bundled libvips versions,
+  package notes, third-party notices and GNU LGPL and GPL texts.
+- The Windows distribution includes separate FFmpeg and FFprobe programs from
+  Gyan's FFmpeg 9.1 essentials build under GPLv3. See media-tools for the
+  distributor's licence and readme, and licenses for more source information.
+- See transcription for speech runtime notices, export-browser for the
+  headless browser licence, and agent-icons.txt for third-party marks.
