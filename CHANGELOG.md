@@ -4,6 +4,23 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.16.0 — 2026-12-28 — A community Library and faster editing
+
+1. Browse a free community Library of styles, graphics, transitions, music, sounds and skills, preview each one, and download only what you want.
+2. Make a copy of a style and change its words, scenes and preview video, by hand or with your agent.
+3. Bring back a Library item you removed, or undo your last save.
+4. Cuts, trims, moves and undo show on the timeline at once, even in long projects.
+5. Clips snap into place while you drag them.
+6. Remove background noise from a clip with one switch in its Sound controls, and switch it off at any time.
+7. Settings are grouped into clearer sections.
+8. Project folders follow the name of your video.
+9. Ask your agent to show a script, video or post draft, and it opens in NamiCut without moving your windows.
+10. The Export icon stays centered when a count appears.
+
+Known limits — The Beside buttons are gone, so arrange your windows with your computer's own tools. Agents that already have Library access can now also edit, download and remove your Library items, and NamiCut asks you before anything is removed.
+
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.16.0)
+
 ## 0.15.3 — 2026-12-27 — Frame capture on Windows
 
 1. Fixes frame capture on Windows when folder names are very long.
