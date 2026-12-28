@@ -130,7 +130,7 @@ import { captureFrameRate } from "../../packages/project-core/capture-selection"
 import { captureImport, type CaptureRole } from "../../packages/project-core/capture-take";
 import { captureDestination } from "../../packages/project-core/material-place";
 import { autoZoomFor, cursorImages, loadCursorTracks } from "../../packages/project-core/cursor-file";
-import { binDetails, purgeBinProject } from "../../packages/project-core/bin-files";
+import { binDetails, purgeBinProject, recoverBinCleanup } from "../../packages/project-core/bin-files";
 import { registerLocation, discoverLocations } from "../../packages/project-core/project-locations";
 import { workspaceParent } from "../../packages/project-core/workspace-root";
 import { DEFAULT_PROJECT_NAME, isEmptyDraft, markDraft, moveToSystemTrash, changeBin, readBin, trashableFolder } from "../../packages/project-core/project-trash";
@@ -3712,9 +3712,12 @@ async function dispatch(
         return catalog;
       });
     }
-    case "workspaceBin":
-      if (agent || !store.root) throw Error("Open the Bin in NamiCut.");
-      return (await readBin(store.root)).map(({id,name,removedAt})=>({id,name,removedAt}));
+    case "workspaceBin": {
+      const root=store.root;
+      if (agent || !root) throw Error("Open the Bin in NamiCut.");
+      const rows=await store.changeProjectList(root,()=>recoverBinCleanup(root).catch(()=>readBin(root)));
+      return rows.map(({id,name,removedAt})=>({id,name,removedAt}));
+    }
     case "binProject": {
       const root=store.root;
       if (agent || !root || root!==a.workspace || typeof a.id!=="string") throw Error("Reopen the workspace Bin.");

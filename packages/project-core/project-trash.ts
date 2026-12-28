@@ -128,7 +128,7 @@ export async function noteTrashed(root: string, id: string, relative: string) {
 
 // A reversible Bin on volumes without a native Trash. Keep files in place. Never
 // interpret an unreadable index as permission to open or overwrite its projects.
-type BinItem = { id: string; name: string; relative: string; revision: number; removedAt: string };
+type BinItem = { id: string; name: string; relative: string; revision: number; removedAt: string; purging?: true };
 const binFile = (root:string) => path.join(root, ".nami-editor", "bin.json");
 export async function readBin(root:string): Promise<BinItem[]> {
   try {

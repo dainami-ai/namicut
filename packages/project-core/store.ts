@@ -16,6 +16,7 @@ import { readDelivery } from "./delivery";
 import { type LocationCache, readProjectBatches, discoverLocations, readLocations, registerLocation, saveLocation, updateRegistry } from "./project-locations";
 import { readDraft } from "./project-home";
 import { workspaceParent } from "./workspace-root";
+import { recoverBinCleanup } from "./bin-files";
 import { isEmptyDraft, readTrashed, readBin, trashableFolder } from "./project-trash";
 import { shortStep, undoStep, type UndoStep } from "./undo-steps";
 import { readPosts } from "./project-home";
@@ -1015,6 +1016,7 @@ export class ProjectStore {
         this.ws.sessions.clear();
         this.ws.locations.clear();
       }
+      await recoverBinCleanup(real).catch(e=>console.warn("Bin cleanup pending",e));
       this.ws.root = real;
       this.ws.displayedId = "";
       this.ws.onChange();
@@ -1047,7 +1049,8 @@ export class ProjectStore {
     if (root!==this.ws.root) throw Error("Workspace changed. Refresh and retry.");
     if (this.ws.history) await recoverChange(dir,p);
     if (updated!==p) await saveDocument(file,updated);
-    await updateRegistry(root,id,relative,fresh.get(id));
+    // The manifest is committed. Keep the open editor on that revision even
+    // when the index write fails and discovery must retry on the next refresh.
     if (session) {
       session.directory=dir;
       session.project=updated;
@@ -1055,6 +1058,7 @@ export class ProjectStore {
       for(const entry of [...session.past,...session.future]) if(entry.name===p.name)entry.name=updated.name;
       this.ws.changed(session);
     }
+    await updateRegistry(root,id,relative,fresh.get(id));
   }
   async list() {
     const root = this.ws.root;

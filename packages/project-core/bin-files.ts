@@ -5,7 +5,7 @@ import { validate } from "./index";
 import { managed } from "./folder-names";
 import { discoverLocations, readLocations, updateRegistry } from "./project-locations";
 import { readBin, trashableFolder } from "./project-trash";
-import { atomic, confined } from "./store";
+import { atomic, confined, projectRelative } from "./store";
 
 const changed = "The project or its files changed. Reopen the Bin.";
 function identity(stat:import("node:fs").Stats) {
@@ -64,11 +64,51 @@ export async function binDetails(root:string,id:string) {
   return {dir,sizes,picture,stamp:managed(root,dir)?stamp:undefined,name:item.name,relative:item.relative};
 }
 
+// Called under the workspace queue. Recovery only repairs metadata. It never
+// resumes removing files or treats an ordinary missing Bin folder as deleted.
+export async function recoverBinCleanup(root:string) {
+  const rows=await readBin(root);
+  const done=new Set<string>();
+  for (const row of rows) {
+    if (row.purging!==true || !/^[a-zA-Z0-9-]+$/.test(row.id)) continue;
+    const dir=path.join(root,row.relative);
+    if (!managed(root,dir) || projectRelative(root,dir)!==row.relative) continue;
+    const parent=path.dirname(dir);
+    if (await confined(root,parent)!==parent) continue;
+    const registry=await readLocations(root);
+    if (Object.hasOwn(registry,row.id) && registry[row.id]!==row.relative) continue;
+    // A surviving or relocated manifest must stay recoverable. A different
+    // project may already have taken the old name. Leave its files alone.
+    const listing=new Map<string,unknown>();
+    await discoverLocations(root,undefined,listing,{target:row.id});
+    if ([...listing.values()].some(p=>(p as {id?:string})?.id===row.id)) continue;
+    const info=await fs.lstat(dir).catch(e=>{if(e.code!=="ENOENT")throw e;});
+    if (info) {
+      if (!info.isDirectory() || await confined(root,dir)!==dir) continue;
+      const current=listing.get(path.join(dir,"project.nami.json"));
+      if (!current && (await fs.readdir(dir)).length) continue;
+    }
+    if (registry[row.id]===row.relative) await updateRegistry(root,row.id,null,row.relative);
+    done.add(row.id);
+  }
+  if (!done.size) return rows;
+  const next=rows.filter(row=>!done.has(row.id));
+  await atomic(path.join(root,".nami-editor","bin.json"),next);
+  return next;
+}
+
 export async function purgeBinProject(root:string,id:string,expected:string) {
   const {item,dir,manifest,entries,stamp}=await inspect(root,id);
   if(!expected || expected!==stamp || !managed(root,dir)) throw Error(changed);
   const registry=await readLocations(root);
   if (registry[id]!==item.relative) throw Error(changed);
+  // Persist intent before any unlink. If the final registry or Bin write
+  // fails, the next workspace open or Bin refresh can finish the cleanup.
+  const pending=await readBin(root);
+  const target=pending.find(row=>row.id===id && row.removedAt===item.removedAt);
+  if (!target || target.relative!==item.relative || target.revision!==item.revision) throw Error(changed);
+  target.purging=true;
+  await atomic(path.join(root,".nami-editor","bin.json"),pending);
   // Only unlink the inspected inventory, children first. Never recursively
   // remove anything which appeared since confirmation. Keep the manifest last.
   for (const entry of entries) {

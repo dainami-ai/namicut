@@ -245,3 +245,94 @@ test("a restored project with a numbered folder can coexist with its replacement
   assert.equal((await editor.open(prior.id)).name,"Demo (2)");
   assert.equal((await editor.open(current.id)).name,"Demo");
 });
+
+function interruptMetadata(t:TestContext,root:string,file:string,when:()=>boolean=()=>true){
+  const open=fs.open;
+  const prefix=path.join(root,".nami-editor",file)+".";
+  return t.mock.method(fs,"open",async (...args:Parameters<typeof fs.open>)=>{
+    if(String(args[0]).startsWith(prefix) && when()) throw Error("metadata write failed");
+    return open(...args);
+  });
+}
+
+test("Finder rename retries a failed registry write without losing the open session",async t=>{
+  const {root,editor}=await setup(t);
+  const {id}=await editor.create("First");
+  const next=editor.directory+" renamed";
+  await fs.rename(editor.directory,next);
+  const fault=interruptMetadata(t,root,"projects.json");
+  assert.match((await editor.list())[0].unavailable??"",/metadata write failed/);
+  fault.mock.restore();
+  const saved=JSON.parse(await fs.readFile(path.join(next,"project.nami.json"),"utf8"));
+  const row=(await editor.list())[0];
+  assert.equal(row.unavailable,undefined);
+  assert.equal(row.name,"First renamed");
+  assert.equal(editor.directory,next);
+  assert.equal(editor.project?.revision,saved.revision);
+  assert.equal((await readLocations(root))[id],"NamiCut Projects/First renamed");
+  await editor.commit({type:"rename",name:"Next edit"},saved.revision);
+  assert.equal((await editor.open(id)).name,"Next edit");
+});
+
+for(const file of ["projects.json","bin.json"]) test("Bin recovers after deletion and a failed write to "+file,async t=>{
+  const {root,editor}=await setup(t);
+  const keep=await editor.create("Keep");
+  const {id}=await editor.create("Remove");
+  const dir=editor.directory;
+  await changeBin(root,id,await discoverLocations(root),false);
+  editor.forget(id);
+  const {stamp}=await binDetails(root,id);
+  const {existsSync}=await import("node:fs");
+  const fault=interruptMetadata(t,root,file,()=>!existsSync(dir));
+  await assert.rejects(purgeBinProject(root,id,stamp!),/metadata write failed/);
+  fault.mock.restore();
+  await assert.rejects(fs.access(dir));
+  const reopened=new ProjectStore();
+  assert.deepEqual((await reopened.setWorkspace(root)).map(p=>p.id),[keep.id]);
+  assert.deepEqual(await readBin(root),[]);
+  assert.equal((await readLocations(root))[id],undefined);
+  assert.equal((await reopened.open(keep.id)).name,"Keep");
+});
+
+test("opening the Bin never resumes deleting surviving files after an interrupted purge",async t=>{
+  const {root,editor}=await setup(t);
+  const {id}=await editor.create("Survivor");
+  const dir=editor.directory;
+  const file=path.join(dir,"media","recording");
+  await fs.writeFile(file,"original");
+  await changeBin(root,id,await discoverLocations(root),false);
+  editor.forget(id);
+  const {stamp}=await binDetails(root,id);
+  const unlink=fs.unlink;
+  const fault=t.mock.method(fs,"unlink",async (target:Parameters<typeof fs.unlink>[0])=>{
+    if(target===file) throw Error("interrupted");
+    return unlink(target);
+  });
+  await assert.rejects(purgeBinProject(root,id,stamp!),/interrupted/);
+  fault.mock.restore();
+  const reopened=new ProjectStore();
+  assert.deepEqual(await reopened.setWorkspace(root),[]);
+  assert.equal((await readBin(root))[0].id,id);
+  assert.equal(await fs.readFile(file,"utf8"),"original");
+  await changeBin(root,id,await discoverLocations(root),true);
+  assert.equal((await reopened.open(id)).name,"Survivor");
+});
+
+test("Bin cleanup never deletes a new project that reused the folder",async t=>{
+  const {root,editor}=await setup(t);
+  const {id}=await editor.create("Reuse");
+  const dir=editor.directory;
+  await changeBin(root,id,await discoverLocations(root),false);
+  editor.forget(id);
+  const {stamp}=await binDetails(root,id);
+  const fault=interruptMetadata(t,root,"projects.json");
+  await assert.rejects(purgeBinProject(root,id,stamp!),/metadata write failed/);
+  fault.mock.restore();
+  const replacement=await editor.create("Reuse");
+  assert.equal(editor.directory,dir);
+  await fs.writeFile(path.join(dir,"media","take"),"new");
+  const reopened=new ProjectStore();
+  assert.deepEqual((await reopened.setWorkspace(root)).map(p=>p.id),[replacement.id]);
+  assert.deepEqual(await readBin(root),[]);
+  assert.equal(await fs.readFile(path.join(dir,"media","take"),"utf8"),"new");
+});
