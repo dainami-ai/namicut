@@ -3,7 +3,36 @@ Agent app logos shown on NamiCut's Connect screen, from the Iconify collections:
 - codex.svg: "theSVG" by thesvg.org, MIT (thesvg-color:codex-openai)
 - grok.svg: "MingCute Icon" by MingCute Design, Apache-2.0 (mingcute:grok-fill)
 - kimi.svg: "Simple Icons", CC0 1.0 (simple-icons:kimi)
-The icon files are freely licensed. The names and marks belong to their owners and are shown
-only to identify the apps NamiCut connects to.
 - cursor.svg, opencode.svg, mcp.svg: Simple Icons (cursor, opencode, modelcontextprotocol), CC0 1.0, https://simpleicons.org/
 - vscode.svg, meta.svg: SVG Logos (visual-studio-code, meta-icon) by Gil Barbara, CC0 1.0, https://github.com/gilbarbara/logos
+
+The names and marks belong to their owners. NamiCut uses them to identify the
+apps it connects to. The artwork licences do not grant trademark rights.
+
+For grok.svg, see the Apache License 2.0 in LICENSE. The icon has been
+adapted for display in NamiCut.
+
+For codex.svg, the following notice accompanies theSVG artwork.
+https://github.com/glincker/thesvg/blob/066b478145f23b4ebc4993865dcb5fb3b2920b48/LICENSE
+
+MIT License
+
+Copyright (c) 2025 thesvg.org
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

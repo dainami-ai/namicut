@@ -53,6 +53,9 @@ test("both builders ship readable notices and keep maps and test bundles out of 
   load(mac.beforePack).stageNotices(out);
   const read = (file: string) => readFileSync(path.join(out, file), "utf8");
   for (const name of ["LICENSE", "NOTICE", "TRADEMARK.md"]) assert.equal(read(name), readFileSync(name, "utf8"));
+  const icons = read("agent-icons.txt");
+  assert.ok(icons.includes("Copyright (c) 2025 thesvg.org"));
+  assert.ok(icons.includes("Permission is hereby granted, free of charge"));
   assert.match(read("ONNX-Runtime-MIT.txt"), /Microsoft Corporation/);
   assert.equal(createHash("sha256").update(read("ONNX-Runtime-ThirdPartyNotices.txt")).digest("hex"),
     "143764b952fdb1a7c69ce653bfba74a7744d6a8a573bfb73e235fba356c83de3", "match the full upstream ONNX Runtime 1.31.1 notice");
