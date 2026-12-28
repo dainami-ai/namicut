@@ -35,7 +35,10 @@ function stageNotices(out) {
   copy("assets/agents/LICENSES.txt", "agent-icons.txt");
   copy("node_modules/electron/LICENSE", "Electron.txt");
   for (const file of ["SOURCES.md", "GPL-3.0.txt", "LGPL-3.0.txt", "libvips-notices.md", "lazy-val-MIT.txt",
-    "ONNX-Runtime-MIT.txt", "ONNX-Runtime-ThirdPartyNotices.txt"]) copy("licenses/" + file);
+    "ONNX-Runtime-MIT.txt"]) copy("licenses/" + file);
+  // Reassemble the upstream file from reviewable sections, including on CRLF checkouts.
+  const onnx = [1, 2, 3, 4].map(n => read("licenses/onnx-notices/" + n + ".txt")).join("").replace(/\r\n/g, "\n");
+  fs.writeFileSync(path.join(out, "ONNX-Runtime-ThirdPartyNotices.txt"), onnx);
 
   const lock = JSON.parse(read("package-lock.json"));
   const entries = new Map();

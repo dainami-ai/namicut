@@ -24,6 +24,10 @@ repository records package download locations and integrity values in
 - [ONNX Runtime 1.31.1](https://github.com/microsoft/onnxruntime/tree/v1.31.1)
   supplies the [licence](https://github.com/microsoft/onnxruntime/blob/v1.31.1/LICENSE)
   and [third-party notices](https://github.com/microsoft/onnxruntime/blob/v1.31.1/ThirdPartyNotices.txt).
+  The source tree splits this notice at existing separators under `licenses/onnx-notices`
+  so reviewers can see the complete text. Packaging joins parts 1 through 4 in
+  order with LF line endings. The portable tests check the resulting file against
+  the upstream SHA-256 digest.
 - The Windows speech tools use [whisper.cpp 1.8.6](https://github.com/ggml-org/whisper.cpp/tree/v1.8.6).
   Mac speech libraries are collected from the build machine by
   `scripts/bundle-whisper.mjs`. [Silero VAD](https://github.com/snakers4/silero-vad)

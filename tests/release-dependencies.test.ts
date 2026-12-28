@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -53,7 +54,8 @@ test("both builders ship readable notices and keep maps and test bundles out of 
   const read = (file: string) => readFileSync(path.join(out, file), "utf8");
   for (const name of ["LICENSE", "NOTICE", "TRADEMARK.md"]) assert.equal(read(name), readFileSync(name, "utf8"));
   assert.match(read("ONNX-Runtime-MIT.txt"), /Microsoft Corporation/);
-  assert.match(read("ONNX-Runtime-ThirdPartyNotices.txt"), /THIRD PARTY SOFTWARE/);
+  assert.equal(createHash("sha256").update(read("ONNX-Runtime-ThirdPartyNotices.txt")).digest("hex"),
+    "143764b952fdb1a7c69ce653bfba74a7744d6a8a573bfb73e235fba356c83de3", "match the full upstream ONNX Runtime 1.31.1 notice");
   assert.match(read("LGPL-3.0.txt"), /GNU LESSER GENERAL PUBLIC LICENSE/);
   assert.match(read("GPL-3.0.txt"), /GNU GENERAL PUBLIC LICENSE/);
   assert.ok(read("SOURCES.md").includes("libvips " + JSON.parse(read("libvips-versions.json")).vips));
