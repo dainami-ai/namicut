@@ -190,6 +190,33 @@ test("removing is undone file for file, and a video keeps its own copy", async t
   await clearRemoved(workspace, Date.now() + 8 * 864e5);
   await assert.rejects(restoreItem(workspace, old.receipt), /can no longer/);
 });
+test("a removal that stopped halfway leaves the whole item in the library", async t => {
+  const { workspace, packs, copy, row } = await library(t), key = copy.split(":")[1], removed = path.join(workspace, ".nami-editor/removed");
+  const { receipt } = await removeItem(workspace, copy);
+  await fs.writeFile(path.join(removed, receipt, "moving.json"), JSON.stringify({ keys: [key] }));
+  await clearRemoved(workspace);
+  assert.ok(await row(copy)); await fs.access(path.join(packs, key, "collection.json"));
+  assert.deepEqual(await fs.readdir(path.join(removed, receipt)), []);
+  // One part cannot move: the parts before it go back.
+  const name = "style-" + "b".repeat(20);
+  for (const n of [1, 2]) { await fs.cp(path.join(packs, key, "versions/1.0.0"), path.join(packs, `${name}-v${n}`), { recursive: true }); const f = path.join(packs, `${name}-v${n}/collection.json`), index = JSON.parse(await fs.readFile(f, "utf8")); index.id = `${name}-v${n}`; await fs.writeFile(f, JSON.stringify(index)); }
+  const real = fs.rename; let moves = 0;
+  (fs as any).rename = (a: string, b: string) => a.includes(name) && ++moves === 2 ? Promise.reject(Object.assign(new Error("full"), { code: "EIO" })) : real(a, b);
+  try { await assert.rejects(removeItem(workspace, `private:${name}-v2:calm`), /full/); } finally { (fs as any).rename = real; }
+  for (const n of [1, 2]) await fs.access(path.join(packs, `${name}-v${n}/collection.json`));
+});
+test("undo leaves a newer change alone, and a save never deletes a folder it does not know", async t => {
+  const { workspace, packs, copy, change, row } = await library(t), versions = path.join(packs, copy.split(":")[1], "versions");
+  const mine = await change(copy, { look: "Mine." }); await change(copy, { look: "Theirs." });
+  await assert.rejects(undoEdit(workspace, copy, mine.digest), /changed again/);
+  assert.equal((await row(copy)).version, "1.0.2");
+  await undoEdit(workspace, copy, await itemDigest(workspace, copy));
+  for (const name of ["1.0.3", "9.9.9"]) { await fs.mkdir(path.join(versions, name)); await fs.writeFile(path.join(versions, name, "notes.txt"), name); }
+  assert.equal((await change(copy, { look: "Next." })).version, "1.0.3");
+  const left = await fs.readdir(versions), aside = left.find(n => n.startsWith("1.0.3-kept-"))!;
+  assert.deepEqual(left.filter(n => n !== aside).sort(), ["1.0.0", "1.0.1", "1.0.3", "9.9.9"], "only the version taken back is cleared");
+  assert.equal(await fs.readFile(path.join(versions, aside, "notes.txt"), "utf8"), "1.0.3");
+});
 test("a style from before versions keeps its first state, and its old series is one card", async t => {
   const { workspace, packs, copy, change, row } = await library(t), name = "style-" + "a".repeat(20), source = path.join(packs, copy.split(":")[1], "versions/1.0.0");
   for (const n of [1, 2]) {

@@ -42,7 +42,7 @@ export function LibraryBrowser({projects=[],embedded=false,suspended,start:openi
   const [shortlist,setShortlist]=useState(opening?.ids&&opening.ids.length>1?opening.ids:undefined);
   const [open,setOpen]=useState<Open|null>(opening?.pinned&&project?{pinned:project.id}:online?{row:online}:wanted?{id:wanted}:null);
   const [page,setPage]=useState<LibraryPage|null>(null),[editing,setEditing]=useState(false),[writing,setWriting]=useState(false);
-  const [view,setView]=useState<"library"|"folders"|"files"|"archive"|"skill">("library"),[creating,setCreating]=useState(false),[filming,setFilming]=useState(false),[choosing,setChoosing]=useState<LibraryItem|null>(null);
+  const [view,setView]=useState<"library"|"folders"|"files"|"archive"|"skill">("library"),[creating,setCreating]=useState(false),[filming,setFilming]=useState(false),[choosing,setChoosing]=useState<{item:LibraryItem;digest?:string}|null>(null);
   const [listing,setListing]=useState<LibraryListing>(empty),[loading,setLoading]=useState(true),[error,setError]=useState(""),[working,setWorking]=useState(false);
   const community=side==="community",browsing=view==="library"&&!open;
 
@@ -125,31 +125,36 @@ export function LibraryBrowser({projects=[],embedded=false,suspended,start:openi
   async function getRow(i:ShelfRow){if(await shelf.get(i))setGeneration(v=>v+1);}
   /** The library id of a community item, downloading what is shown first. */
   const bring=async(i:ShelfRow)=>i.installed&&!i.update?i.itemId:shelf.get(i).then(id=>{if(id)setGeneration(v=>v+1);return id;});
+  // What an open form started from. An agent's save in between must not be written over.
+  const began=useRef<{id:string;digest?:string}|null>(null);
+  useEffect(()=>{if(!editing&&!writing)began.current=null;else if(here&&began.current?.id!==here.item.id)began.current={id:here.item.id,digest:here.digest};},[editing,writing,here]);
   const asking=useRef(open);asking.current=open;
   async function useRow(i:ShelfRow){
-    const from=open,id=await bring(i);
+    const from=open,seen=i.installed&&!i.update?here?.digest:undefined,id=await bring(i);
     // The person moved on while it was coming. It is in their library now.
-    if(id&&asking.current===from)await use(await find(id));
+    if(id&&asking.current===from)await use(await find(id),seen);
   }
-  async function use(item:LibraryItem){if(project)await attempt(()=>put(item,project));else setChoosing(item);}
-  async function put(item:LibraryItem,before:Project){
+  /** `digest`: what the open page shows. Something else is never used in its place. */
+  async function use(item:LibraryItem,digest?:string){if(project)await attempt(()=>put(item,project,digest));else setChoosing({item,digest});}
+  async function put(item:LibraryItem,before:Project,seen?:string){
     const args={projectId:before.id,revision:before.revision};let state;
     if(item.kind==="style"){
-      const {digest}=await window.nami.call("libraryPage",{id:item.id});
+      const digest=seen??(await window.nami.call("libraryPage",{id:item.id})).digest;
       state=await window.nami.call("selectGuidance",{...args,style:item.id,styleDigest:digest});
     }else if(item.kind==="instruction"){
-      const {digest}=await window.nami.call("libraryPage",{id:item.id});
+      const digest=seen??(await window.nami.call("libraryPage",{id:item.id})).digest;
       state=await window.nami.call("selectGuidance",{...args,instructions:[...otherSkills(before,item),{id:item.id,digest}]});
     }else if(item.kind==="graphic"){
-      const {motion}=await window.nami.call("libraryGraphicPreview",{id:item.id});
+      const {motion,digest}=await window.nami.call("libraryGraphicPreview",{id:item.id});
+      if(seen&&digest!==seen)throw new Error("This just changed. Look at it again, then retry.");
       state=await window.nami.call("libraryGraphicAdd",{...args,previewId:motion.id,start:project?time:0,trackId:project?trackId:"motion",fitToCanvas:true});
     }else state=await window.nami.call("libraryAddMedia",{...args,id:item.id,start:project?time:0});
     onState(state);onUsed(state,item.kind,item.name,before);
   }
   async function putIn(projectId:string|null){
-    const item=choosing!,opened=await window.nami.call(projectId?"open":"create",projectId?{id:projectId}:{});
+    const {item,digest}=choosing!,opened=await window.nami.call(projectId?"open":"create",projectId?{id:projectId}:{});
     if(!opened?.project||opened.workspace!==workspace)throw new Error("Reopen the Library, then try again.");
-    onState(opened);await put(item,opened.project);
+    onState(opened);await put(item,opened.project,digest);
   }
   async function copy(from:{id?:string;row?:ShelfRow;name:string}){
     await attempt(async()=>{
@@ -167,9 +172,12 @@ export function LibraryBrowser({projects=[],embedded=false,suspended,start:openi
     });
   }
   async function save(changes:object){
-    const {item,digest}=page!,saved=await window.nami.call("libraryEdit",{action:"save",id:item.id,digest,changes});
+    const {item,digest}=page!;let saved;
+    try{saved=await window.nami.call("libraryEdit",{action:"save",id:item.id,digest:began.current?.digest??digest,changes});}
+    catch(e){throw /changed since you read it/.test(errorText(e))?new Error("This changed while you were editing. Copy your words, cancel, then edit again."):e;}
+    const form=began.current;if(form)form.digest=saved.digest;
     setPage(await window.nami.call("libraryPage",{id:item.id}));
-    toast("Saved",()=>void window.nami.call("libraryManage",{action:"undo",id:saved.id}).catch(e=>toast(errorText(e))));
+    toast("Saved",()=>void window.nami.call("libraryManage",{action:"undo",id:saved.id,digest:saved.digest}).then(back=>{if(form?.digest===saved.digest)form!.digest=back.digest;}).catch(e=>toast(errorText(e))));
   }
   const favorite=(id:string):MenuRow=>["star",book.saved.includes(id)?"Remove from favorites":"Add to favorites",()=>{toast(book.saved.includes(id)?"Removed from favorites":"Added to favorites");book.toggle(id);}];
   const copyable=(i:LibraryItem)=>i.kind==="instruction"||(i.kind==="style"||i.kind==="graphic"&&i.native)&&!!i.version&&i.path.endsWith(".json");
@@ -203,7 +211,7 @@ export function LibraryBrowser({projects=[],embedded=false,suspended,start:openi
   function itemPage(){
     if(open!.pinned)return <PinnedStylePage projectId={open!.pinned}/>;
     const item=here?.item,style=project?.library?.style,skill=item?.kind==="instruction"&&project?.library?.instructions?.find(p=>samePin(p,item));
-    const kind=shownRow?.kind??item?.kind,job=row?shelf.getting[row.id]:undefined,go=()=>void(shownRow&&open!.row?useRow(shownRow):use(item!));
+    const kind=shownRow?.kind??item?.kind,job=row?shelf.getting[row.id]:undefined,go=()=>void(shownRow&&open!.row?useRow(shownRow):use(item!,here?.digest));
     const isStyle=kind==="style",same=isStyle&&item&&style&&samePin(style,item),current=same&&style!.ref.digest===here!.digest&&!(open!.row&&row?.update);
     const label=current?"On this video":same?"Update on this video":isStyle?"Use this style":kind==="instruction"?`Use in ${project?"this":"a"} video`:"Add to video";
     const usable=isStyle||kind==="instruction"||kind==="graphic"&&(!item||item.native)||kind==="transition"||item&&canPlace(item);
@@ -252,7 +260,7 @@ export function LibraryBrowser({projects=[],embedded=false,suspended,start:openi
     {creating&&<CreateStyle project={project} connectAgent={connectAgent} close={()=>setCreating(false)}/>}
     {filming&&here&&<ChooseFilm name={here.item.name} tall={here.item.aspect==="portrait"} cover={<Cover item={here.item}/>} projects={projects} close={()=>setFilming(false)}
       apply={async sample=>{await save({sample});setFilming(false);}}/>}
-    {choosing&&<ChooseVideo item={choosing} line={choosing.description} projects={projects} apply={putIn} close={()=>setChoosing(null)} cover={<ChoiceCover item={choosing} row={byId.get(choosing.id)}/>}/>}
+    {choosing&&<ChooseVideo item={choosing.item} line={choosing.item.description} projects={projects} apply={putIn} close={()=>setChoosing(null)} cover={<ChoiceCover item={choosing.item} row={byId.get(choosing.item.id)}/>}/>}
   </div></div>;
 }
 const samePin=(pin:{ref:{collectionId:string;itemId:string}},item:LibraryItem)=>pin.ref.itemId===item.itemId&&pin.ref.collectionId===item.collectionId.slice(item.rootId.length+1);

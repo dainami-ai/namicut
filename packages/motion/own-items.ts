@@ -282,7 +282,8 @@ function indexOf(b: Bundle, key: string) {
     items: b.entries.map(e => ({ id: e.id, kind: e.kind, manifest: e.manifest, version: e.version, ...(e.poster ? { poster: e.poster } : {}) })) };
 }
 /** The index at the top points into the folder of the version in use. */
-const live = (index: any, history: string[], last: string) => ({ ...index, versions: true, history, last, items: index.items.map((i: any) => ({ ...i, manifest: `versions/${index.version}/${i.manifest}` })) });
+/** `gone`: versions taken back by Undo. The next save may clear them away. */
+const live = (index: any, history: string[], last: string, gone: string[] = []) => ({ ...index, versions: true, history, last, ...(gone.length ? { gone } : {}), items: index.items.map((i: any) => ({ ...i, manifest: `versions/${index.version}/${i.manifest}` })) });
 const inside = (v: string) => { if (!/^\d+\.\d+\.\d+$/.test(v)) throw new Error("Invalid saved version"); return v; };
 
 async function publish(workspace: string, key: string, b: Bundle, previous?: Bundle) {
@@ -312,13 +313,20 @@ async function publish(workspace: string, key: string, b: Bundle, previous?: Bun
     }
     const home = path.join(folder, "versions"), history: string[] = (index.history ?? []).map(inside);
     await fs.mkdir(home, { recursive: true });
+    await confined(folder, home);
+    // A folder that already has the name was not made by this save. It moves aside, never away.
+    const put = async (from: string, version: string) => {
+      const to = path.join(home, inside(version));
+      if (await fs.lstat(to).then(() => true, () => false)) await moveFile(to, `${to}-kept-${randomUUID()}`);
+      await moveFile(from, to);
+    };
     // An item from before versions keeps its first state too, so it can be undone.
-    if (!index.versions) { await lay(path.join(stage, "first"), previous); await fs.rm(path.join(home, previous.version), { recursive: true, force: true }); await moveFile(path.join(stage, "first"), path.join(home, inside(previous.version))); }
-    await fs.rm(path.join(home, b.version), { recursive: true, force: true });
-    await moveFile(fresh, path.join(home, b.version));
+    if (!index.versions) { await lay(path.join(stage, "first"), previous); await put(path.join(stage, "first"), previous.version); }
+    await put(fresh, b.version);
     const kept = [...history, previous.version].slice(-KEEP);
     await atomic(path.join(folder, "collection.json"), live(indexOf(b, key), kept, b.version));
-    for (const old of await fs.readdir(home)) if (old !== b.version && !kept.includes(old)) await fs.rm(path.join(home, old), { recursive: true, force: true }).catch(() => {});
+    // Only versions this item is known to have had.
+    for (const old of new Set([...history, ...(index.gone ?? []).map(inside)])) if (old !== b.version && !kept.includes(old)) await fs.rm(path.join(home, old), { recursive: true, force: true }).catch(() => {});
   } finally { await fs.rm(stage, { recursive: true, force: true }); }
 }
 const keyOf = (item: LibraryItem) => item.collectionId.slice(item.rootId.length + 1);
@@ -391,8 +399,8 @@ export async function copyItem(workspace: string, id: string, expectedDigest: st
   });
 }
 
-/** Go back to the version before the last save. */
-export function undoEdit(workspace: string, id: string) {
+/** Go back to the version before the last save. `digest`: only if that save is still the newest. */
+export function undoEdit(workspace: string, id: string, digest?: string) {
   return inTurn(workspace, async () => {
     const { item } = await source(workspace, id);
     if (!item.editable) throw new Error("This item has no earlier version.");
@@ -400,12 +408,32 @@ export function undoEdit(workspace: string, id: string) {
     const history: string[] = (index.history ?? []).map(inside), before = history.pop();
     if (!before) throw new Error("This item has no earlier version.");
     const old = JSON.parse(await fs.readFile(await confined(folder, path.join(folder, "versions", before, "collection.json")), "utf8"));
+    if (digest !== undefined && await itemDigest(workspace, id) !== digest) throw new Error("This was changed again since. Nothing was undone.");
     checkOperation();
-    await atomic(path.join(folder, "collection.json"), live(old, history, index.last ?? index.version));
+    await atomic(path.join(folder, "collection.json"), live(old, history, index.last ?? index.version, [...(index.gone ?? []), inside(index.version)]));
     return { id, name: old.name as string, version: before, digest: await itemDigest(workspace, id) };
   });
 }
 
+const MOVING = "moving.json", there = (file: string) => fs.lstat(file).then(() => true, () => false);
+/** All or none. The note stays only when NamiCut stopped halfway, and then `settle` puts everything back in the library. */
+async function moveAll(keys: string[], from: string, to: string, away: string) {
+  const note = path.join(away, MOVING), done: string[] = [];
+  await atomic(note, { keys });
+  try { for (const k of keys) { await moveFile(path.join(from, k), path.join(to, k)); done.push(k); } }
+  catch (e) {
+    for (const k of done) await moveFile(path.join(to, k), path.join(from, k));
+    await fs.rm(note, { force: true });
+    throw e;
+  }
+  await fs.rm(note, { force: true });
+}
+async function settle(packs: string, away: string) {
+  const note = path.join(away, MOVING);
+  if (!await there(note)) return;
+  for (const k of await fs.readdir(away)) if (k !== MOVING && !await there(path.join(packs, k))) await moveFile(path.join(away, k), path.join(packs, k));
+  await fs.rm(note, { force: true });
+}
 const removedFolder = async (workspace: string) => confined(workspace, path.join(workspace, ".nami-editor", "removed"));
 /** Take it out of My Library. Videos keep their own copies. The receipt brings it back. */
 export function removeItem(workspace: string, id: string) {
@@ -419,7 +447,7 @@ export function removeItem(workspace: string, id: string) {
     checkOperation();
     await fs.mkdir(away, { recursive: true });
     await removedFolder(workspace);
-    for (const k of keys) await moveFile(path.join(packs, k), path.join(away, k));
+    await moveAll(keys, packs, away, away);
     return { id, name: item.name, receipt };
   });
 }
@@ -428,16 +456,22 @@ export function restoreItem(workspace: string, receipt: string) {
     if (typeof receipt !== "string" || !/^\d{13}-[a-f0-9-]{36}$/.test(receipt)) throw new Error("Use the receipt from the removal.");
     const packs = await privatePackDirectory(workspace, true), away = path.join(await removedFolder(workspace).catch(() => { throw new Error("This can no longer be brought back."); }), receipt);
     const keys = await fs.readdir(away).catch(() => { throw new Error("This can no longer be brought back."); });
-    for (const k of keys) if (await fs.lstat(path.join(packs, k)).then(() => true, () => false)) throw new Error("It is already in your library.");
+    for (const k of keys) if (await there(path.join(packs, k))) throw new Error("It is already in your library.");
     checkOperation();
-    for (const k of keys) await moveFile(path.join(away, k), path.join(packs, k));
+    await moveAll(keys, away, packs, away);
     await fs.rm(away, { recursive: true, force: true });
     return { restored: true };
   });
 }
-/** Removed items can be brought back for a week. */
-export async function clearRemoved(workspace: string, now = Date.now()) {
-  const folder = await removedFolder(workspace).catch(() => null);
-  for (const name of folder ? await fs.readdir(folder).catch(() => []) : [])
-    if (/^\d{13}-/.test(name) && Number(name.slice(0, 13)) < now - 7 * 864e5) await fs.rm(path.join(folder!, name), { recursive: true, force: true }).catch(() => {});
+/** When a workspace opens: finish what a sudden stop left halfway. Removed items can be brought back for a week. */
+export function clearRemoved(workspace: string, now = Date.now()) {
+  return inTurn(workspace, async () => {
+    const folder = await removedFolder(workspace).catch(() => null);
+    if (!folder) return;
+    const packs = await privatePackDirectory(workspace, true);
+    for (const name of await fs.readdir(folder).catch(() => [])) if (/^\d{13}-/.test(name)) {
+      await settle(packs, path.join(folder, name));
+      if (Number(name.slice(0, 13)) < now - 7 * 864e5) await fs.rm(path.join(folder, name), { recursive: true, force: true }).catch(() => {});
+    }
+  });
 }

@@ -1,15 +1,16 @@
 // Short preview films for the community shelf, made on this computer. Nothing is uploaded.
 // electron scripts/shelf-films.cjs <jobs.json>
-// jobs.json is a list of { page, out, width, height, size, seconds, alpha, stage?, over? }:
+// jobs.json is a list of { page, files, out, width, height, size, seconds, alpha, stage?, over? }:
 //   page     the scene or graphic HTML file (its timeline is window.__timelines.main)
+//   files    every file the page may read. Nothing else on this computer, and nothing online, can be opened.
 //   out      the film to write: .mp4 (silent H.264) or .webm (VP9 with a see-through background when alpha is true)
 //   width, height  the size the page is made for; size is the film width
 //   stage    a colour, or "img:<file>", drawn behind the page. over: a picture laid on top.
 // The page is shown with its default words, stepped frame by frame at 30 fps, then held for half a second.
 // Up to three films are made at a time. A film that shows one flat colour all along is refused; one that does not move is kept with a warning.
-const { app, BrowserWindow, powerSaveBlocker } = require("electron");
+const { app, BrowserWindow, powerSaveBlocker, session } = require("electron");
 const { spawn } = require("node:child_process");
-const fs = require("node:fs"), os = require("node:os"), path = require("node:path"), { pathToFileURL } = require("node:url");
+const fs = require("node:fs"), os = require("node:os"), path = require("node:path"), { fileURLToPath, pathToFileURL } = require("node:url");
 
 const FPS = 30, HOLD = 0.5, AT_ONCE = 3;
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), "shelf-films-"));
@@ -47,10 +48,29 @@ function straight(px) {
 const flat = px => { for (let i = 4; i < px.length; i += 4) if (px[i] !== px[0] || px[i + 1] !== px[1] || px[i + 2] !== px[2] || px[i + 3] !== px[3]) return false; return true; };
 const differs = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) + Math.abs(a[i + 3] - b[i + 3]) > 24) n++; return n > a.length / 4 / 2000; };
 
+// A pack comes from someone else. Its pages see their own files and nothing more.
+let sessions = 0;
+function closed(job) {
+  const own = session.fromPartition("film-" + ++sessions), art = [job.stage?.startsWith("img:") && job.stage.slice(4), job.over].filter(Boolean);
+  const allowed = new Set([job.page, ...job.files, ...art].map(f => fs.realpathSync(f)));
+  own.setPermissionRequestHandler((_w, _p, answer) => answer(false));
+  own.setPermissionCheckHandler(() => false);
+  own.webRequest.onBeforeRequest((d, answer) => {
+    let ok = /^(data|blob):/.test(d.url);
+    if (d.url.startsWith("file:")) try { ok = allowed.has(fs.realpathSync(fileURLToPath(d.url.split(/[?#]/, 1)[0]))); } catch { ok = false; }
+    if (d.resourceType === "subFrame") ok = false;
+    answer({ cancel: !ok });
+  });
+  return own;
+}
+
 async function film(job) {
   const win = new BrowserWindow({ show: false, width: job.width, height: job.height, useContentSize: true, frame: false, transparent: !!job.alpha, backgroundColor: job.alpha ? "#00000000" : "#000000",
-    webPreferences: { offscreen: true, backgroundThrottling: false, sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: true } });
+    webPreferences: { session: closed(job), offscreen: true, backgroundThrottling: false, sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: true } });
   win.webContents.setFrameRate(FPS);
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("will-navigate", e => e.preventDefault());
+  win.webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
   const errors = [];
   win.webContents.on("console-message", e => { if (e.level === "error") errors.push(e.message); });
   let out;

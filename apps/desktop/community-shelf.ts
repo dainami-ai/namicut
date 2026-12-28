@@ -60,9 +60,11 @@ export class CommunityShelf {
     return job;
   }
 
-  async pack(id: string, signal: AbortSignal, progress: (done: number) => void) {
+  /** `shown`: the pack the person was looking at. The list may have moved on since. */
+  async pack(id: string, signal: AbortSignal, progress: (done: number) => void, shown?: string) {
     const item = this.items.find(i => i.id === id) ?? (await this.list()).items.find(i => i.id === id);
     if (!item) throw new Error("This is no longer in the community.");
+    if (shown !== undefined && item.pack !== shown) throw new Error("This was just updated. Look at the new version, then try again.");
     const bytes = await this.fetch("files/" + item.pack, shelfLimits.namicutpack, signal, progress);
     checkShelfPack(item, bytes);
     return { item, bytes };

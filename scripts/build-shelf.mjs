@@ -8,7 +8,7 @@
 // {"<scene>": {"stage": "#f6f5f0" or "img:art/room.jpg", "over": "art/frame.png"}}, paths inside check/.
 // Films are kept in <output>/.films by their contents, so a rerun only makes what changed.
 import {build} from 'esbuild';
-import {promises as fs,statSync} from 'node:fs';
+import {promises as fs,readFileSync,statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -19,7 +19,7 @@ import path from 'node:path';
 const [from,out,current]=process.argv.slice(2);
 if(!from||!out)throw Error('Usage: node scripts/build-shelf.mjs <packs-folder> <output-folder> [current catalogue.json]');
 for(const name of ['community','style-check','shelf','instructions-text'])await build({entryPoints:[`packages/motion/${name}.ts`],bundle:true,platform:'node',format:'esm',packages:'external',outfile:`dist/shelf-${name}.mjs`,logLevel:'error'});
-const {encodeCommunityArchive}=await import('../dist/shelf-community.mjs'),{checkStyles,describeCheck}=await import('../dist/shelf-style-check.mjs'),{readShelf,shelfLimits}=await import('../dist/shelf-shelf.mjs'),{joinInstructions}=await import('../dist/shelf-instructions-text.mjs');
+const {encodeCommunityArchive}=await import('../dist/shelf-community.mjs'),{checkStyles,describeCheck}=await import('../dist/shelf-style-check.mjs'),{newer,readShelf,shelfFile,shelfLimits}=await import('../dist/shelf-shelf.mjs'),{joinInstructions}=await import('../dist/shelf-instructions-text.mjs');
 const run=promisify(execFile),sha=b=>createHash('sha256').update(b).digest('hex'),ffmpeg=(args,o={})=>run('ffmpeg',['-v','error','-nostdin',...args],{maxBuffer:256*1024**2,...o});
 const folder=path.join(out,'files'),films=path.join(out,'.films');
 await fs.mkdir(folder,{recursive:true});await fs.mkdir(films,{recursive:true});
@@ -64,7 +64,8 @@ function sceneFilm(target,{root,all,manifest,id,width,height,size,seconds,alpha,
  const own=[m.entry,...(m.files??[]).map(f=>f.path)].map(f=>path.posix.join(home,f)),art=[stage?.startsWith('img:')&&stage.slice(4),over].filter(Boolean).map(f=>path.join(root,'check',f));
  const key=createHash('sha256').update(FILMS).update(JSON.stringify({width,height,size,seconds,alpha,stage,over}));
  for(const f of [...new Set(own)].sort()){const d=all.find(x=>x.path===f)?.data;if(!d)throw Error(`${manifest}: ${f} is missing`);key.update(f).update(d);}
- const job={page:path.join(root,home,m.entry),width,height,size,seconds,alpha,...(stage?{stage:stage.startsWith('img:')?'img:'+art[0]:stage}:{}),...(over?{over:art.at(-1)}:{})};
+ for(const f of art)key.update(readFileSync(f));
+ const job={page:path.join(root,home,m.entry),files:own.map(f=>path.join(root,f)),width,height,size,seconds,alpha,...(stage?{stage:stage.startsWith('img:')?'img:'+art[0]:stage}:{}),...(over?{over:art.at(-1)}:{})};
  later.push({target,name:manifest,kept:path.join(films,key.digest('hex')+'.'+type),job,type});
 }
 async function makeFilms(){
@@ -182,11 +183,12 @@ const shelf={schema:'namicut.shelf/1',items};
 if(readShelf(JSON.parse(JSON.stringify(shelf)),'999.0.0').length!==items.length)throw Error('The list has an item the app would refuse');
 if(current){
  const before=new Map(JSON.parse(await fs.readFile(current,'utf8')).items.map(i=>[i.id,i]));
- for(const i of items){const old=before.get(i.id);if(old?.version===i.version&&old.pack!==i.pack)throw Error(`${i.name} changed. Raise its version, so people get the update.`);}
+ for(const i of items){const old=before.get(i.id);if(old?.version===i.version&&old.pack!==i.pack)throw Error(`${i.name} changed. Raise its version, so people get the update.`);if(old&&newer(old.version,i.version))throw Error(`${i.name} went back from ${old.version} to ${i.version}. People would not get it.`);}
  for(const id of before.keys())if(!items.some(i=>i.id===id))console.log(`Leaves the community: ${id}`);
 }
-for(const old of await fs.readdir(folder))if(!written.has(old))await fs.rm(path.join(folder,old));
 const catalogue=JSON.stringify(shelf)+'\n';
 if(catalogue.length>2*1024**2)throw Error('catalogue.json is over 2 MB. Shorten the instructions or split the shelf.');
 await fs.writeFile(path.join(out,'catalogue.json'),catalogue);
+// Last of all, clear older files of this tool. They are named after their contents. Anything else stays.
+for(const old of await fs.readdir(folder))if(!written.has(old)&&shelfFile.test(old))await fs.rm(path.join(folder,old));
 console.log(`${items.length} items, ${written.size} files`);

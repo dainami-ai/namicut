@@ -40,7 +40,7 @@ async function online(t: any, room?: number) {
 test("one bad row or one for a later app is left out and the rest still show", () => {
   const good = row({ id: "good" });
   const rows = readShelf(list(good, row({ id: "../x" }), row({ id: "later", app: "0.17.0" }), row({ id: "now", app: "0.16.0" }), row({ id: "odd", kind: "robot" }), row({ id: "link", pack: "https://example.com/x" }),
-    row({ id: "wrong", cover: named(song, "mp4") }), row({ id: "silent", sounds: [] }), null, good), "0.16.0");
+    row({ id: "wrong", cover: named(song, "mp4") }), row({ id: "silent", sounds: [] }), row({ id: "words", sounds: [{ name: "Song", sound: named(song, "mp3"), seconds: "3", levels: [] }] }), null, good), "0.16.0");
   assert.deepEqual(rows.map(i => i.id), ["good", "now"]);
   assert.throws(() => readShelf({ items: [] }, "0.16.0"), /cannot be read/);
   assert(newer("1.10.0", "1.9.9") && !newer("1.0.0", "1.0.0"));
@@ -104,6 +104,7 @@ test("damaged, moved, swapped and stopped downloads are refused", async t => {
   f.set(""); const name = "files/" + named(pack(), "namicutpack");
   f.files.set(name, Buffer.from("broken")); await assert.rejects(get(), /damaged/);
   f.files.set(name, pack()); await get();
+  await assert.rejects(shelf.pack("lamp", new AbortController().signal, () => {}, named(song, "namicutpack")), /just updated/);
   // The right bytes under another item's name.
   f.files.set("catalogue.json", json(list(row({ id: "other" })))); await shelf.list(true);
   await assert.rejects(shelf.pack("other", new AbortController().signal, () => {}), /damaged/);

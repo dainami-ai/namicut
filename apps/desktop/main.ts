@@ -301,8 +301,8 @@ const communityJobs = new Map<string, AbortController>();
 // A development build can look at a practice shelf on this computer before anything is published.
 const shelf = new CommunityShelf(!app.isPackaged && process.env.NAMI_LIBRARY_SHELF || SHELF, path.join(app.getPath("userData"), "community"), __NAMI_VERSION__);
 /** Only items on the checked online list. The bytes must match the row that was shown. */
-async function downloadCommunity(workspace:string,id:string,signal:AbortSignal,progress:(done:number)=>void,check?:()=>void) {
-  const {item,bytes}=await shelf.pack(id,signal,progress);
+async function downloadCommunity(workspace:string,id:string,signal:AbortSignal,progress:(done:number)=>void,check?:()=>void,shown?:string) {
+  const {item,bytes}=await shelf.pack(id,signal,progress,shown);
   check?.();
   if(ui.root!==workspace)throw new Error("Workspace changed. Reopen the Library.");
   const have=await installedCommunity(workspace,"private",item.id);
@@ -4134,7 +4134,7 @@ async function dispatch(
         const copy=await copyItem(workspace,id,a.digest,a.name??item.name+" copy",defaultSkills);
         emit({type:"libraryChanged",id:copy.id});return copy;
       }
-      if(a.action==="undo"){const back=await undoEdit(workspace,a.id);emit({type:"libraryChanged",id:a.id});return back;}
+      if(a.action==="undo"){const back=await undoEdit(workspace,a.id,a.digest);emit({type:"libraryChanged",id:a.id});return back;}
       if(a.action==="remove"){
         const {item}=await resolveLibraryItem(workspace,a.id,defaultSkills);
         if(agent){
@@ -4289,9 +4289,10 @@ async function dispatch(
     case "communityGet": {
       if(agent)throw new Error("Add community items in NamiCut");
       if(typeof a.requestId!=="string"||communityJobs.has(a.requestId))throw new Error("A unique request is required");
+      if(typeof a.pack!=="string")throw new Error("Say which version was shown");
       const workspace=store.root,controller=new AbortController();communityJobs.set(a.requestId,controller);
       try {
-        const {id}=await downloadCommunity(workspace,a.id,controller.signal,done=>emit({type:"communityProgress",requestId:a.requestId,done}));store.onChange();
+        const {id}=await downloadCommunity(workspace,a.id,controller.signal,done=>emit({type:"communityProgress",requestId:a.requestId,done}),undefined,a.pack);store.onChange();
         return {itemId:id};
       }finally{communityJobs.delete(a.requestId);}
     }

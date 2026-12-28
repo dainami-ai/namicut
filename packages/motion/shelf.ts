@@ -41,9 +41,9 @@ const file = (v: unknown, ...types: string[]) => {
 };
 const rows = (v: unknown, max: number) => { if (v === undefined) return []; if (!Array.isArray(v) || v.length > max) throw new Error("list"); return v as any[]; };
 function sound(v: any): ShelfSound {
-  if (!(v?.seconds > 0 && v.seconds < 3600)) throw new Error("seconds");
+  if (!(Number.isFinite(v?.seconds) && v.seconds > 0 && v.seconds < 3600)) throw new Error("seconds");
   return { name: text(v.name), sound: file(v.sound, "mp3", "wav"), seconds: v.seconds,
-    levels: rows(v.levels, 96).map(n => { if (!(n >= 0 && n <= 100)) throw new Error("level"); return n; }),
+    levels: rows(v.levels, 96).map(n => { if (!(Number.isFinite(n) && n >= 0 && n <= 100)) throw new Error("level"); return n; }),
     ...(v.note === undefined ? {} : { note: text(v.note, 1000) }), ...(v.music === true ? { music: true } : {}) };
 }
 export const SHELF_TEXT = 200_000;

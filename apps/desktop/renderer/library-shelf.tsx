@@ -34,9 +34,9 @@ export function useShelf(workspace:string,generation:number) {
     setFailed(null);setGetting(all=>({...all,[item.id]:{request,done:0}}));
     const result=(async()=>{
       try{
-        const {itemId}=await window.nami.call("communityGet",{id:item.id,requestId:request});
+        const {itemId}=await window.nami.call("communityGet",{id:item.id,pack:item.pack,requestId:request});
         return mine()?itemId:undefined;
-      }catch(e){if(mine())setFailed({id:item.id,text:errorText(e)});}
+      }catch(e){if(mine())setFailed({id:item.id,text:errorText(e)});if(/just updated/.test(errorText(e)))setAttempt(v=>v+1);}
       finally{if(mine())drop(item.id);}
     })();
     jobs.current.set(item.id,{request,result});

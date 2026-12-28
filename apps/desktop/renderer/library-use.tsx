@@ -43,17 +43,19 @@ const Search=({value,change}:{value:string;change:(v:string)=>void})=><label cla
 export function ChooseFilm({name,tall,cover,projects,apply,close}:{name:string;tall:boolean;cover:React.ReactNode;projects:ProjectRow[];apply:(film:{projectId:string}|{path:string})=>Promise<void>;close:()=>void}) {
   const [query,setQuery]=useState(""),[picked,setPicked]=useState<string|null>(null),[file,setFile]=useState<{path:string;name:string;picture:string}|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
   const words=query.trim().toLowerCase(),rows=projects.filter(p=>p.hasFilm&&matches(p,words)).sort(latest);
+  // A search can hide the picked one. Then nothing is picked.
+  const on=picked===""?words?null:"":rows.some(p=>p.id===picked)?picked:null;
   const run=async(work:()=>Promise<void>)=>{setBusy(true);setError("");try{await work();}catch(e){setError(errorText(e));}finally{setBusy(false);}};
   const browse=()=>void run(async()=>{const found=await window.nami.call("libraryPickFilm");if(found){setFile(found);setPicked("");}});
-  const go=(id=picked)=>{if(id!==null&&!busy)void run(()=>apply(id?{projectId:id}:{path:file!.path}));};
+  const go=(id=on)=>{if(id!==null&&!busy)void run(()=>apply(id?{projectId:id}:{path:file!.path}));};
   return <Popup name={"Choose a video for "+name} className="lib-choose" close={close} busy={busy}>
     <div className="lib-choose-item"><div className={"lib-choose-film"+(tall?" tall":"")}>{cover}</div><h2>{name}</h2></div>
     <div className="lib-choose-side">
       <div className="lib-choose-top"><h3>Choose a video</h3><Search value={query} change={setQuery}/></div>
-      <div className="lib-videos">{!words&&<VideoCard id="" picture={file?<img src={file.picture} alt=""/>:<Line name="plus" size={22}/>} name={file?.name??"From your computer"} picked={picked===""} busy={busy} pick={browse}/>}
-        {rows.map(p=><VideoCard key={p.id} id={p.id} picture={<ProjectPicture p={p}/>} name={p.name} date={p.updatedAt&&shortDate(p.updatedAt)} picked={picked===p.id} busy={busy} pick={setPicked} go={go}/>)}
+      <div className="lib-videos">{!words&&<VideoCard id="" picture={file?<img src={file.picture} alt=""/>:<Line name="plus" size={22}/>} name={file?.name??"From your computer"} picked={on===""} busy={busy} pick={browse}/>}
+        {rows.map(p=><VideoCard key={p.id} id={p.id} picture={<ProjectPicture p={p}/>} name={p.name} date={p.updatedAt&&shortDate(p.updatedAt)} picked={on===p.id} busy={busy} pick={setPicked} go={go}/>)}
         {!rows.length&&words&&<p>No videos match.</p>}</div>
-      <div className="lib-choose-foot">{error&&<span role="alert">{error}</span>}<button disabled={busy} onClick={close}>Cancel</button><button className="primary" disabled={busy||picked===null} onClick={()=>go()}>{busy?"One moment…":"Use this video"}</button></div>
+      <div className="lib-choose-foot">{error&&<span role="alert">{error}</span>}<button disabled={busy} onClick={close}>Cancel</button><button className="primary" disabled={busy||on===null} onClick={()=>go()}>{busy?"One moment…":"Use this video"}</button></div>
     </div>
   </Popup>;
 }
@@ -64,8 +66,10 @@ export function ChooseVideo({item,line,cover,projects,apply,close}:{item:{name:s
   const words=query.trim().toLowerCase(),all=stage==="All stages";
   const rows=projects.filter(p=>matches(p,words)&&(all||p.stage===stage)).sort((a,b)=>sort==="name"?a.name.localeCompare(b.name):latest(a,b));
   const verb=item.kind==="style"?"Use style":item.kind==="instruction"?"Use skill":"Add";
-  const go=async(id=picked)=>{if(id===null||busy)return;setBusy(true);setError("");try{await apply(id||null);}catch(e){setError(errorText(e));setBusy(false);}};
-  const card=(id:string,picture:React.ReactNode,name:string,date?:string)=><VideoCard key={id} {...{id,picture,name,date,busy}} picked={picked===id} pick={setPicked} go={go}/>;
+  // A search or filter can hide the picked one. Then nothing is picked.
+  const on=picked===""?words||!all?null:"":rows.some(p=>p.id===picked)?picked:null;
+  const go=async(id=on)=>{if(id===null||busy)return;setBusy(true);setError("");try{await apply(id||null);}catch(e){setError(errorText(e));setBusy(false);}};
+  const card=(id:string,picture:React.ReactNode,name:string,date?:string)=><VideoCard key={id} {...{id,picture,name,date,busy}} picked={on===id} pick={setPicked} go={go}/>;
   return <Popup name={"Choose a video for "+item.name} className="lib-choose" close={close} busy={busy}>
     <div className="lib-choose-item"><div className={"lib-choose-film"+(item.aspect==="portrait"?" tall":"")}>{cover}</div><div><h2>{verb==="Add"?"Add":"Use"} {item.name}</h2>{line&&<p>{line}</p>}</div></div>
     <div className="lib-choose-side">
@@ -78,7 +82,7 @@ export function ChooseVideo({item,line,cover,projects,apply,close}:{item:{name:s
       <div className="lib-videos">{!words&&all&&card("",<Line name="plus" size={22}/>,"New video")}
         {rows.map(p=>card(p.id,<><ProjectPicture p={p}/><StageChip stage={p.stage}/></>,p.name,p.updatedAt&&shortDate(p.updatedAt)))}
         {!rows.length&&(words||!all)&&<p>No videos match.</p>}</div>
-      <div className="lib-choose-foot">{error&&<span role="alert">{error}</span>}<button disabled={busy} onClick={close}>Cancel</button><button className="primary" disabled={busy||picked===null} onClick={()=>void go()}>{busy?"One moment…":verb}</button></div>
+      <div className="lib-choose-foot">{error&&<span role="alert">{error}</span>}<button disabled={busy} onClick={close}>Cancel</button><button className="primary" disabled={busy||on===null} onClick={()=>void go()}>{busy?"One moment…":verb}</button></div>
     </div>
   </Popup>;
 }
@@ -133,7 +137,13 @@ export function StyleChip({project,busy,send,onOpen,onChange}:{project:Project;b
   useEffect(()=>onApp(e=>{if(e.type==="libraryChanged")setFresh(v=>v+1);}),[]);
   useEffect(()=>{
     let live=true;
-    window.nami.call("libraryList",{kind:"style",limit:200}).then((v:LibraryListing)=>{if(live)setItem(v.items.find(i=>i.itemId===pin.ref.itemId&&i.collectionId.slice(i.rootId.length+1)===pin.ref.collectionId)??null);}).catch(()=>{});
+    void (async()=>{
+      for(let cursor:number|undefined=0;live&&cursor!==undefined;){
+        const v:LibraryListing=await window.nami.call("libraryList",{kind:"style",limit:200,cursor}),found=v.items.find(i=>i.itemId===pin.ref.itemId&&i.collectionId.slice(i.rootId.length+1)===pin.ref.collectionId);
+        cursor=found?undefined:v.nextCursor;
+        if(live&&cursor===undefined)setItem(found??null);
+      }
+    })().catch(()=>{});
     return ()=>{live=false;};
   },[pin.ref.collectionId,pin.ref.itemId,fresh]);
   async function takeOff(){

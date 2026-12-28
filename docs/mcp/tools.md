@@ -132,7 +132,7 @@ Change one of the user's own styles, graphics or skills (editable:true in editor
 
 **Editor + connected styles and instructions** · library
 
-Look after My Library. download or update takes a community id from editor_library_list {source:"community"}. copy makes the user's own editable version of a style, graphic or skill and returns its id and digest. A community item is downloaded or updated first. undo goes back to the version before the last save. remove asks the user in NamiCut and returns a receipt. restore with that receipt brings it back within 7 days. Videos keep their own copy. Use it only when the user asks.
+Look after My Library. download or update takes a community id from editor_library_list {source:"community"}. copy makes the user's own editable version of a style, graphic or skill and returns its id and digest. A community item is downloaded or updated first. undo goes back to the version before the last save. Give the digest from that save, so a newer change by someone else stays. remove asks the user in NamiCut and returns a receipt. restore with that receipt brings it back within 7 days. Videos keep their own copy. Use it only when the user asks.
 
 ```json
 {
