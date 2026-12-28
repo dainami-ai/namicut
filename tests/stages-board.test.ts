@@ -72,9 +72,11 @@ test("a fresh project moves Planning → Recording → Editing → Ready → Pos
     const stage = async () => { await store.session!.exclusive(async () => {}); return (await store.list()).find((r) => r.id === id)!; };
     // A page-only project with no media is still being planned (`draft` rows are hidden by the app, not here).
     assert.equal((await stage()).stage, "Planning");
+    assert.equal((await stage()).hasPreview, false, "no media yet: no Home picture");
     const clip: Asset = { id: "cam", name: "cam.mov", path: "media/cam.mov", kind: "video", duration: ticks(10), hasAudio: true, width: 1920, height: 1080 };
     let p = await store.commit({ type: "import", assets: [clip] }, project.revision);
     assert.equal((await stage()).stage, "Recording");
+    assert.equal((await stage()).hasPreview, true);
     p = await store.commit({ type: "transcript", assetId: "cam", words: [{ id: "w1", assetId: "cam", text: "hi", start: 0, end: ticks(1) }] }, p.revision);
     assert.equal((await stage()).stage, "Recording", "a transcript is not an edit");
     p = await store.commit({ type: "split", id: p.clips[0].id, at: ticks(4) }, p.revision);

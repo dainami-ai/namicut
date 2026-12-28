@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { apply, createProject, freeSpot, ticks, type Asset, type Project } from "../packages/project-core/index";
 import { applyMaterialsOps, emptyMaterials, validateMaterials, type Materials } from "../packages/project-core/materials";
-import { classifyMedia, replacementKey, sortOlderMedia } from "../packages/project-core/media-buckets";
+import { classifyMedia, pictureAsset, replacementKey, sortOlderMedia } from "../packages/project-core/media-buckets";
 
 const S = 1_000_000;
 const video = (id: string, path: string, extra: Partial<Asset> = {}): Asset =>
@@ -38,6 +38,18 @@ function fixture() {
   p = apply(p, { type: "insert", assetId: "ov2", start: 0 }, p.revision);
   return p;
 }
+
+test("Home picture: your own media, never the wallpapers a new project starts with", () => {
+  let p: Project = createProject("Picture");
+  const walls = ["landscape", "portrait"].map((f) => image(`w-${f}`, `media/Charcoal Sweep (${f}).webp`));
+  p = apply(p, { type: "import", assets: walls, insert: false } as any, p.revision);
+  p = { ...p, canvas: { ...p.canvas, wallpaperSet: { id: "charcoal", assets: { landscape: "w-landscape", portrait: "w-portrait" } } } as any };
+  assert.equal(pictureAsset(p), undefined, "no media yet: the card keeps its icon");
+  p = { ...p, assets: [...p.assets, image("sticker", "library-pins/abc/sticker.png"), video("cam", "media/cam.mov")] };
+  assert.equal(pictureAsset(p)?.id, "cam");
+  // A wallpaper swapped out later stays in the project, unused.
+  assert.equal(pictureAsset({ ...p, canvas: { ...p.canvas, wallpaperSet: null } })?.id, "cam");
+});
 
 test("buckets: an older project sorts into film, materials and app files", () => {
   const p = fixture();
