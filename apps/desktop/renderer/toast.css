@@ -1,0 +1,5 @@
+.toast { position:fixed; left:50%; bottom:78px; transform:translateX(-50%); z-index:500; display:flex; align-items:center; gap:18px; box-sizing:border-box; max-width:calc(100vw - 32px); min-height:48px; padding:9px 16px; border-radius:11px; background:var(--gray-9); border:1px solid var(--color-border-strong); box-shadow:0 14px 40px var(--black-a53); color:var(--color-text); font-size:14px; pointer-events:none; }
+.toast span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.toast:has(button) { padding-right:10px; }
+.toast button { flex:none; pointer-events:auto; min-height:32px; padding:0 14px; border:0; border-radius:8px; background:var(--gray-12); color:var(--color-text); font-size:13.5px; font-weight:550; }
+.toast button:hover { background:var(--gray-14); }

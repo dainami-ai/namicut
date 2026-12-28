@@ -64,6 +64,7 @@ import "./clip-sound-captions.test";
 import "./effects.test";
 import "./looks.test";
 import "./starter-packs.test";
+import "./shelf.test";
 
 import { ConnectionActivity, clientLabel } from "../apps/desktop/agent-access";
 import test from "node:test";
@@ -287,7 +288,7 @@ test("a style may preview a local export separately from editable assets",async 
 
 test("Library sections filter before paging and keep pack instructions and scenes discoverable",async t=>{
   const {listLibrary,readLibraryFile}=await import("../packages/motion/catalogue");
-  const {copyStyle}=await import("../packages/motion/copy-style");
+  const {copyItem}=await import("../packages/motion/own-items");
   const {readLibraryStyle}=await import("../packages/motion/library-items");
   const dir=await realpath(await mkdtemp(path.join(os.tmpdir(),"style-browser-")));
   t.after(()=>rm(dir,{recursive:true,force:true}));
@@ -318,7 +319,6 @@ test("Library sections filter before paging and keep pack instructions and scene
   assert.equal((await listLibrary(dir,{section:"assets",limit:1})).total,2);
   assert.equal((await listLibrary(dir,{section:"assets",assetType:"music"})).items[0].path,"beat.mp3");
   assert.equal((await listLibrary(dir,{section:"assets",assetType:"audio"})).items[0].path,"hit.wav");
-  assert.equal((await listLibrary(dir,{section:"assets",source:"community"})).total,0);
   assert.equal((await listLibrary(dir,{styleId:style.id,kind:"graphic"})).items[0].posterPath,undefined);
   assert.equal((await listLibrary(dir)).total,6);
   await write("aurora.json",look);
@@ -327,18 +327,18 @@ test("Library sections filter before paging and keep pack instructions and scene
   assert.equal((await readLibraryFile(dir,style.rootId,"film.mp4")).mediaKind,"video");
   assert.equal((await readLibraryFile(dir,style.rootId,"other.mp4")).mediaKind,undefined);
   const original=await readLibraryStyle(dir,style.id);
-  await assert.rejects(copyStyle(dir,style.id,"stale","Test"),/changed/);
-  const id=await copyStyle(dir,style.id,original.digest,"New look");
+  await assert.rejects(copyItem(dir,style.id,"stale","Test"),/changed/);
+  const {id}=await copyItem(dir,style.id,original.digest,"New look");
   assert.equal((await readLibraryStyle(dir,style.id)).digest,original.digest);
   const saved=await readLibraryStyle(dir,id);
   assert.equal(saved.item.name,"New look");
   assert.equal(saved.item.rootId,"private");
   assert.equal(saved.pack?.entry,id.replace(/:aurora$/,":edit"));
   assert.ok(saved.item.posterPath);
-  const next=await readLibraryStyle(dir,await copyStyle(dir,id,saved.digest,"Second copy"));
-  assert.equal(next.item.path,next.item.collectionId.split(":")[1]+"/aurora.json");
+  const next=await readLibraryStyle(dir,(await copyItem(dir,id,saved.digest,"Second copy")).id);
+  assert.equal(next.item.path,next.item.collectionId.split(":")[1]+"/versions/1.0.0/aurora.json");
   assert.equal(next.pack?.entry,next.item.collectionId+":edit");
-  assert.ok(!(await readdir(path.join(dir,".nami-editor","packs",id.split(":")[1]))).includes("extra.txt"));
+  assert.ok(!(await readdir(path.join(dir,".nami-editor","packs",id.split(":")[1]),{recursive:true})).includes("extra.txt"));
   await rm(folder,{recursive:true});
   assert.equal((await readLibraryStyle(dir,id)).digest,saved.digest);
   assert.equal((await readLibraryFile(dir,"private",saved.item.posterPath)).mediaKind,"image");

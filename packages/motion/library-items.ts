@@ -52,9 +52,9 @@ export async function loadLibraryGraphic(workspace: string, id: string, destinat
 }
 
 export function describeGraphic({ item, motion, digest }: Awaited<ReturnType<typeof loadLibraryGraphic>>) {
-  const { id, name, kind, width, height, aspect, compatibility, collectionId, styles } = item;
+  const { id, name, kind, width, height, aspect, compatibility, collectionId, styles, description, guide, editable } = item;
   return {
-    item: { id, name, kind, collectionId, styles, width, height, aspect, compatibility, version: motion.templateVersion },
+    item: { id, name, kind, collectionId, styles, width, height, aspect, compatibility, version: motion.templateVersion, description, ...(editable ? { editable } : {}) }, ...(guide ? { text: guide } : {}),
     digest, duration: motion.duration, controls: graphicControls(motion), parameters: motion.parameters,
     dependencies: motion.package?.files.map(({ path, hash, bytes }) => ({ path, hash, bytes })) ?? [],
     fit: "Native aspect ratio. Set fitToCanvas:true for a different ratio to contain the graphic without cropping.",

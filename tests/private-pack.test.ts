@@ -1,6 +1,6 @@
 import { authorPack } from "../packages/motion/author-style";
 import { encodeCommunityArchive, installCommunity } from "../packages/motion/community";
-import { grantInstructionDestination } from "../packages/motion/instruction-save";
+import { grantInstructionDestination } from "../packages/motion/write-folder";
 import test from "node:test";
 import assert from "node:assert/strict";
 import os from "node:os";
@@ -316,6 +316,7 @@ test("private walkthrough draft, second recording, selective update and offline 
   const next = {...recipe,previousStyleId:published.id,workflow:"Prefer a wide view."};
   const changed = await create(next,(await create(next)).review);
   assert.equal(changed.version,"1.0.1");
+  assert.equal(changed.id,published.id,"a style keeps one id for life");
   assert.deepEqual(store.snapshot(),original);
   const originalKit=await readLibraryStyle(workspace,published.id);
   assert.equal(originalKit.pack!.members.length,3);
@@ -338,7 +339,7 @@ test("private walkthrough draft, second recording, selective update and offline 
   const copy=await transfer(published.id);
   const connected=await listLibrary(workspace,{styleId:copy.pack!.entry.split(":").slice(0,2).join(":")+":look"});
   assert(connected.items.some(i=>i.tags.includes("transition")));
-  assert.equal((await packInstruction(store.directory,copy,copy.pack!.entry)).text,recipe.workflow);
+  assert.equal((await packInstruction(store.directory,copy,copy.pack!.entry)).text,next.workflow);
   const imported=await transfer(saved.id);
   const sceneId=imported.pack!.members.find(m=>m.kind==="scene")!.id;
   assert.equal((await readPrivatePack(workspace,sceneId)).info.digest,saved.digest);

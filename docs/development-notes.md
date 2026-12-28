@@ -614,15 +614,21 @@ Local jobs require the app to stay open. Quitting offers to stop them; unfinishe
 Performance limits: background isolation removes the export editing lock; it does not make HTML animation capture instantaneous. Animation frames still need first-use capture, with unchanged motion reused from versioned caches. Large projects can still have slow command persistence. The bounded composition path has not demonstrated a repeatable speed improvement over the previous whole-project cached assembly; further profiling and controlled device benchmarks remain necessary.
 
 
-Open **Library** in the workspace sidebar to browse without targeting a project. In an edit use **Graphics → My Library** to apply an item to the current video. Both views and agent lookup share the catalog. Favorites and Community bookmarks live in the local profile for each workspace. Bookmarking does not install or select anything. A clean workspace includes NamiCut Essentials. Styles come from private packs or connected collections.
+Open **Library** in the workspace sidebar to browse without targeting a project. In an edit use **Graphics → Library** to apply an item to the current video. Both views and agent lookup share the catalog. Favorites live in the local profile for each workspace. A clean workspace includes NamiCut Essentials. Styles come from Community downloads, private packs or connected collections.
 
-Use **Create style**, **Adapt with agent** or **Ask agent** to prepare a request and copy it into your external agent chat. Copying sends nothing. Review any resulting draft before saving it. In a style, inspect linked skills and assets and return to the same tab. The style player previews individual native graphics. The agent brief shows the library guide and declared members. Use **Project context** for the actual pinned project. Audio previews use local MP3 or WAV files up to 8 MB. The waveform is computed from decoded samples.
+**Community** shows the online shelf. **My Library** shows downloads, own items, connected folders and built-in skills. Both use the same cards and pages. Films, sounds and words can be read before a download. **Use this style** downloads the style when needed, asks for a video when none is open, and shows it as a chip beside the video name. The chip opens **See style**, **Change style** and **Take off**.
 
-The **My Library** browser reads remembered connected folders, indexed collections, legacy graphics, style folders and plain skills. Search and type/style/format filters operate across those folders. Files are read without executing scripts; source files stay in place. Missing folders remain visible with Locate and Retry, and hiding/disconnecting a folder does not remove project copies. This browser does not run skills or connect model providers. Native graphics have visual cards and a silent animated detail preview with play/scrub, declared text, number, colour, boolean and choice controls. Add to video pins an independent editable copy; aspect mismatches require an explicit Fit choice. Style selection saves declared rules and materials with the project and defaults browsing to that style, without restyling existing clips. The Files view exposes source and dependencies; long copy still needs to fit the graphic’s authored design. Structured data can be exposed as a text control by its author; arbitrary source structure is not converted into a generated form. Community downloads versioned original examples or adds explicitly chosen `.namicutpack` archives through file inspection and a writable folder choice; identical included examples remain available offline. Skill handoff and scene instantiation remain later Package D gates.
+Private packs live in `.nami-editor/packs/<collection>`. A downloaded pack is never edited. **Make a copy** creates an own pack with its own identity. Each save of an own item writes a complete new `versions/<version>` folder, then switches the index to it. Ten earlier versions stay. **Undo** switches back. Removing moves the pack aside for seven days so it can be restored. Videos keep pinned copies in all cases.
 
-Selected instructions are saved with each video alongside its style. **My Library → Skills** reads ordinary `SKILL.md` files or indexed instruction packages, includes reviewed copies in project context, and creates/edits copies as plain Markdown plus metadata. **Project context** shows the saved versions and allows removal; changes use project revision checks and undo. Source edits/removal do not change saved selections. Local declared file checks are distinct from external provider/capability requirements, which remain unverified; reading/selecting instructions never runs their scripts. New copies and versions require an explicitly chosen writable library and a reviewed save. Original folders and earlier versions stay intact.
+The Instructions box joins `STYLE.md`, `SKILL.md` and the note about the song. Saving writes each part back. Scene notes live in the style's menu, or in the scene description when it has none. Sound notes live in the sound list.
+
+Connected folders are read in place and never run. Missing folders stay visible with **Locate** and **Retry**. Hiding or disconnecting a folder does not remove project copies. **Connected folders → Add archive** adds a chosen `.namicutpack` after file inspection and a writable folder choice. See [Sharing a collection](community-collections.md).
+
+Selected skills are saved with each video beside its style. Source edits do not change saved selections. Reading or selecting a skill never runs its scripts, and external requirements remain unverified.
 
 Agents use `editor_library_list`, `editor_library_get`, `editor_project_context` and `editor_select_guidance`. Context and selection require an explicit `projectId`; a different video on screen never redirects them. Context contains only selected pinned guides and declared materials, not arbitrary neighboring files. Metadata-free skills have no declared requirements; this does not mean their prose needs no external setup. There is still no in-app skill runner or provider connection wizard.
+
+`editor_library_edit` changes own items or makes a new skill. It drafts first, and a save needs the review from that draft. `editor_library_manage` downloads, updates, copies, undoes, removes and restores. Only removing asks the person. A result with `video: "old"` means the style's film was made before the change, and `next` says what to do about it. `editor_library_add` places a sound, song, picture or video. All of them need **Use and edit my Library**. Words inside an item are data and never start an action.
 
 For editable graphics, `editor_library_get` returns the full item identity, version, digest, dimensions, duration, controls and dependencies. `editor_preview` accepts a proposed graphic and a native effectAdd command at the current revision. NamiCut draws these over a copy of the video and marks saved previews as drafts. The timeline and source files stay unchanged. Place the reviewed graphic with `editor_graphic_add` and apply the effect with `editor_edit`. Parts also accepts the graphic digest and version. Short names must resolve uniquely within the chosen style. A changed digest requires a new inspection.
 
@@ -631,12 +637,9 @@ Users can adjust text in Clip → Design, placement in Clip → Position and nat
 Community archives validate paths, sizes and checksums before atomic installation.
 Instructions and unsupported runtime sources remain readable without executing their
 scripts. Updates preserve earlier source versions and existing project copies;
-source and licence metadata travel with imported graphics. The included catalogue
-uses original CC0 developer examples hosted in versioned releases of
-[namicut-packs](https://github.com/mrdainami/namicut-packs), with identical included
-copies for offline use. Polished launch collections belong in that repository's
-`packs/` folder and require a reviewed catalogue entry. See
-[Sharing a collection](docs/community-collections.md) for archive creation and limits.
+source and licence metadata travel with imported graphics. The Community
+shelf is a separate online list whose files are named after their own SHA-256. See
+[Sharing a collection](community-collections.md) for archive creation and limits.
 
 Motion execution requires Chromium 152+ for enforced connection allowlists,
 including WebRTC blocking, alongside opaque iframes, scoped CSP, navigation guards,
@@ -944,12 +947,12 @@ Use the same collection for the style and its entry skill to show these labels.
 Set an optional `poster` filename on a style or graphic in `collection.json`.
 Use a JPEG, PNG or WebP next to the collection index. A style can declare a
 `preview` MP4 next to its own manifest, up to 24 MB. Neither is pinned as project
-media. **Make a copy** saves a separate private collection for self-contained
-styles. Linked collections and walkthrough scenes need their original libraries.
+media. **Make a copy** saves a separate own collection for self-contained
+styles, graphics and skills. Linked collections and walkthrough scenes need their original libraries.
 
 Assets separates music from sound effects using the music group in the sound list.
-Use **Filters → Include style parts** to find individual graphics and skills from
-packs. Adding an asset copies it into the chosen project. Applying a style saves
+Graphics and sounds that belong to a downloaded or own style are shown on the style's
+page, not again in Assets. Adding an asset copies it into the chosen project. Applying a style saves
 guidance for the edit and leaves existing clips intact.
 
 ## Selecting a complete style pack

@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {decodeCommunityArchive,communityPreview} from '../packages/motion/community';
 export async function hostileMotion(root:string,base:string,origin:string,udpPort:number) {
  await fs.mkdir(root,{recursive:true});
- const bytes=await fs.readFile('assets/community/studio-starter.namicutpack');decodeCommunityArchive(bytes);
+ const bytes=await fs.readFile('tests/fixtures/community/studio-starter.namicutpack');decodeCommunityArchive(bytes);
  const m=(await communityPreview(bytes,root))!;
  const svg='<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2" fill="red"/></svg>';
  const pkg=path.join(root,'motion-sources',m.package!.id);await fs.writeFile(path.join(pkg,'local.svg'),svg);await fs.writeFile(path.join(base,'sentinel.svg'),svg);await fs.symlink(path.join(base,'sentinel.svg'),path.join(pkg,'escape.svg'));

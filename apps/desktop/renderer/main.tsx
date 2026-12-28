@@ -50,7 +50,9 @@ import {
 } from "../../../packages/project-core/layouts";
 import { layoutStateAt, snapBubble, glideStarts, bubbleSpots, kindLabel, isPortrait } from "../../../packages/project-core/layout-kinds";
 import { SettingsDialog, UpdateDot, type SettingsTab } from "./settings-ui";
-import { LibraryBrowser } from "./library-browser";
+import { LibraryBrowser, type LibraryOpen } from "./library-browser";
+import { StyleChip, StyleNext, undoStyle } from "./library-use";
+import { Toast, toast } from "./toast";
 import { TimelineMenu } from "./timeline-menu";
 import { seamNear, type Seam } from "../../../packages/project-core/seams";
 import { footageAt, mainFootageTrack } from "../../../packages/project-core/pinned";
@@ -416,9 +418,9 @@ function App() {
     if (tab !== "agents") setInviteProject(undefined);
     setSettingsTab(tab);
   };
-  const [showLibrary, setShowLibrary] = useState<null | {
-    key?: string; ids?: string[]; context?: boolean; projectId?: string | null;
-  }>(null);
+  const [showLibrary, setShowLibrary] = useState<null | (LibraryOpen & { projectId?: string | null })>(null);
+  /** The video a style was just put on: it gets the next step until the user closes it. */
+  const [styleNext, setStyleNext] = useState("");
   const [replaceFor, setReplaceFor] = useState<string | null>(null);
   const [sceneChoice, setSceneChoice] = useState<{ id: string; name: string; plan: SceneLengthPlan } | null>(null);
   const [sharing,setSharing] = useState<{id:string;name:string}>();
@@ -508,6 +510,22 @@ function App() {
     const project = v.project;
     showTab(tabMemory.current.get(project.id) ?? (project.clips.length ? "edit" : "page"), project.id);
     setHome(false);
+  }
+  /** Something from the Library is on a video now. */
+  function libraryUsed(v: State, kind: string, name: string, before?: Project) {
+    setShowLibrary(null);
+    if (!v.project) return;
+    if (home) enterProject(v);
+    if (kind === "style") {
+      setStyleNext(v.project.id);
+      const old = before?.library?.style, after = v.project;
+      if (old && (old.ref.itemId !== after.library?.style?.ref.itemId || old.ref.collectionId !== after.library.style.ref.collectionId)) toast(`${old.name} was taken off`, () => void undoStyle(send, after));
+    } else if (kind === "instruction") toast(`${name} is on this video`);
+    else {
+      const added = v.project.clips.find((c) => !before?.clips.some((o) => o.id === c.id));
+      if (added) { showTab("edit", v.project.id); setSelected(added.id); setRight("properties"); }
+      toast(`${name} added`);
+    }
   }
   function openRecord(target = "") {
     recordMaterialRef.current = null;
@@ -2138,10 +2156,13 @@ function App() {
       {beside?.ask && <BesideAsk beside={beside} send={send} />}
       {besideNotice && !settingsTab && <BesideNotice notice={besideNotice} send={send} onClose={() => setBesideNotice(null)} />}
       {takeoverNotice && <TakeoverNotice notice={takeoverNotice} send={send} onClose={() => setTakeoverNotice(null)} />}
-      {showLibrary && <LiveTime clock={clock}>{time => <LibraryBrowser projects={projects} workspace={state.workspace} key={showLibrary.key || state.workspace}
-        initialStyles={showLibrary.ids} initialContext={showLibrary.context}
+      {showLibrary && <LiveTime clock={clock}>{time => <LibraryBrowser projects={projects} workspace={state.workspace} key={showLibrary.key || state.workspace} start={showLibrary}
         connectAgent={!state.mcpEnabled ? ()=>{setShowLibrary(null);openSettings("agents");} : undefined}
-        project={home || (showLibrary.key && showLibrary.projectId !== state.project?.id) ? null : state.project} start={time} trackId={overlayTrack} onAdded={value=>{accept(value);if(home)enterProject(value);else if(value.project.clips.length){setSelected(value.project.clips.at(-1).id);setRight("properties");}setShowLibrary(null);}} onClose={()=>setShowLibrary(null)} onState={value=>{accept(value);}} />}</LiveTime>}
+        project={home || (showLibrary.key && showLibrary.projectId !== state.project?.id) ? null : state.project} time={time} trackId={overlayTrack}
+        onUsed={libraryUsed} onClose={()=>setShowLibrary(null)} onState={accept} />}</LiveTime>}
+      {!home && p && styleNext === p.id && !showLibrary && !settingsTab && !record && !state.capturing &&
+        <StyleNext key={"next-" + p.id} project={p} agentOn={state.mcpEnabled} busy={busy} send={send} onRecord={() => openRecord()} onConnect={() => openSettings("agents")} done={() => setStyleNext("")} />}
+      <Toast />
       {loaded && !state.workspace && <WorkspaceStep send={send} />}
       {settingsTab && (
         <SettingsDialog
@@ -2182,6 +2203,11 @@ function App() {
               project={{ id: p.id, name: p.name, stage: projects.find((row) => row.id === p.id)?.stage, blocked: projects.find((row) => row.id === p.id)?.blocked }}
               onRename={(name) => void send("projectAction", { type: "rename", id: p.id, name })}
               onTrash={() => setTrashing({ id: p.id, name: p.name, revision: p.revision, workspace: state.workspace })} />
+          )}
+          {!home && p?.library?.style && projectTab !== "publish" && (
+            <StyleChip key={"style-" + p.id} project={p} busy={busy} send={send}
+              onOpen={(id) => { setPlaying(false); setShowLibrary(id ? { ids: [id] } : { pinned: true }); }}
+              onChange={() => { setPlaying(false); setShowLibrary({ side: "community" }); }} />
           )}
         </div>
         <div className="tb-center">
@@ -2341,9 +2367,8 @@ function App() {
             <PostsPage key={state.workspace} busy={busy} shown={postShown} setShown={setPostShown}
               edit={async (id) => { const v = await send("open", { id }); if (v?.project) { enterProject(v); showTab("publish", v.project.id); } }} />
           )}
-          {home && libraryPage && <LibraryBrowser embedded projects={projects} suspended={!!showLibrary} connectAgent={!state.mcpEnabled ? ()=>openSettings("agents") : undefined} key={state.workspace} project={null} start={0} trackId={overlayTrack}
-            workspace={state.workspace} onClose={()=>setHomeView("projects")} onAdded={enterProject}
-            onState={value=>{accept(value);}} />}
+          {home && libraryPage && <LibraryBrowser embedded projects={projects} suspended={!!showLibrary} connectAgent={!state.mcpEnabled ? ()=>openSettings("agents") : undefined} key={state.workspace} project={null} time={0} trackId={overlayTrack}
+            workspace={state.workspace} onClose={()=>setHomeView("projects")} onUsed={libraryUsed} onState={accept} />}
           {home && !postsPage && !libraryPage && (
             <WorkspaceHome
               key={state.workspace}
@@ -2957,15 +2982,8 @@ function App() {
               )}
               {right === "motion" && (
                 <Panel title="Graphics" className="graphics-panel">
-                  {p?.library?.style && <button className="graphics-project-style"
-                    title={p.library.style.name + " · View project style"}
-                    onClick={()=>{setPlaying(false);setShowLibrary({context:true});}}>
-                    <span className="graphics-style-icon"><Icon name="layers" size={18}/></span>
-                    <span className="graphics-style-label">Project style<strong>{p.library.style.name}</strong></span>
-                    <Icon name="chevron" size={16}/>
-                  </button>}
                   <div className="library-connect graphics-library-row">
-                    <button className="graphics-library-button" disabled={!state.workspace || busy} onClick={()=>{setPlaying(false);setShowLibrary({});}}><Icon name="folder" size={16}/>My Library</button>
+                    <button className="graphics-library-button" disabled={!state.workspace || busy} onClick={()=>{setPlaying(false);setShowLibrary({});}}><Icon name="folder" size={16}/>Library</button>
                     <button className="graphics-import-button" aria-label="Import component" title="Import component" disabled={!p || busy} onClick={()=>send("motionFile",{start:now(),trackId:overlayTrack})}><Icon name="plus" size={18}/></button>
                   </div>
                   <FieldRow label="Add to" className="overlay-choice">

@@ -46,7 +46,7 @@ node scripts/pack-collection.mjs /path/to/my-method /path/to/files.json /path/to
 `collection.json` is always included. The tool refuses output overwrites and files
 outside the chosen folder. It does not recursively collect neighboring files.
 
-Open **Graphics → My Library → Community → Add archive** to inspect it. Review the
+Open **Library → My Library → Connected folders → Add archive** to inspect it. Review the
 files and requirements, choose a writable library folder, then add it. Existing
 versions are immutable; an update changes the collection index after validation.
 Projects retain their existing graphic and instruction copies.
@@ -58,26 +58,37 @@ The `.namicutpack` format is gzip-compressed UTF-8 JSON:
 hash mismatches and unknown envelope/file fields are rejected. ZIP, tar, Git and
 package-manager installation are not supported.
 
-The app's static catalogue points to original CC0 developer examples in
-[namicut-packs](https://github.com/mrdainami/namicut-packs). Versioned GitHub Releases
-hold the `.namicutpack` downloads; the app verifies their pinned SHA-256 hashes.
-Only GitHub release redirects to its release-asset host are followed. Included
-copies provide previews and offline first use when the network is unavailable;
-HTTP, checksum and validation failures remain visible.
+## The Community shelf
 
-Starter styles and assets are not part of the app download. They appear in the Library with a
-cover, a size and a **Download** button, and are saved in the workspace's private packs.
-`node scripts/build-starters.mjs <packs> <output> https://base-url/` checks the six parts of each
-style, then writes the archives, covers and `catalogue.json`. It uploads nothing. Without a base URL
-the catalogue points at its own folder, and a development build can show it with
-`NAMI_LIBRARY_CATALOGUE=<output>/catalogue.json`. Packaged apps ignore that setting.
-See [Make your own style](make-your-own-style.md).
+**Library → Community** shows one online list. People see the film, pictures, sounds and
+songs before they download anything. A downloaded item goes into the workspace's private
+packs and appears in **My Library**. Projects keep their own copy.
 
-The public repository separates `examples/` from `packs/` for future polished
-launch collections. Adding a pack folder does not automatically list it in the
-app: its catalogue metadata and pinned artifact must also be reviewed and added.
-Creator-owned packs may live in separate repositories. Public sharing is explicit;
-connecting a personal folder never publishes it.
+The shelf is a plain folder of files on a web host:
+
+- `catalogue.json` (`namicut.shelf/1`) lists the items, their version and their files.
+- `files/<sha256>.<extension>` holds every picture, film, sound and pack. A file is named
+  after its own SHA-256, so the app can prove what it received. Published files never change.
+
+The app refuses redirects, sends no credentials, and checks size and SHA-256 before it uses a
+file. An unreadable list entry is skipped; the rest still shows. An entry can name the lowest
+app version it needs in `app`, and older apps hide it.
+
+Build a shelf from a folder of packs:
+
+```sh
+node scripts/build-shelf.mjs /path/to/packs /path/to/output [/path/to/current/catalogue.json]
+```
+
+Styles stay whole; graphics, sounds, songs and skills become one item each. The script checks the
+six parts of each style. It adds a small silent film for each scene, graphic and transition, and the
+words and notes people read before they download. Films are kept, so a second run only makes what
+changed. To share a style made in the app, use its newest `versions/<version>` folder. With the current list it stops when an item
+changed without a higher version. It uploads nothing. Upload new files first and `catalogue.json`
+last, so nobody sees an item whose files are missing.
+
+A development build can read a practice shelf with `NAMI_LIBRARY_SHELF=<address>`. Packaged apps
+ignore that setting. See [Make your own style](make-your-own-style.md).
 
 Graphics run in opaque sandboxed frames without a native bridge. CSP scopes assets
 to their pinned pack. Chromium's Connection-Allowlist and navigation/request guards
@@ -87,6 +98,4 @@ separate from graphic execution. Native renderers still depend on the browser's
 sandbox; these controls do not claim protection against an unknown browser exploit.
 
 Run `npm run test:community` after `npm run build` for real Electron/Chromium hostile
-fixtures and HTTPS transport checks, in addition to the normal test suite. The HTTPS
-test uses the system OpenSSL to generate an ephemeral local certificate; no private
-key is checked in or retained.
+fixtures, in addition to the normal test suite.

@@ -1125,6 +1125,7 @@ export class ProjectStore {
           // What the card shows when it has no picture yet.
           kind: (p.takes.length ? "record" : p.assets.length ? "import" : "page") as "record" | "import" | "page",
           exportCount: delivery.exports.length,
+          hasFilm: delivery.exports.some((r) => !r.kind || r.kind === "video"),
           hasFinal: !!delivery.finalExportId,
           id,
           name: p.name,

@@ -20,7 +20,7 @@ export const methodRoles = {
   agentTranscription: "full", processAudio: "full", reference: "full", quality: "full", visualCheck: "full",
   create: "workspace", import: "full", materialsImport: "full", transcriptImport: "full", replaceMedia: "full",
   showStyles: "library", privatePack: "library", libraryGraphicAdd: "library", graphicMatches: "full",
-  libraryList: "library", libraryItem: "library", projectContext: "full", selectGuidance: "library", stylePrefs: "library",
+  libraryList: "library", libraryItem: "library", libraryEdit: "library", libraryManage: "library", libraryAddMedia: "library", projectContext: "full", selectGuidance: "library", stylePrefs: "library",
   reviewPacket: "full", reviewImage: "full", reviewResult: "full", reviewReport: "full",
   sourceFrames: "full", sourceSearch: "full", firstCut: "full", pageWrite: "full",
   motion: "full", motionProject: "full", motionSource: "full", motionRefresh: "full", cutout: "full",

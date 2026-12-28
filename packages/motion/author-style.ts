@@ -1,23 +1,29 @@
-import { moveFile } from "../project-core/files";
-import { checkOperation } from "../project-core/operation-scope";
 import { promises as fs } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { confined, type ProjectStore } from "../project-core/store";
-import { privatePackDirectory } from "./catalogue";
-import { archiveLimits, encodeCommunityArchive } from "./community";
+import { binary, confined, run, type ProjectStore } from "../project-core/store";
+import { readDelivery, resolveExportPath } from "../project-core/delivery";
+import { privatePackDirectory, resolveLibraryItem } from "./catalogue";
+import { approvedFile, assetRoots } from "../project-core/asset-roots";
 import { graphicSettings } from "../project-core/graphic-matches";
 import type { Motion } from "../project-core";
-import { readLibraryStyle } from "./library-items";
-import { loadSourcePackage, validateVariables } from "./source-package";
-import { saveGraphic, type GraphicManifest } from "./portable-graphic";
+import { loadSourcePackage, validateVariables, type Variable } from "./source-package";
+import { saveGraphic } from "./portable-graphic";
 import { draftPack, prose } from "./private-pack";
+import { editItem, itemDigest, portable, type Changes, type ReadyScene, type ReadySound } from "./own-items";
 
 type Choice = { clipId: string; name: string; when: string; kind: "graphic" | "scene" | "transition" };
-type Kit = { name: string; purpose?: string; look: string; workflow: string; components: Choice[];
-  sounds?: { assetId: string; name: string; when: string }[]; previousStyleId?: string };
+type Sound = { assetId?: string; libraryId?: string; name: string; when: string; music?: boolean };
+/** An export of the open video, the newest export of any video, or a file. */
+export type Film = { exportId: string } | { projectId: string } | { path: string };
+type Extras = { needs?: string[]; category?: string; sample?: Film; cover?: { sceneId: string } | { at: number } };
+type Kit = Extras & { name: string; purpose?: string; look: string; workflow: string; components: Choice[]; sounds?: Sound[]; previousStyleId?: string };
+/** What an agent asks for. Clips, sounds and films are named here and read from the open video. */
+export type RequestedChanges = Omit<Changes, "addScenes" | "addSounds" | "sample" | "cover"> & Extras & { addScenes?: Choice[]; addSounds?: Sound[] };
 
 const hash = (v: Buffer | string) => createHash("sha256").update(v).digest("hex");
+const SAMPLE = 24_000_000;
 
 // An inline clip has no dependency root. Give the loader only the source itself,
 // never the project directory or neighbouring drafts.
@@ -54,7 +60,135 @@ function sourceDesign(motion: Motion, projectImages: Set<string>) {
   return {...motion, package:{...pkg, files}};
 }
 
-type Design = GraphicManifest & { tags: [Choice["kind"]]; description: string };
+/** Turn placed graphics into reusable scenes. Footage, remote files and this video's own words stay out. */
+async function readyScenes(store: ProjectStore, choices: Choice[], temp: string): Promise<ReadyScene[]> {
+  const p = store.project, directory = store.directory, names = new Set<string>(), scenes: ReadyScene[] = [];
+  if (!p) throw new Error("Open the video that has these scenes first.");
+  if (!Array.isArray(choices) || !choices.length || choices.length > 99) throw new Error("Choose 1–99 components and up to 50 optional sounds.");
+  const projectImages = new Set(p.assets.filter(a => a.kind === "image").map(a => a.id));
+  for (const c of choices) {
+    const clip = p.clips.find(v => v.id === c?.clipId), motion = p.motions.find(v => v.id === clip?.motionId);
+    if (!motion || !["graphic","scene","transition"].includes(c.kind)) throw new Error("Choose a graphic, scene or transition clip.");
+    if (clip?.bindings?.length || motion.media?.length) throw new Error("Remove footage and media bindings from the reusable graphic.");
+    const name = prose(c.name,100), when = prose(c.when,240);
+    if (names.has(name)) throw new Error("Give each component a unique name.");
+    names.add(name);
+    const prepared = motion.package ? sourceDesign(motion, projectImages) : await prepareInline(motion, temp), pkg = prepared.package!;
+    if (pkg.skipped?.length) throw new Error("Missing graphic dependency: " + pkg.skipped[0]);
+    if (pkg.files.some(f => f.bytes > 64_000_000 || /\.(?:wav|mp3|m4a|aac|ogg|mkv|m4v)$/i.test(f.path)))
+      throw new Error("Keep sounds separate and each graphic file under 64 MB.");
+    const saved = await saveGraphic({motion:prepared,projectRoot:motion.package ? directory : temp,parent:temp,values:"source"}), files = [];
+    for (const f of saved.manifest.files) {
+      const data = await fs.readFile(path.join(saved.directory, f.path));
+      if (/\.(?:html|js|css|json|md|svg)$/i.test(f.path)) {
+        const text = portable(f.path, data.toString());
+        if (/<(?:video|audio)\b|data:(?:video|audio)\//i.test(text)) throw new Error("Remove embedded footage or sound from " + f.path);
+        if (/(?:\b(?:src|href|poster)\s*=\s*|\b(?:url|fetch|import)\(\s*|@import\s+)["']?(?:https?:)?\/\//i.test(text))
+          throw new Error("Replace remote resources with local files in " + f.path);
+      }
+      files.push({ path: f.path, data });
+    }
+    const design = { ...saved.manifest, parameters: { ...saved.manifest.parameters, ...graphicSettings(prepared) } };
+    portable(name, JSON.stringify(design));
+    scenes.push({ name, when, kind: c.kind, design, files });
+  }
+  return scenes;
+}
+
+async function readySounds(store: ProjectStore, sounds: Sound[]): Promise<ReadySound[]> {
+  if (!Array.isArray(sounds) || sounds.length > 50) throw new Error("Choose 1–99 components and up to 50 optional sounds.");
+  const names = new Set<string>(), result: ReadySound[] = [];
+  for (const s of sounds) {
+    const name = prose(s?.name,100), when = prose(s.when,160);
+    if (names.has(name)) throw new Error("Give each sound a unique name.");
+    names.add(name);
+    let file: string, seconds: number;
+    if (s.libraryId !== undefined) {
+      const { item, file: source } = await resolveLibraryItem(store.root, s.libraryId);
+      if (item.kind !== "material" || !/\.(mp3|wav|m4a)$/i.test(source)) throw new Error("Choose a sound from the Library.");
+      file = source; seconds = Number(await run(binary("ffprobe"), ["-v","error","-show_entries","format=duration","-of","csv=p=0",file]));
+    } else {
+      const asset = store.project?.assets.find(a=>a.id===s.assetId);
+      if (!asset || asset.kind!=="audio" || !/\.(mp3|wav|m4a)$/i.test(asset.path)) throw new Error("Choose a project sound (MP3, WAV or M4A under 10 minutes).");
+      file = await store.assetPath(asset.id); seconds = asset.duration / 1e6;
+    }
+    if (!(seconds > 0 && seconds < 600)) throw new Error("Choose a sound under 10 minutes.");
+    if ((await fs.stat(file)).size > 64_000_000) throw new Error("Choose a smaller audio file.");
+    result.push({ name, when, seconds, extension: path.extname(file).toLowerCase(), data: await fs.readFile(file), ...(s.music === true ? { music: true } : {}) });
+  }
+  return result;
+}
+
+const newestFilm = async (directory: string) => (await readDelivery(directory)).exports.filter(r => !r.kind || r.kind === "video").sort((a, b) => a.createdAt < b.createdAt ? 1 : -1)[0]?.id;
+/** Agents name an export of the open video or a file they may read. A person picks one of their videos or any file. */
+async function filmFile(store: ProjectStore, film: Film, agent: boolean) {
+  if ("path" in film) return agent ? approvedFile(await assetRoots(store.root), film.path) : film.path;
+  if ("exportId" in film) {
+    if (!store.project) throw new Error("Open the video with this export first.");
+    const record = (await readDelivery(store.directory)).exports.find(r => r.id === film.exportId);
+    if (!record || (record.kind && record.kind !== "video")) throw new Error("Choose a finished video export of the open video.");
+    return resolveExportPath(store.directory, film.exportId);
+  }
+  if (agent) throw new Error("Give an exportId of the open video, or a path.");
+  const directory = await store.directoryFor(film.projectId), id = await newestFilm(directory);
+  if (!id) throw new Error("This video has no export yet. Export it first.");
+  return resolveExportPath(directory, id);
+}
+async function probe(file: string) {
+  const { streams = [], format } = JSON.parse(await run(binary("ffprobe"), ["-v","error","-show_entries","stream=codec_type,codec_name,pix_fmt:stream_disposition=attached_pic:format=duration","-of","json",file]).catch(() => "{}"));
+  const picture = streams.find((s: any) => s.codec_type === "video" && !s.disposition?.attached_pic), seconds = Number(format?.duration);
+  if (!picture || !(seconds > 0)) throw new Error("Choose a video file.");
+  return { seconds, picture, sound: streams.find((s: any) => s.codec_type === "audio") };
+}
+/** The film as the Library keeps it: an mp4 that plays everywhere, under 24 MB. */
+async function readySample(file: string, temp: string) {
+  const { seconds, picture, sound } = await probe(file);
+  if (/\.mp4$/i.test(file) && picture.codec_name === "h264" && picture.pix_fmt === "yuv420p" && (!sound || sound.codec_name === "aac") && (await fs.stat(file)).size <= SAMPLE) return { file, data: await fs.readFile(file) };
+  const out = path.join(temp, "sample.mp4"), rate = Math.floor(Math.min(3_000_000, SAMPLE * 0.88 * 8 / Math.max(1, seconds) - 128_000)), long = "This video is too long. Choose one under 7 minutes.";
+  if (rate < 250_000) throw new Error(long);
+  await run(binary("ffmpeg"), ["-v","error","-nostdin","-y","-i",file,"-map","0:V:0","-map","0:a:0?","-vf","scale=w=1280:h=1280:force_original_aspect_ratio=decrease:force_divisible_by=2",
+    "-c:v","libx264","-preset","veryfast","-b:v",String(rate),"-maxrate",String(rate),"-bufsize",String(rate),"-pix_fmt","yuv420p","-c:a","aac","-b:a","128k","-ac","2","-movflags","+faststart",out]);
+  const data = await fs.readFile(out);
+  if (data.length > SAMPLE) throw new Error(long);
+  return { file: out, data };
+}
+/** One picture of a film. Without a time, a clear moment near the start. */
+async function frameAt(file: string, seconds: number | undefined, temp: string, width = 1280) {
+  if (seconds !== undefined && (!Number.isFinite(seconds) || seconds < 0)) throw new Error("Give the cover time in seconds from the start of the sample.");
+  const out = path.join(temp, "cover.jpg"), size = `scale=w=${width}:h=${width}:force_original_aspect_ratio=decrease`;
+  await run(binary("ffmpeg"), ["-v","error","-nostdin","-y","-ss",(seconds ?? (await probe(file)).seconds * 0.2).toFixed(3),"-i",file,"-frames:v","1","-vf",seconds === undefined ? "thumbnail=60," + size : size,"-q:v","3",out]);
+  const data = await fs.readFile(out).catch(() => { throw new Error("The sample is shorter than that. Choose an earlier time."); });
+  return { data, extension: ".jpg" };
+}
+/** What the chooser shows for a file from the computer. */
+export const filmPicture = (file: string) => inTemp(async temp => "data:image/jpeg;base64," + (await frameAt(file, undefined, temp, 480)).data.toString("base64"));
+
+const FIELDS = ["name","description","category","needs","text","look","workflow","mix","scenes","sounds","addScenes","addSounds","menu","kit","sample","cover"];
+/** Read what a change needs from the open video. Nothing is written to it. */
+export async function readyChanges(store: ProjectStore, r: RequestedChanges, itemId: string | undefined, temp: string, agent = true): Promise<Changes> {
+  if (!r || typeof r !== "object" || Array.isArray(r) || Object.keys(r).some(k => !FIELDS.includes(k))) throw new Error("Use only these changes: " + FIELDS.join(", ") + ".");
+  const { addScenes, addSounds, sample, cover, ...words } = r, ready: Changes = { ...words };
+  if (addScenes) ready.addScenes = await readyScenes(store, addScenes, temp);
+  if (addSounds) ready.addSounds = await readySounds(store, addSounds);
+  const film = sample && await readySample(await filmFile(store, sample, agent), temp);
+  if (film) ready.sample = film.data;
+  if (cover && "sceneId" in cover) ready.cover = { sceneId: cover.sceneId };
+  else if (!cover && film) ready.cover = await frameAt(film.file, undefined, temp);
+  else if (cover) {
+    let file = film?.file;
+    if (!file && itemId) {
+      const { item, root } = await resolveLibraryItem(store.root, itemId);
+      if (item.previewPath) file = await confined(root.path, path.join(root.path, item.previewPath));
+    }
+    if (!file) throw new Error("Add a sample first, or use a scene as the cover.");
+    ready.cover = await frameAt(file, cover.at, temp);
+  }
+  return ready;
+}
+export async function inTemp<T>(work: (temp: string) => Promise<T>) {
+  const temp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "namicut-style-")));
+  try { return await work(temp); } finally { await fs.rm(temp, { recursive: true, force: true }); }
+}
 
 // The walkthrough path also binds cues. A free-form style offers choices to
 // the editor instead. Both paths publish ordinary local collections.
@@ -62,163 +196,45 @@ export async function authorPack(store: ProjectStore, request: Parameters<typeof
   if (!request.spec || typeof request.spec !== "object" || !("components" in request.spec))
     return draftPack(store, request as Parameters<typeof draftPack>[1], save);
   const spec = request.spec;
-  if (request.sceneId || Object.keys(spec).some(k => !["components","name","purpose","look","workflow","sounds","previousStyleId"].includes(k)))
+  if (request.sceneId || Object.keys(spec).some(k => !["components","name","purpose","look","workflow","sounds","previousStyleId","needs","category","sample","cover"].includes(k)))
     throw new Error("Use components for a style or sceneId and rules for a walkthrough. Keep the two requests separate.");
-  const p = store.project, workspace = store.root, directory = store.directory;
+  const p = store.project, workspace = store.root;
   if (!p) throw new Error("Open the project containing the approved graphics.");
   const current = () => {
     if (store.root !== workspace || store.project?.id !== p.id || store.project.revision !== request.revision)
       throw new Error("Project changed. Review a fresh draft.");
   };
   current();
-  const name = prose(spec.name, 100), look = prose(spec.look), workflow = prose(spec.workflow);
-  const sounds = spec.sounds ?? [];
-  if (!Array.isArray(spec.components) || !spec.components.length || spec.components.length > 99 ||
-      !Array.isArray(sounds) || sounds.length > 50) throw new Error("Choose 1–99 components and up to 50 optional sounds.");
-  const series = "style-" + hash(name.toLowerCase()).slice(0, 20);
-  let previous: Awaited<ReturnType<typeof readLibraryStyle>> | undefined;
-  let generation = 1;
-  if (spec.previousStyleId !== undefined) {
-    previous = await readLibraryStyle(workspace, spec.previousStyleId);
-    const {item} = previous;
-    const n = Number(item.version?.split(".")[2]) + 1;
-    if (item.id !== 'private:' + series + '-v' + n + ':look' || item.kind !== 'style')
-      throw new Error("Choose the previous private version of this style.");
-    if (!previous.pack) throw new Error("The previous style has no reusable members.");
-    generation = n + 1;
+  const id = spec.previousStyleId, name = prose(spec.name, 100), look = prose(spec.look), workflow = prose(spec.workflow);
+  const purpose = spec.purpose === undefined ? undefined : prose(spec.purpose, 220);
+  let key: string | undefined;
+  if (id === undefined) {
+    const packs = await privatePackDirectory(workspace, true), base = "style-" + hash(name.toLowerCase()).slice(0, 20);
+    for (let n = 1; ; n++) {
+      key = n === 1 ? base : `${base}-${n}`;
+      const text = await fs.readFile(path.join(packs, key, "collection.json"), "utf8").catch(() => null);
+      if (text === null && !await fs.lstat(path.join(packs, key)).then(() => true, () => false)) break;
+      if (text && JSON.parse(text).name?.toLowerCase() === name.toLowerCase()) throw new Error("This style already exists. Supply previousStyleId to save its next version.");
+    }
   }
-  const purpose = spec.purpose === undefined ? previous?.item.description || undefined : prose(spec.purpose, 220);
-  async function priorFile(name: string) {
-    const file = previous?.files.find(f => f.path === name);
-    if (!file) throw new Error("Missing previous style file: " + name);
-    const data = await fs.readFile(file.source);
-    if (hash(data) !== file.hash) throw new Error("Previous style changed. Review a fresh draft.");
-    return data;
-  }
-  const id = series + "-v" + generation, version = "1.0." + (generation - 1);
-  const parent = await confined(workspace, path.join(workspace, ".nami-editor"));
-  const temp = await fs.mkdtemp(path.join(parent, ".namicut-draft-"));
-  const folder = path.join(temp, "collection");
-  const files: { path: string; data: Buffer }[] = [];
-  let bytes = 0;
-  function add(file: string, value: unknown) {
-    const data = Buffer.isBuffer(value) ? value : Buffer.from(typeof value === "string" ? value : JSON.stringify(value, null, 2));
-    if ((bytes += data.length) > archiveLimits.decoded || files.length >= archiveLimits.files || data.length > 64_000_000)
-      throw new Error("Style exceeds the portable size limit. Use fewer or smaller files.");
-    if (/\.(?:html|js|css|json|md|svg)$/i.test(file) && /file:\/\/|nami-(?:media|motion):|\/(?:Users|Volumes|home|private)\/|[a-z]:\\\\/i.test(data.toString()))
-      throw new Error("Remove local references from " + file);
-    files.push({ path: file, data });
-  }
-  try {
-    const items = [{id:"look",kind:"style",manifest:"style.json",version},
-      {id:"direction",kind:"instruction",manifest:"instruction.json",version}];
-    const projectImages = new Set(p.assets.filter(a => a.kind === "image").map(a => a.id));
-    const components = new Map<string,{design:Design; directory?:string; prior?:string}>();
-    for (const c of spec.components) {
-      const clip = p.clips.find(v => v.id === c?.clipId);
-      const motion = p.motions.find(v => v.id === clip?.motionId);
-      if (!motion || !["graphic","scene","transition"].includes(c.kind)) throw new Error("Choose a graphic, scene or transition clip.");
-      if (clip?.bindings?.length || motion.media?.length) throw new Error("Remove footage and media bindings from the reusable graphic.");
-      const title = prose(c.name,100), when = prose(c.when,240);
-      if (components.has(title)) throw new Error("Give each component a unique name.");
-      const prepared = motion.package ? sourceDesign(motion, projectImages) : await prepareInline(motion, temp);
-      const pkg = prepared.package!;
-      if (pkg.skipped?.length) throw new Error("Missing graphic dependency: " + pkg.skipped[0]);
-      if (pkg.files.some(f => f.bytes > 64_000_000 || /\.(?:wav|mp3|m4a|aac|ogg|mkv|m4v)$/i.test(f.path)))
-        throw new Error("Keep sounds separate and each graphic file under 64 MB.");
-      const src = await saveGraphic({motion:prepared,projectRoot:motion.package ? directory : temp,parent:temp,values:"source"});
-      const parameters = { ...src.manifest.parameters, ...graphicSettings(prepared) };
-      components.set(title,{directory:src.directory, design:{...src.manifest, name:title, description:when, tags:[c.kind], parameters}});
-    }
-    // Match the reviewed name, never a timeline position. An omitted design can
-    // live exclusively in the prior collection, including all of its artwork.
-    const previousNames = new Set<string>();
-    for (const member of previous?.pack?.members ?? []) {
-      if (member.kind !== "graphic") continue;
-      const file = "pack-items/" + member.path;
-      const design: Design = JSON.parse((await priorFile(file)).toString());
-      if (previousNames.has(design.name)) throw new Error("Ambiguous component name in previous style.");
-      previousNames.add(design.name);
-      if (!components.has(design.name)) components.set(design.name,{design,prior:path.posix.dirname(file)});
-    }
-    if (components.size > 99) throw new Error("A style can contain up to 99 components.");
-    const choices = [];
-    for (const [name,part] of components) {
-      const key: string = "part-" + (choices.length+1);
-      const manifest = {...part.design,id:key,version};
-      let embeddedArt = false;
-      for (const f of manifest.files) {
-        const data = part.directory ? await fs.readFile(path.join(part.directory,f.path)) : await priorFile(part.prior+"/"+f.path);
-        if (/\.(?:html|js|css|json|svg)$/i.test(f.path)) {
-          const text = data.toString();
-          if (/<(?:video|audio)\b|data:(?:video|audio)\//i.test(text)) throw new Error("Remove embedded footage or sound from " + f.path);
-          if (/(?:\b(?:src|href|poster)\s*=\s*|\b(?:url|fetch|import)\(\s*|@import\s+)["']?(?:https?:)?\/\//i.test(text))
-            throw new Error("Replace remote resources with local files in " + f.path);
-          embeddedArt ||= /data:image\/|<svg\b/i.test(text);
-        }
-        add(key+"/"+f.path,data);
-      }
-      add(key+"/graphic.json",manifest);
-      items.push({id:key,kind:"graphic",manifest:key+"/graphic.json",version});
-      const controls = manifest.variables.filter(v=>Object.hasOwn(manifest.parameters,v.id)).map(({id,type,label})=>({id,type,label}));
-      choices.push({id:key,name,kind:manifest.tags[0],when:manifest.description,defaults:manifest.parameters,
-        controls,sourceOnly:!controls.length,embeddedArt,retained:!!part.prior,files:manifest.files.map(f=>f.path)});
-    }
-    const audio: {id:string;path:string;name:string;group:string;seconds:number}[] = [];
-    const soundNames = new Set<string>();
-    for (const [i,s] of sounds.entries()) {
-      const asset = p.assets.find(a=>a.id===s?.assetId);
-      if (!asset || asset.kind!=="audio" || asset.duration <= 0 || asset.duration >= 600_000_000 || !/\.(mp3|wav|m4a)$/i.test(asset.path))
-        throw new Error("Choose a project sound (MP3, WAV or M4A under 10 minutes).");
-      const src = await store.assetPath(asset.id);
-      if ((await fs.stat(src)).size > 64_000_000) throw new Error("Choose a smaller audio file.");
-      const key="sound-"+(i+1), file=key+path.extname(asset.path);
-      add(file,await fs.readFile(src));
-      const name = prose(s.name,100);
-      if (soundNames.has(name)) throw new Error("Give each sound a unique name.");
-      soundNames.add(name);
-      audio.push({id:key,path:file,name,group:prose(s.when,160),seconds:asset.duration/1e6});
-    }
-    const retainedSounds: string[] = [];
-    for (const [i,s] of (previous?.sounds ?? []).entries()) {
-      const old = previous!.parts.sounds.library.files[i];
-      const name = prose(old.name,100);
-      if (soundNames.has(name)) continue;
-      if (!s.seconds || retainedSounds.includes(name)) throw new Error("Check sound names and lengths in the previous style.");
-      const key = "sound-"+(audio.length+1), file = key+path.extname(s.path);
-      add(file,await priorFile(s.path));
-      retainedSounds.push(name);
-      audio.push({id:key,path:file,name,group:prose(old.group,160),seconds:s.seconds});
-    }
-    if (audio.length > 50) throw new Error("A style can contain up to 50 sounds.");
-    add("collection.json",{schema:"namicut.collection/1",id,version,name:name+" · "+version,items});
-    add("style.json",{schema:"namicut.style/1",id:"look",version,name,guide:"STYLE.md",description:purpose,
-      instructions:["direction"],entryInstruction:"direction",graphics:choices.map(c=>c.id),
-      ...(audio.length ? {sounds:"sounds.json",materials:audio.map(a=>({role:"audio",path:a.path}))} : {})});
-    add("STYLE.md",look);
-    if (audio.length) add("sounds.json",{library:{files:audio}});
-    add("instruction.json",{schema:"namicut.instruction/1",id:"direction",version,name:name+" editing",
-      description:"Choose components by purpose and replace the example content.",entry:"SKILL.md"});
-    add("SKILL.md",workflow);
-    if (files.length > 1000) throw new Error("Too many files for a project copy. Choose fewer components.");
-    const digest = hash(encodeCommunityArchive(files));
-    const review = hash(JSON.stringify([p.id,request.revision,digest]));
-    const info = {id:"private:"+id+":look",name,version,purpose,look,workflow,choices,audio,retainedSounds,bytes,digest,review,
-      scope:"Includes source text, embedded artwork and listed files. Review private material and source-only designs before saving. Personal rules stay on their original version. No timeline changes."};
+  return inTemp(async temp => {
+    const { needs, category, sample, cover } = spec;
+    const changes = await readyChanges(store, { name, description: purpose, look, workflow, addScenes: spec.components,
+      ...(spec.sounds?.length ? { addSounds: spec.sounds } : {}), needs, category, sample, cover }, id, temp);
     current();
-    if (!save) return {...info,saved:false};
-    if (review !== request.digest) throw new Error("Draft changed. Show a fresh draft before saving.");
-    for (const f of files) {
-      const target = path.join(folder,f.path);
-      await fs.mkdir(path.dirname(target),{recursive:true});
-      await fs.writeFile(target,f.data,{flag:"wx"});
-    }
-    const target = path.join(await privatePackDirectory(workspace,true),id);
-    if (await fs.lstat(target).then(()=>true,e=>{if(e.code!=="ENOENT")throw e;return false;}))
-      throw new Error("This version already exists. Supply previousStyleId to create the next version.");
-    current();
-    checkOperation();
-    await moveFile(folder,target);
-    return {...info,saved:true};
-  } finally { await fs.rm(temp,{recursive:true,force:true}); }
+    const added = new Set(changes.addScenes!.map(s => s.name)), heard = new Set((changes.addSounds ?? []).map(s => s.name));
+    const { review, ...result } = await editItem(workspace, { id, digest: id && await itemDigest(workspace, id), kind: "style", changes, review: request.digest }, save, { key, describe(read, entries) {
+      const main = read(entries[0].manifest), audio = main.sounds ? read(main.sounds).library.files as { id: string; name: string; group: string; path: string; seconds: number }[] : [];
+      const choices = entries.filter(e => e.kind === "graphic").map(e => {
+        const m = read(e.manifest), controls = (m.variables as Variable[]).filter(v => Object.hasOwn(m.parameters, v.id)).map(({ id, type, label }) => ({ id, type, label }));
+        const art = changes.addScenes!.find(s => s.name === m.name)?.files.some(f => /\.(?:html|js|css|json|svg)$/i.test(f.path) && /data:image\/|<svg\b/i.test(f.data.toString()));
+        return { id: e.id, name: m.name as string, kind: m.tags?.[0] as string, when: m.description as string, defaults: m.parameters, controls,
+          sourceOnly: !controls.length, embeddedArt: !!art, retained: !added.has(m.name), files: m.files.map((f: any) => f.path) as string[] };
+      });
+      return { purpose: main.description as string | undefined, choices, audio, retainedSounds: audio.map(s => s.name).filter(n => !heard.has(n)) };
+    } });
+    if (!save) current();
+    return { ...result, id: result.id!, look, workflow, review, digest: review,
+      scope: "Includes source text, embedded artwork and listed files. Review private material and source-only designs before saving. Personal rules stay on their original version. No timeline changes." };
+  });
 }

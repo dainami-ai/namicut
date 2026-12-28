@@ -81,6 +81,6 @@ export function explainAccess(row: ToolAccess, pin: string | undefined, name: st
   }
   if (!access.library && ((method === "agentPreview" && (args?.graphic || args?.walkthrough)) ||
       (method === "projectContext" && args?.editing !== undefined))) throw new AccessProblem("library");
-  if (!target && !pin && !["discover","guide","open","projects","requestAccess","showStyles","libraryList","libraryItem"].includes(method))
+  if (!target && !pin && !["discover","guide","open","projects","requestAccess","showStyles","libraryList","libraryItem","libraryManage","libraryEdit"].includes(method))
     throw new AccessProblem("select");
 }
