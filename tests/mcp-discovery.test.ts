@@ -13,7 +13,7 @@ import { callEditor } from "../packages/mcp/client";
 import { failure, refusal } from "../packages/mcp/failures";
 import { readPointer } from "../apps/desktop/pointer";
 import { RequestResults } from "../apps/desktop/agent-sessions";
-import { discover, requestIdentity, transcriptRange, validateRequest } from "../apps/desktop/agent-discovery";
+import { discover, normalizeReveal, requestIdentity, transcriptRange, validateRequest } from "../apps/desktop/agent-discovery";
 
 test("all advertised tools have a route, effects, recovery and a schema-valid example", () => {
   const names = TOOLS.map(t => t.name).sort();
@@ -40,12 +40,36 @@ test("all advertised tools have a route, effects, recovery and a schema-valid ex
   assert.throws(() => describeTool("constructor"), { code: "unsupported" });
 });
 
+test("reveals have a strict tab contract, with placement compatibility only at dispatch", () => {
+  assert.deepEqual(describeTool("editor_show").effects, ["show"]);
+  assert.throws(() => describeTool("editor_show_beside"), { code: "unsupported" });
+  assert.doesNotMatch(AGENT_GUIDE, /editor_show_beside|beside:true/);
+  validateRequest("editor_show", {});
+  for (const tab of ["edit", "page", "post"]) validateRequest("editor_show", { projectId: "one", tab });
+  for (const args of [{ tab: "publish" }, { tab: null }, { projectId: "" }, { beside: true }])
+    assert.throws(() => validateRequest("editor_show", args), { code: "invalid_input" });
+  const cached = normalizeReveal("editor_show_beside", { projectId: "one" });
+  assert.deepEqual(cached, { name: "editor_show", args: { projectId: "one" } });
+  assert.throws(() => normalizeReveal("editor_show_beside", { tab: "page" }), { code: "invalid_input" });
+  for (const beside of [true, false]) {
+    const input = { styleIds: ["one"], beside };
+    assert.throws(() => validateRequest("editor_show_styles", input), { code: "invalid_input" });
+    const { name, args } = normalizeReveal("editor_show_styles", input);
+    assert.deepEqual(args, { styleIds: ["one"] });
+    validateRequest(name, args);
+  }
+  for (const input of [{ beside: 1 }, { beside: true, apply: true }]) {
+    const { name, args } = normalizeReveal("editor_show_styles", input);
+    assert.throws(() => validateRequest(name, args), { code: "invalid_input" });
+  }
+});
+
 test("showing styles needs no project, never authorizes edits and takes a bounded shortlist", () => {
   const tool = "editor_show_styles";
   assert.deepEqual(describeTool(tool).effects, ["show"]);
   assert.equal(recordsEdit(TOOL_METHODS[tool],{}),false);
   validateRequest(tool,{});
-  validateRequest(tool,{styleIds:["one","two"],beside:true});
+  validateRequest(tool,{styleIds:["one","two"]});
   for (const args of [{styleIds:["one","one"]}, {styleIds:[""]}, {styleIds:[]},
     {styleIds:Array.from({length:13},(_,i)=>String(i))},{apply:true}, {beside:"yes"}])
     assert.throws(()=>validateRequest(tool,args), {code:"invalid_input"});

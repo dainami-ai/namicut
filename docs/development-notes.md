@@ -340,7 +340,7 @@ and `editor_create` pin a session to a project without changing the user's scree
 tool then targets that project even while the user looks at another one. Project tools accept
 an optional `projectId`; one that differs from the pin is refused instead of silently switching.
 A session that never names a project is pinned once to the project on screen at its first project call.
-`editor_show` changes the screen and is meant only for when the user asks. There is no edit
+`editor_show` opens Page, Edit (default) or Post only on request. The desktop confirms navigation and reports focus separately. It leaves window arrangement to the OS. Older reveal requests open Edit, and the old Library placement flag is ignored. There is no edit
 lock: many agents and the user edit one project at once, and writes still run one at a time per
 project. Every revision bump gets a receipt (`change-touch.ts`): the objects it touched by kind and
 id, the timeline seconds, and a ripple when a cut or insert moved the timeline (items that only

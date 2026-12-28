@@ -365,7 +365,7 @@ async function checkPermissions(call, project) {
     const permit = async (slot, projects, extra = {}) =>
       change("approve", { id: (await read()).approvals.find(r => r.slot === slot).id, role: "full", projects, ...extra });
     await permit(manualSlot, "workspace", { folder: sourceDir, library: true, posting: true });
-    assert.equal((await tools(manual)).length, 70);
+    assert.equal((await tools(manual)).length, 69);
     await permit("cli", "workspace", { library: true, posting: true });
     assert.deepEqual(JSON.parse((await cli("discover")).stdout).tools.sort(), (await tools(manual)).sort());
     for (const name of await tools(manual)) {
@@ -645,7 +645,7 @@ async function checkPermissions(call, project) {
     assert.equal(inspection.length, 10);
     assert.ok(inspection.includes("editor_request_access") && !inspection.includes("editor_handoff_update"));
     await run(manual, "editor_export_status", { jobId: output.jobId }, true);
-    console.log("Editor with all options has 70 matching MCP and CLI schemas, lead + four helpers, split, captions, Page, title, video + audio export, isolated jobs and downgrade cancellation verified");
+    console.log("Editor with all options has 69 matching MCP and CLI schemas, lead + four helpers, split, captions, Page, title, video + audio export, isolated jobs and downgrade cancellation verified");
 
     const folder = path.join(profile, "agent-permissions");
     const records = fs.readdirSync(folder);
@@ -731,7 +731,7 @@ async function checkLegacyUndo(projectId) {
 }
 
 // A client with no preset reuses the same setup across launches, without a model account.
-async function checkManualConnection(call, project) {
+async function checkManualConnection(call, project, evaluate) {
   const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
   const { StdioClientTransport } = require("@modelcontextprotocol/sdk/client/stdio.js");
   const file = path.join(process.env.NAMI_AGENT_HOME, "manual.json");
@@ -777,6 +777,12 @@ async function checkManualConnection(call, project) {
     assert.ok(row.live && row.lastUsed);
     assert.equal((await run("editor_state")).project.id, project.id);
     if (edit) {
+      for (const tab of ["page", "post", "edit"]) {
+        const shown = await run("editor_show", { tab });
+        assert.equal(shown.shownProjectId, project.id);
+        assert.equal(shown.movedAgent, false);
+        assert.equal(await evaluate('document.querySelector(".project-view-tabs .active")?.textContent.toLowerCase()'), tab);
+      }
       await call("pointerSet", { projectId: project.id, clipIds: [project.clips[0].id] });
       assert.equal((await run("editor_pointer")).clips[0].id, project.clips[0].id);
       const pinned = await run("editor_discover");
@@ -881,7 +887,7 @@ async function verifyLibrarySelection(win, call, evaluate, waitFor) {
   }
   title("Original title");
   const projectId = project.id;
-  win.webContents.send("nami:event", { type: "showStyles", workspace, projectId, ids: [root + "old"], key: "legacy" });
+  win.webContents.send("nami:event", { type: "reveal", tab: "library", workspace, displayed: projectId, projectId, ids: [root + "old"], key: "legacy" });
   const button = 'document.querySelector(".library-style-detail button.primary")';
   await waitFor(button);
   assert.equal(await evaluate(button + ".disabled"), false, "An unstyled video must allow the first legacy selection");
@@ -1023,7 +1029,7 @@ async function exercise(win) {
     assert.equal((await call("history", { projectId: project.id, direction: "undo" })).project.clips.length, 1);
     ({ project } = await call("history", { direction: "redo" }));
   }
-  await checkManualConnection(call, project);
+  await checkManualConnection(call, project, evaluate);
   // The scoped rename and undo each advance the project revision.
   if (phase === "reopen") ({ project } = await call("state"));
   assert.equal(project.name, "Portable edit");
@@ -1043,9 +1049,9 @@ async function exercise(win) {
     await waitFor('document.querySelector(".timeline-viewport")?.offsetWidth');
     // Simulate the two navigation events without moving any desktop windows.
     const { workspace } = await call("state");
-    win.webContents.send("nami:event", { type: "showStyles", workspace, projectId: project.id, ids: [], key: "browse" });
+    win.webContents.send("nami:event", { type: "reveal", tab: "library", workspace, displayed: project.id, projectId: project.id, ids: [], key: "browse" });
     await waitFor('document.querySelector(".library-browser")?.offsetWidth');
-    win.webContents.send("nami:event", { type: "showVideo", workspace });
+    win.webContents.send("nami:event", { type: "reveal", tab: "edit", workspace, displayed: project.id, projectId: project.id, key: "return" });
     await waitFor('!document.querySelector(".library-browser") && document.querySelector(".timeline-viewport")?.offsetWidth');
     console.log("Return from Library to the editor verified");
     const current = await call("state");

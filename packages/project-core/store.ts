@@ -1206,6 +1206,13 @@ export class ProjectStore {
     return confined(root, path.join(root, locations[id]));
   }
   /** Shows a session on screen (the plain store only; bound views never move the screen). */
+  /** Display an already loaded project immediately after checking access, without another asynchronous open. */
+  showLoaded(id: string) {
+    const session = this.ws.sessions.get(id);
+    if (!session || this.pinned) throw new Error("That project is not open.");
+    this.show(session);
+  }
+
   private show(session: ProjectSession) {
     if (this.pinned) return;
     this.ws.displayedId = session.id;

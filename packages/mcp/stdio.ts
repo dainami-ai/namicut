@@ -85,7 +85,7 @@ function call(name: string, args: unknown) {
     "x-namicut-version": version,
     "x-namicut-setup": desktop ? "" : process.env.NAMICUT_SETUP_ID || "",
     "x-namicut-client": encodeURIComponent(Array.from(client.replace(/[\uD800-\uDFFF]/gu, "�")).slice(0, 80).join("")),
-    // Lets NamiCut find the app this agent's chat is in (Terminal, the Codex app…) to sit beside it.
+    // Release the session when its connector exits.
     "x-namicut-pid": String(process.pid),
   }, fetch, slot);
 }

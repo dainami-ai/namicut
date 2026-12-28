@@ -25,7 +25,7 @@ export const methodRoles = {
   sourceFrames: "full", sourceSearch: "full", firstCut: "full", pageWrite: "full",
   motion: "full", motionProject: "full", motionSource: "full", motionRefresh: "full", cutout: "full",
   export: "full", exportSubmit: "full", exportJobStatus: "full", exportList: "full", exportCancel: "full", exportRetry: "full",
-  pointer: "full", show: "full", showBeside: "full", takeover: "full",
+  pointer: "full", show: "full", takeover: "full",
   publishRead: "full", publishWrite: "full", publishSend: "posting", publishReviewStatus: "posting",
   postRecord: "posting", posts: "posting", postManage: "posting",
 } as const;

@@ -11,7 +11,20 @@ const validator = new AjvJsonSchemaValidator();
 // requests from older connectors. Leave other legacy dispatchers unchanged.
 const checks = new Map(["editor_discover", "editor_guide", "editor_transcript_range", "editor_first_cut", "editor_frame", "editor_preview", "editor_reference"]
   .map(name => [name, validator.getValidator(describeTool(name).inputSchema)]));
-for (const name of ["editor_show_styles", "editor_library_edit", "editor_library_manage", "editor_library_add"]) checks.set(name, validator.getValidator(describeTool(name).inputSchema));
+for (const name of ["editor_show", "editor_show_styles", "editor_library_edit", "editor_library_manage", "editor_library_add"]) checks.set(name, validator.getValidator(describeTool(name).inputSchema));
+/** Accept cached calls only at dispatch. Discovery and new connectors expose no window controls. */
+export function normalizeReveal(name: string, args: any) {
+  if (name === "editor_show_beside") {
+    if (args && Object.hasOwn(args, "tab")) throw new ToolFailure("invalid_input", "Use editor_show to choose a tab.");
+    name = "editor_show";
+  }
+  if (name === "editor_show_styles" && args && !Array.isArray(args) && typeof args.beside === "boolean") {
+    const { beside, ...options } = args;
+    args = options;
+  }
+  return { name, args };
+}
+
 export function validateRequest(name: string, args: any) {
   const invalid = (message: string) => { throw new ToolFailure("invalid_input", message); };
   if (!args || typeof args !== "object" || Array.isArray(args)) invalid("Send a JSON object.");

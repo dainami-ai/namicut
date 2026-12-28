@@ -10,7 +10,7 @@ import { setAgentLight, useAgentLightOn } from "./agent-light";
 import type { SettingsSubHeader } from "./settings-ui";
 import {
   AgentLogo, ago, roleLabels, stateLine, useConnections,
-  type AgentApp, type AgentRow, type BesideState, type Connection, type Permission, type Send,
+  type AgentApp, type AgentRow, type Connection, type Permission, type Send,
 } from "./agents-ui";
 
 const roleHelp = { viewer: "Inspect timelines, transcripts and previews", editor: "Edit the timeline and work with helpers",
@@ -525,7 +525,7 @@ export function ConnectAgents({
                   <div className="sx-row" key={id}>
                     <div className="sx-session-copy">
                       <b>{row?.label || info.name + " " + (i + 1)}</b>
-                      <span>{row ? [row.host, row.projectName, stateLine(row)].filter(Boolean).join(" · ") : "Connected"}</span>
+                      <span>{row ? [row.projectName, stateLine(row)].filter(Boolean).join(" · ") : "Connected"}</span>
                     </div>
                     <div className="sx-right">
                       <button
@@ -1021,7 +1021,6 @@ export function ConnectAgents({
           </>
         ) : action === "Advanced" ? (
           <>
-            {/Mac/.test(navigator.platform) && <BesideSettings send={send} />}
             <section className="sx-sec">
               <div className="sx-head">
                 <h3>Connection</h3>
@@ -1537,75 +1536,5 @@ export function ConnectAgents({
         </button>
       </section>
     </div>
-  );
-}
-
-/** Agents → Advanced → Side by side (macOS). Nothing here moves windows by itself. */
-function BesideSettings({ send }: { send: Send }) {
-  const [b, setB] = useState<BesideState | null>(null);
-  const refresh = () => send("besideStatus").then((v) => v && setB(v));
-  useEffect(() => {
-    void refresh();
-    window.addEventListener("focus", refresh);
-    return () => window.removeEventListener("focus", refresh);
-  }, []);
-  if (!b) return null;
-  const set = (v: Record<string, unknown>) => send("besideSet", v).then((x) => x && setB(x));
-  return (
-    <section className="sx-sec">
-      <div className="sx-head">
-        <h3>Side by side</h3>
-      </div>
-      <div className="sx-row">
-        <b>Move the agent’s window too</b>
-        <div className="sx-right">
-          <button
-            className={`nami-settings-switch ${!b.onlyNami ? "on" : ""}`}
-            role="switch"
-            aria-checked={!b.onlyNami}
-            aria-label="Move the agent’s window too"
-            onClick={() => void set({ onlyNami: !b.onlyNami })}
-          />
-        </div>
-      </div>
-      <div className="sx-row">
-        <b>NamiCut / agent size</b>
-        <div className="sx-right">
-          <div className="sx-seg" role="radiogroup" aria-label="Side by side split">
-            {[0.5, 0.6, 0.7].map((r) => {
-              const on = Math.abs(b.ratio - r) < 0.01;
-              return (
-                <button
-                  key={r}
-                  role="radio"
-                  aria-checked={on}
-                  className={on ? "on" : ""}
-                  onClick={() => void set({ ratio: r })}
-                >
-                  {Math.round(r * 100)} / {Math.round((1 - r) * 100)}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-      <div className="sx-row">
-        <b>Mac permission</b>
-        <div className="sx-right">
-          {b.trusted && (
-            <span className="sx-state">
-              <i className="sx-tick">
-                <SettingsIcon name="check" size={18} strokeWidth={2.2} />
-              </i>
-              Allowed
-            </span>
-          )}
-          <button className="sx-btn" onClick={() => void send("accessibilitySettings")}>
-            Open System Settings
-            <SettingsIcon name="out" size={12} strokeWidth={2} />
-          </button>
-        </div>
-      </div>
-    </section>
   );
 }

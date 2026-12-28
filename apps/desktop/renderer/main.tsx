@@ -148,11 +148,12 @@ import { Panel, PanelExpand, PageTabs, FieldRow, Section, NumberRow, ToggleRow, 
 import { units, transitionIn, transitionInPatch, timecodeText, parseTimecode, laneMoveAllowed, layerChoices, clipSettings, type InKind, type InDir } from "./panel-values";
 import { AgentGroupBar, AgentLightTimeline, agentsOnVideo, edited, hearEdits } from "./agent-light";
 import { ProjectSharing, RequestNotice } from "./project-sharing";
-import { AgentsPanel, AgentBar, BesideMenu, BesideAsk, BesideNotice, TakeoverNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type BesideNoticeEvent, type TakeoverNoticeEvent } from "./agents-ui";
+import { AgentsPanel, AgentBar, TakeoverNotice, agentOn, isWorking, type AgentRow, type ChangeEntry, type TakeoverNoticeEvent } from "./agents-ui";
 import { DEFAULT_PARTS } from "../pointer";
 import { onApp } from "./app-events";
 declare global {
   interface Window {
+    namiPrepareReveal?: () => Promise<boolean>;
     nami: {
       call: (method: string, args?: any) => Promise<any>;
       subscribe: (cb: (event: any) => void) => () => void;
@@ -178,7 +179,6 @@ type State = {
   mcpCommand: string;
   agents?: AgentRow[];
   cutouts?: import("../../../packages/project-core/cutout").CutoutJob[];
-  beside?: import("./agents-ui").BesideState | null;
   libraries?: { path: string; guides: { name: string; text: string }[] }[];
   pythonPath?: string;
   templates: { id: string; name: string; description: string }[];
@@ -654,16 +654,10 @@ function App() {
   useEffect(() => loadChanges(p?.id), [p?.id]);
   const lastChange = changes.findLast((c) => !c.undone);
   const onScreenAgent = agentOn(state.agents, p?.id);
-  // Side by side with an agent's chat, the clips it just changed, and what the user points at.
-  const [besideNotice, setBesideNotice] = useState<BesideNoticeEvent | null>(null);
   const [takeoverNotice, setTakeoverNotice] = useState<TakeoverNoticeEvent | null>(null);
   const [reviewNotes, setReviewNotes] = useState<string[]>([]);
   const [windowWidth, setWindowWidth] = useState(window.innerWidth);
-  const beside = state.beside;
-  // While NamiCut sits beside a chat, its menu lives in the first row under the top bar (next to Review in Edit,
-  // the page head on Page, the top of Publish), never in the top bar, so it can't cover Page / Edit / Publish.
-  const besideBox = beside?.active && beside.hostVisible ? <BesideMenu beside={beside} send={send} /> : null;
-  // Narrow windows (beside a chat, or resized by hand): side panels open one at a time in their own
+  // Narrow windows: side panels open one at a time in their own
   // slot and the video shrinks; extra tools move into ⋯ menus. Text keeps its size.
   const narrow = windowWidth < 1100;
   const tight = windowWidth < 860;
@@ -1525,21 +1519,45 @@ function App() {
     return () => { off(); window.removeEventListener("focus", read); };
   }, [p?.id]);
   const [loaded, setLoaded] = useState(false);
+  const [reveal, setReveal] = useState<{ key: string; tab: ProjectTab | "library"; displayed: string; workspace: string }>();
+  useLayoutEffect(() => {
+    window.namiPrepareReveal = async () => {
+      if (!loaded || busy || record || settingsTab || sharing || showExport || pending.waiting ||
+          document.querySelector('[aria-modal="true"]:not(.library-browser)')) return false;
+      return await window.namiFlushDocuments?.() === true;
+    };
+    return () => { delete window.namiPrepareReveal; };
+  });
+  useLayoutEffect(() => {
+    if (!reveal) return;
+    const shown = reveal.workspace === state.workspace && reveal.displayed === (p?.id ?? "") &&
+      (reveal.tab === "library" ? showLibrary?.key === reveal.key : !home && !showLibrary && projectTab === reveal.tab);
+    void window.nami.call("revealDone", { key: reveal.key, shown });
+    setReveal(undefined);
+  }, [reveal, state.workspace, p?.id, home, projectTab, showLibrary]);
   useEffect(() => {
     void send("state").then(() => setLoaded(true));
     return onApp((e) => {
+      if (e.type === "reveal") {
+        const current = stateRef.current;
+        if (e.expires <= Date.now() || e.workspace !== current.workspace || e.displayed !== (current.project?.id ?? "")) {
+          void window.nami.call("revealDone", { key: e.key, shown: false });
+          return;
+        }
+        const tab = e.tab === "post" ? "publish" : e.tab;
+        if (tab === "library") {
+          setPlaying(false);
+          setShowLibrary({ key: e.key, ids: e.ids, side: e.ids.length ? undefined : "mine", projectId: e.projectId });
+        } else {
+          setShowLibrary(null);
+          setHome(false);
+          showTab(tab, e.displayed);
+        }
+        setReveal({ key: e.key, tab, workspace: e.workspace, displayed: e.displayed });
+      }
       if (e.type === "projectsChanged") void send("projects");
       if (e.type === "previews") setPreviewRows(e.previews, e.paused);
       if (e.type === "agents") setState((old: any) => { const next = { ...old, agents: e.rows }; stateRef.current = next; return next; });
-      if (e.type === "showVideo" && e.workspace === stateRef.current.workspace) {
-        setShowLibrary(null);
-        setHome(false);
-        showTab("edit");
-      }
-      if (e.type === "beside") {
-        setState((old: any) => { const next = { ...old, beside: e.beside }; stateRef.current = next; return next; });
-      }
-      if (e.type === "besideNotice") setBesideNotice({ text: e.text, undo: e.undo, backSessionId: e.backSessionId, backLabel: e.backLabel });
       if (e.type === "changes" && e.projectId === projectIdRef.current) loadChanges(e.projectId);
       if (e.type === "takeover") setTakeoverNotice({ projectId: e.projectId, takeoverId: e.takeoverId, text: e.text });
       if (e.type === "review-seek") { seekGeneration.current++; reviewPlaybackEnd.current=null; setPlaying(false); setTime(e.time); }
@@ -1563,10 +1581,6 @@ function App() {
       // An export was deleted (Post tab).
       if (e.type === "delivery" && e.projectId === stateRef.current.project?.id) void window.nami.call("delivery").then(setDelivery).catch(() => {});
       // The notification's Review (or an Approve that couldn't go): the post opens on the Posts page.
-      if (e.type === "showStyles" && e.workspace === stateRef.current.workspace) {
-        setPlaying(false);
-        setShowLibrary({key:e.key, ids:e.ids, projectId:e.projectId});
-      }
       if (e.type === "showPost") { setHome(true); setPostsPage(true); setPostShown(e.reviewId); setPlaying(false); }
       // A recorded Material: back to its Record window, the clip listed there (nothing on the timeline).
       // Only this window's own clips: one from an earlier window is saved and placed, but not adopted here.
@@ -2114,7 +2128,7 @@ function App() {
   }, [record]);
   return (
     <div
-      className={"app" + (!home && !overview && !record ? " editor-theme" : "") + (home ? " home-frame" : "") + (home && sidebarOpen && !tight ? " sb-docked" : "") + (beside?.mode === "mini" ? " beside-mini" : "") + (narrow ? " narrow" : "") + (tight ? " tight" : "")}
+      className={"app" + (!home && !overview && !record ? " editor-theme" : "") + (home ? " home-frame" : "") + (home && sidebarOpen && !tight ? " sb-docked" : "") + (narrow ? " narrow" : "") + (tight ? " tight" : "")}
       style={
         {
           "--left-width": leftWidth + "px",
@@ -2153,8 +2167,6 @@ function App() {
           }}
         />
       )}
-      {beside?.ask && <BesideAsk beside={beside} send={send} />}
-      {besideNotice && !settingsTab && <BesideNotice notice={besideNotice} send={send} onClose={() => setBesideNotice(null)} />}
       {takeoverNotice && <TakeoverNotice notice={takeoverNotice} send={send} onClose={() => setTakeoverNotice(null)} />}
       {showLibrary && <LiveTime clock={clock}>{time => <LibraryBrowser projects={projects} workspace={state.workspace} key={showLibrary.key || state.workspace} start={showLibrary}
         connectAgent={!state.mcpEnabled ? ()=>{setShowLibrary(null);openSettings("agents");} : undefined}
@@ -2401,7 +2413,6 @@ function App() {
               project={p}
               stage={projects.find((row) => row.id === p.id)?.stage}
               tab={projectTab === "publish" ? "publish" : "page"}
-              beside={besideBox}
               send={send}
               onRecord={() => openRecord()}
               delivery={delivery}
@@ -2505,13 +2516,10 @@ function App() {
                   onSeeChanges={() => openPanel("agent")}
                   onReview={() => { setPlaying(false); openPanel("review"); }}
                   onStop={() => send("agentStop", { id: onScreenAgent.id })}
-                  onPull={() => send("besidePull", { sessionId: onScreenAgent.id })}
-                  beside={!!beside?.active && beside.sessionId === onScreenAgent.id}
                 />
               )}
               <div className="viewer-toolbar">
                 <div>
-                  {besideBox}
                   {p && <button className="share-video" title="Share this project" aria-label="Share this project" onClick={()=>setSharing({id:p.id,name:p.name})}>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1q0-5 7-5t7 5v1M19 7v6M16 10h6"/></svg>
                   </button>}
@@ -3061,7 +3069,6 @@ function App() {
                   }}
                   onUndo={() => undoRedo("undo")}
                   onManage={() => openSettings("agents")}
-                  besideSession={beside?.active ? beside.sessionId : ""}
                   onJump={(f) => {
                     if (!p) return;
                     if (f.clipIds[0]) { setSelected(f.clipIds[0]); setMulti([]); setWords([]); }

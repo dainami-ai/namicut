@@ -89,7 +89,7 @@ function AppMenu({ madeFor, onToggle, onClose }: { madeFor: PageApp[]; onToggle:
 }
 
 /** Overview → Page: the free-form page on the left, the Details card on the right (or slide-over drawer when narrow). */
-export function ProjectPage({ project, doc, draft, stage, stageDisabled, onStage, busy, act, setDraft, extraMenu, onRecord, onSeek, onPlayAt, onEdit, beside }: {
+export function ProjectPage({ project, doc, draft, stage, stageDisabled, onStage, busy, act, setDraft, extraMenu, onRecord, onSeek, onPlayAt, onEdit }: {
   project: Project;
   doc: PageDoc;
   draft: PublishDraft;
@@ -105,7 +105,6 @@ export function ProjectPage({ project, doc, draft, stage, stageDisabled, onStage
   onSeek?: (timeUs: number) => void;
   onPlayAt?: (timelineUs: number) => void;
   onEdit?: () => void;
-  beside?: React.ReactNode;
 }) {
   const page = doc.page;
   const parts = usePartsView(project.id, project.revision);
@@ -380,7 +379,6 @@ export function ProjectPage({ project, doc, draft, stage, stageDisabled, onStage
         <PageNotices doc={doc} />
         <header className="page-head">
           <h2 className="page-title">{project.name}</h2>
-          {beside}
           {showTrigger && (
             <button
               ref={toggleRef}
