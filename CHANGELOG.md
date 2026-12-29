@@ -4,6 +4,18 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.16.1 — 2026-12-29 — A first edit with your agent and easier updates
+
+1. Try your first edit with a connected agent using the included sample images and a prompt you can copy.
+2. Recognize projects on Home by their first video or photo, even when you added a wallpaper or style first.
+3. Save disk space as NamiCut clears older rendered graphics when the cache exceeds 5 GB, while keeping your original media and protecting active exports.
+4. Check for public updates from Settings without signing in to GitHub.
+5. Keep publishing credentials on your chosen service when NamiCut checks the status of a post.
+
+Known limits — If you use 0.16.0 or earlier and the updater asks for a GitHub login, download and install this version once from the official releases page.
+
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.16.1)
+
 ## 0.16.0 — 2026-12-28 — A community Library and faster editing
 
 1. Browse a free community Library of styles, graphics, transitions, music, sounds and skills, preview each one, and download only what you want.
