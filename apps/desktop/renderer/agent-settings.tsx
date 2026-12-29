@@ -53,7 +53,7 @@ function SampleEdit({ agent, workspace, onClose }: { agent: Permission; workspac
       await window.nami.call("agentCopy", { text: prompt, workspace });
       // editor_show waits for dialogs to close before revealing the agent's timeline.
       onClose();
-      showToast("Prompt copied. Paste it into a new chat in " + agent.name + ".");
+      showToast("Prompt copied. Paste it into " + agent.name + ".");
     } catch {
       setExpanded(true);
       setStatus("failed");
@@ -75,7 +75,11 @@ function SampleEdit({ agent, workspace, onClose }: { agent: Permission; workspac
       </div>
       <p className="sx-sub-copy" role="status">
         {status === "failed" ? "Couldn’t copy. Select the prompt below and copy it manually." :
-          <>Paste into a new chat in <strong>{agent.name}</strong>. Allow NamiCut to show the edit when asked.</>}
+          agent.live ? (
+            <><strong>{agent.name} is connected.</strong> Paste the prompt there to start the edit.</>
+          ) : (
+            <>Setup saved. Paste the prompt into a new chat in <strong>{agent.name}</strong>. If NamiCut is missing, restart {agent.name}.</>
+          )}
       </p>
       <details className="sx-details" open={expanded} onToggle={e => setExpanded(e.currentTarget.open)}>
         <summary>View prompt</summary>
@@ -563,12 +567,22 @@ export function ConnectAgents({
     </div>
   );
 
-  const tryEdit = (p: Permission, signal: string) =>
-    canTryEdit(p) && (signal === "Ready" || signal === "Connected") ? (
+  const sampleAction = (p: Permission, signal: string) => {
+    if (p.slot === "cli" || (signal !== "Ready" && signal !== "Connected")) return null;
+    if (!canTryEdit(p)) {
+      return (
+        <button className="sx-btn" disabled={unavailable} onClick={() => choose(p)}
+          title="To try an edit, choose Editor and enable Make new projects">
+          Permissions
+        </button>
+      );
+    }
+    return (
       <button className="sx-btn" disabled={unavailable} onClick={() => open({ action: "Try an edit", slot: p.slot })}>
         Try an edit
       </button>
-    ) : null;
+    );
+  };
 
   /* ---------- Inline Sub-views ---------- */
   if (sheet?.action === "Try an edit") {
@@ -1370,7 +1384,7 @@ export function ConnectAgents({
                         Review
                       </button>
                     ) : null}
-                    {tryEdit(p, signal)}
+                    {sampleAction(p, signal)}
                     {controls(p.name, p.id, p)}
                   </div>
                 </div>
@@ -1452,7 +1466,7 @@ export function ConnectAgents({
               : needsHelp || repair
                 ? "Needs attention"
                 : needsSetup
-                  ? "Not connected"
+                  ? "Available"
                   : grant
                     ? approvalStatus(grant, initialProject)
                     : restricted
@@ -1530,7 +1544,7 @@ export function ConnectAgents({
                         Allow
                       </button>
                     ) : null}
-                    {grant && tryEdit(grant, signal)}
+                    {grant && sampleAction(grant, signal)}
                     {controls(displayName, a.id, grant, a)}
                   </div>
                 </div>

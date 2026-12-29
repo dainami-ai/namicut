@@ -141,6 +141,7 @@
 }
 /* Undo / Redo: framed 34 px tiles like Panels and Record beside them. */
 #root .app .topbar .tb-right .tb-icon:hover:not(:disabled) { background: var(--gray-12); }
+#root .app .topbar .connect-agent,
 #root .app .topbar .panels-menu > .home-button {
   box-sizing: border-box;
   height: 34px;

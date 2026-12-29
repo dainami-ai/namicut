@@ -2286,6 +2286,13 @@ function App() {
               </button>
             </>
           )}
+          {home && (
+            <button className="home-button connect-agent" aria-haspopup="dialog"
+              onClick={() => { setInviteProject(undefined); openSettings("agents"); }}>
+              <Icon name="agent" size={16} />
+              Connect agent
+            </button>
+          )}
           <ExportQueue jobs={state.exportJobs||[]} open={exportQueueOpen} setOpen={setExportQueueOpen} canExport={!home && !!p?.clips.length && !busy} onNewExport={exportVideo}/>
         </div>
       </header>
