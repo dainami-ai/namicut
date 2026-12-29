@@ -15,6 +15,7 @@ import { binary, confinedMedia } from "../project-core/store";
 import { exportFrameCount } from "../project-core/frames";
 import { seconds, uid, type Project, type Clip } from "../project-core";
 import type { ExportProgress } from "../export/types";
+import { markUsed } from "./cache-limit";
 function motionCacheKeys(
   p: Project,
   c: Clip,
@@ -88,7 +89,10 @@ export async function findCachedMotion(
   }
   const cached = path.join(options.cacheRoot, key + ".mov");
   try {
-    if ((await fs.stat(cached)).size > 0) return cached;
+    if ((await fs.stat(cached)).size > 0) {
+      await markUsed(cached);
+      return cached;
+    }
   } catch (e: any) {
     if (e.code !== "ENOENT") throw e;
   }
@@ -144,6 +148,7 @@ export async function renderHyperframesMotion(
   await fs.mkdir(options.cacheRoot, { recursive: true });
   try {
     if ((await fs.stat(cached)).size > 0) {
+      await markUsed(cached);
       report({
         stage: "animations",
         message: "Using prepared animation",

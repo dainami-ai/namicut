@@ -23,6 +23,7 @@ import { canCreate, projectRole, resolvedAccess, permitsMethod } from "../../pac
 import { graphicMatches } from "../../packages/project-core/graphic-matches";
 import { agentSkills, editingGuidance } from "../../packages/motion/agent-skills";
 import { FileDrags, stageFile, type DragSource } from "./file-drag";
+import { trimMotionCache } from "../../packages/motion/cache-limit";
 import { decodeCommunityArchive, installCommunity, installedCommunity, installedVersions, communityPreview, type CommunityEntry } from "../../packages/motion/community";
 import { newer, type ShelfRow } from "../../packages/motion/shelf";
 import { CommunityShelf, SHELF } from "./community-shelf";
@@ -6253,6 +6254,9 @@ app.whenReady().then(async () => {
   await exportJobs.init();
   void drags.sweep();
   setInterval(() => void drags.sweep(), 3600000).unref();
+  const trimGraphics = () => void trimMotionCache(path.join(app.getPath("userData"), "export-cache", "motion"), () => exportJobs.hasActive());
+  trimGraphics();
+  setInterval(trimGraphics, 600000).unref();
   void frames.recover();
   configureMediaRuntime(await fs.readFile(path.join(__dirname,"motion-media.js"),"utf8"));
   motionRuntime = await fs.readFile(path.join(__dirname, "hyperframes.runtime.js"), "utf8");
