@@ -5,6 +5,8 @@ import { TOOL_METHODS } from "../../packages/mcp/tools";
 
 // Only these fixed messages can cross the paired bridge. Never include arguments or paths.
 const problems = {
+  showCancelled: ["denied", "The user declined switching views. Leave the window alone and continue any requested background edit. Do not ask again."],
+  showBusy: ["failed", "NamiCut is busy or a dialog is open. Leave the window alone and continue any requested background edit. The user can open the project from Home."],
   unknown: ["unsupported", "Tool unavailable. Refresh the tool list and call editor_discover."],
   select: ["invalid_input", "No video selected. Call editor_projects, then editor_open with an approved ID."],
   switch: ["invalid_input", "To change videos, call editor_open with an ID from editor_projects, then read editor_state."],

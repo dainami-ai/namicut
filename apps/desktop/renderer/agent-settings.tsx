@@ -60,7 +60,7 @@ function SampleEdit({ agent, workspace, onClose }: { agent: Permission; workspac
     }
   };
   return (
-    <section className="sx-sample">
+    <section className="sx-sample" data-sample-agent={agent.id}>
       <video controls muted playsInline preload="metadata" aria-label="Hush One sample ad"
         poster="start/hush-one.jpg" src="start/hush-one.mp4" />
       <div className="sx-row is-top-clean">

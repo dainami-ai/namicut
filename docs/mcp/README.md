@@ -45,11 +45,13 @@ The host controls its own tool confirmation prompts.
 
 ## Try an edit
 
-In **Local profile → Agents**, choose **Try an edit** on a Ready or Connected
+From Home, choose **Connect agent**, then **Try an edit** on a Ready or Connected
 agent with **Editor** and **Make new projects**. From Home, the example opens
 after you first grant that access. Watch the sample, then choose **Copy prompt**
 and paste it into a new chat in that agent. If the agent cannot see NamiCut, restart
-the agent app and open a new chat. Approve showing Edit to watch the timeline.
+the agent app and open a new chat. Choose **Allow once** to watch the timeline.
+If you decline or another dialog is open, the agent can keep editing in the
+background. Open **Hush One** from Home when you're ready.
 
 The agent creates a separate project when you send the prompt. The three
 headphone photos are bundled with NamiCut. You can leave Source folder,

@@ -95,6 +95,7 @@ import { Pairings, approvals, migrate } from "./agent-pairing";
 import { includesProject, writesStylePrefs } from "../../packages/mcp/permissions";
 import { readLocalDraft, writeLocalDraft } from "./agent-drafts";
 import { AccessProblem, accessSummary, explainAccess, sessionTools } from "./agent-access-help";
+import { canReveal } from "./agent-sample";
 import { pairedExample, accessHelp, teamGuide } from "../../packages/mcp/paired";
 import { handoff } from "../../packages/project-core/handoff";
 import { editNeedsVideo, pairedOnly, TOOLS, TOOL_METHODS, PROJECT_METHODS } from "../../packages/mcp/tools";
@@ -5259,7 +5260,7 @@ type Reveal = { tab: "page" | "edit" | "post"; projectId: string }
   | { tab: "library"; projectId: string | null; ids: string[] };
 let awaitingReveal: { key: string; done: (shown: boolean) => void } | undefined;
 
-async function reveal(target: Reveal, workspace: string, check: () => void) {
+async function reveal(target: Reveal, workspace: string, check: () => void, confirmedAgent?: string) {
   const editor = win;
   const original = ui.displayedId;
   const verify = (expected: string) => {
@@ -5272,8 +5273,8 @@ async function reveal(target: Reveal, workspace: string, check: () => void) {
       throw new Error("Finish the open Library form first.");
   };
   verify(original);
-  if (!await editor.webContents.executeJavaScript("window.namiPrepareReveal?.()"))
-    throw new Error("Finish the open dialog or edit first.");
+  const prepared = await editor.webContents.executeJavaScript("window.namiPrepareReveal?.()");
+  if (!canReveal(prepared, target.tab, confirmedAgent)) throw new AccessProblem("showBusy");
   verify(original);
   if (awaitingReveal) throw new Error("Another view is opening. Try again.");
   const displayed = target.tab === "library" ? original : target.projectId;
@@ -5289,7 +5290,8 @@ async function reveal(target: Reveal, workspace: string, check: () => void) {
       resolve(ok);
     }
     awaitingReveal = { key, done };
-    emit({ type: "reveal", key, workspace, displayed, expires: Date.now() + timeout, ...target });
+    emit({ type: "reveal", key, workspace, displayed, expires: Date.now() + timeout, ...target,
+      sampleAgent: prepared === true ? undefined : confirmedAgent });
   });
   verify(displayed);
   if (!shown) throw new Error("NamiCut couldn't confirm the requested view. Check the editor.");
@@ -5821,14 +5823,17 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
           buttons: ["Cancel", "Allow once"], cancelId: 0, defaultId: 0,
         });
         verify();
-        if (response.response !== 1) reject();
+        if (response.response !== 1) {
+          if (method === "show") throw new AccessProblem("showCancelled");
+          reject();
+        }
       };
       const perform = async () => {
         verify();
         if (method === "show") {
           const tab: "edit" | "page" | "post" = a.tab ?? "edit";
           await confirm(`Show ${revealLabels[tab]} in NamiCut?`);
-          const result = await reveal({ tab, projectId }, pairs.workspace, verify);
+          const result = await reveal({ tab, projectId }, pairs.workspace, verify, row.id);
           if (requested !== name) result.message += " NamiCut no longer arranges windows.";
           return { shownProjectId: projectId, tab, ...result };
         }

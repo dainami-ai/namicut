@@ -8,7 +8,7 @@ import { PartsHelpersService } from "../apps/desktop/parts-helpers-service";
 import { ProjectStore } from "../packages/project-core/store";
 import { readParts } from "../packages/project-core/parts";
 import { createProject } from "../packages/project-core";
-import { samplePrompt } from "../apps/desktop/agent-sample";
+import { canReveal, samplePrompt } from "../apps/desktop/agent-sample";
 import { editDetails, inputRoots, sampleInputs, sourceFolder } from "../apps/desktop/agent-production";
 import { methodRoles, type AgentRole } from "../packages/mcp/roles";
 import { pairedExample, scopedTools } from "../packages/mcp/paired";
@@ -109,6 +109,17 @@ test("Full details page editable IDs without exposing private grade data or unre
   assert.throws(() => editDetails(project, { revision: revision + 1 }));
   assert.throws(() => editDetails(project, { revision, clipIds: ["missing"] }));
   assert.throws(() => editDetails(project, { revision, captionOffset: -1 }));
+});
+
+test("only a confirmed Edit request from the same agent can leave its sample", () => {
+  for (const tab of ["edit", "page", "post", "library"]) {
+    assert.equal(canReveal(true, tab), true);
+    assert.equal(canReveal(false, tab, "one"), false);
+    assert.equal(canReveal(undefined, tab), false);
+    assert.equal(canReveal("one", tab), false);
+    assert.equal(canReveal("one", tab, "two"), false);
+    assert.equal(canReveal("one", tab, "one"), tab === "edit");
+  }
 });
 
 test("the first edit imports exactly the bundled photos without a source folder", async () => {
