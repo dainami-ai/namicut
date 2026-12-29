@@ -29,6 +29,7 @@ import "./smooth-timeline.test";
 import "./frame-step.test";
 import "./composition-blocks.test";
 import "./preview-budget.test";
+import "./motion-cache-limit.test";
 import "./player-engine.test";
 import "./editing-engine.test";
 import "./browser-demo.test";
