@@ -153,7 +153,7 @@ import { DEFAULT_PARTS } from "../pointer";
 import { onApp } from "./app-events";
 declare global {
   interface Window {
-    namiPrepareReveal?: () => Promise<boolean>;
+    namiPrepareReveal?: () => Promise<boolean | string>;
     nami: {
       call: (method: string, args?: any) => Promise<any>;
       subscribe: (cb: (event: any) => void) => () => void;
@@ -1520,11 +1520,20 @@ function App() {
   }, [p?.id]);
   const [loaded, setLoaded] = useState(false);
   const [reveal, setReveal] = useState<{ key: string; tab: ProjectTab | "library"; displayed: string; workspace: string }>();
+  function openSampleAgent() {
+    const dialogs = document.querySelectorAll('[aria-modal="true"]');
+    const dialog = dialogs[0];
+    if (dialogs.length !== 1 || !dialog.matches(".nami-settings-dialog") ||
+        dialog.querySelector("input, textarea, [contenteditable=true]")) return;
+    return dialog.querySelector<HTMLElement>("[data-sample-agent]")?.dataset.sampleAgent;
+  }
   useLayoutEffect(() => {
     window.namiPrepareReveal = async () => {
-      if (!loaded || busy || record || settingsTab || sharing || showExport || pending.waiting ||
-          document.querySelector('[aria-modal="true"]:not(.library-browser)')) return false;
-      return await window.namiFlushDocuments?.() === true;
+      if (!loaded || busy || record || sharing || showExport || pending.waiting) return false;
+      const sample = settingsTab && openSampleAgent();
+      if (!sample && (settingsTab || document.querySelector('[aria-modal="true"]:not(.library-browser)'))) return false;
+      if (await window.namiFlushDocuments?.() !== true) return false;
+      return sample || true;
     };
     return () => { delete window.namiPrepareReveal; };
   });
@@ -1540,10 +1549,12 @@ function App() {
     return onApp((e) => {
       if (e.type === "reveal") {
         const current = stateRef.current;
-        if (e.expires <= Date.now() || e.workspace !== current.workspace || e.displayed !== (current.project?.id ?? "")) {
+        if (e.expires <= Date.now() || e.workspace !== current.workspace || e.displayed !== (current.project?.id ?? "") ||
+            (e.sampleAgent && openSampleAgent() !== e.sampleAgent)) {
           void window.nami.call("revealDone", { key: e.key, shown: false });
           return;
         }
+        if (e.sampleAgent) setSettingsTab(null);
         const tab = e.tab === "post" ? "publish" : e.tab;
         if (tab === "library") {
           setPlaying(false);
@@ -2285,6 +2296,13 @@ function App() {
                 <i aria-hidden="true" /><span className="tb-label">Record</span>
               </button>
             </>
+          )}
+          {home && (
+            <button className="home-button connect-agent" aria-haspopup="dialog"
+              onClick={() => { setInviteProject(undefined); openSettings("agents"); }}>
+              <Icon name="agent" size={16} />
+              Connect agent
+            </button>
           )}
           <ExportQueue jobs={state.exportJobs||[]} open={exportQueueOpen} setOpen={setExportQueueOpen} canExport={!home && !!p?.clips.length && !busy} onNewExport={exportVideo}/>
         </div>

@@ -8,7 +8,8 @@ import { PartsHelpersService } from "../apps/desktop/parts-helpers-service";
 import { ProjectStore } from "../packages/project-core/store";
 import { readParts } from "../packages/project-core/parts";
 import { createProject } from "../packages/project-core";
-import { editDetails, inputRoots, sourceFolder } from "../apps/desktop/agent-production";
+import { canReveal, samplePrompt } from "../apps/desktop/agent-sample";
+import { editDetails, inputRoots, sampleInputs, sourceFolder } from "../apps/desktop/agent-production";
 import { methodRoles, type AgentRole } from "../packages/mcp/roles";
 import { pairedExample, scopedTools } from "../packages/mcp/paired";
 import { reference } from "../packages/mcp/reference";
@@ -108,6 +109,35 @@ test("Full details page editable IDs without exposing private grade data or unre
   assert.throws(() => editDetails(project, { revision: revision + 1 }));
   assert.throws(() => editDetails(project, { revision, clipIds: ["missing"] }));
   assert.throws(() => editDetails(project, { revision, captionOffset: -1 }));
+});
+
+test("only a confirmed Edit request from the same agent can leave its sample", () => {
+  for (const tab of ["edit", "page", "post", "library"]) {
+    assert.equal(canReveal(true, tab), true);
+    assert.equal(canReveal(false, tab, "one"), false);
+    assert.equal(canReveal(undefined, tab), false);
+    assert.equal(canReveal("one", tab), false);
+    assert.equal(canReveal("one", tab, "two"), false);
+    assert.equal(canReveal("one", tab, "one"), tab === "edit");
+  }
+});
+
+test("the first edit imports exactly the bundled photos without a source folder", async () => {
+  const dir = await realpath("assets/hush-one");
+  const files = ["sample/Oat.jpg", "sample/Orchid.jpg", "sample/Ocean.jpg"];
+  for (const library of [true, false]) {
+    const prompt = samplePrompt(library);
+    assert.ok(prompt.includes(JSON.stringify(files)));
+    assert.equal(prompt.includes("Big Cursor"), library);
+  }
+  const inputs = sampleInputs(dir, files);
+  await operationScope.run({ inputs, check: () => {} }, async () => {
+    for (const file of files) assert.equal(await approvedFile(inputs, file), path.join(dir, path.basename(file)));
+    for (const file of ["sample/../Oat.jpg", "sample/other.jpg", "sample/Oat.jpg/extra", "sample/../../package.json"]) {
+      assert.deepEqual(sampleInputs(dir, [file]), []);
+      await assert.rejects(approvedFile(inputs, file));
+    }
+  });
 });
 
 test("source aliases stay inside the approved project or folder and stop on revoke", async t => {

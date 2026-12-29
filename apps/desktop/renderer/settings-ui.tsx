@@ -316,6 +316,7 @@ export function SettingsDialog({
                 enabled={mcpEnabled}
                 workspace={workspace}
                 send={send}
+                onClose={onClose}
                 chooseWorkspace={() => void onWorkspace()}
                 onHeader={setSubHeader}
               />
