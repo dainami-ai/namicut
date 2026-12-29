@@ -4,8 +4,6 @@ on:
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review]
-    # Text-only changes need no run. The tool list is generated and has a test.
-    paths: ['**', '!*.md', '!docs/**', 'docs/mcp/tools.md']
   # Once per change, before the merge. Start it by hand when main holds something no pull request tested.
   workflow_dispatch:
 
@@ -38,40 +36,73 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          # For PRs test GitHub's proposed merge, including the current target.
+          ref: ${{ github.sha }}
+          fetch-depth: 2
           persist-credentials: false
+      - name: Verify the candidate and identify documentation-only changes
+        id: scope
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            test "$(git rev-parse HEAD^1)" = "$BASE"
+            test "$(git rev-parse HEAD^2)" = "$HEAD_SHA"
+            # Nested MCP docs include tested generated files. Keep them on the full path.
+            if git diff --quiet --no-renames "$BASE" HEAD -- . ':(exclude,top)README.md' ':(exclude,top,glob)docs/*.md'; then
+              git diff --check "$BASE" HEAD
+              echo "docs=true" >> "$GITHUB_OUTPUT"
+              echo "Documentation only. Checked the merged diff for whitespace errors and conflict markers." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: steps.scope.outputs.docs != 'true'
         with:
           node-version: '22'
           package-manager-cache: false
       - name: Record coverage
+        if: steps.scope.outputs.docs != 'true'
         shell: bash
         run: |
           {
-            echo "Advisory on $RUNNER_OS $RUNNER_ARCH at $(git rev-parse HEAD)"
+            echo "Candidate on $RUNNER_OS $RUNNER_ARCH at $(git rev-parse HEAD)"
             echo "Comparison $GITHUB_WORKFLOW_REF · ${{ github.event.pull_request.base.sha || github.event.before }}..${{ github.event.pull_request.head.sha || github.sha }}"
             echo "Windows also exercises the Electron editor with MP4 export, motion, local transcription and synthetic recording. Ubuntu runs portable checks only."
             echo "Excluded — full Mac suite, physical capture devices, installer and updates."
           } >> "$GITHUB_STEP_SUMMARY"
       - run: npm ci --no-audit --no-fund
         id: install
+        if: steps.scope.outputs.docs != 'true'
       - run: npm run check
-      - run: npm run test:portable
+        if: steps.install.outcome == 'success'
+      - name: Run portable tests and stage verified Windows tools in parallel
         if: "!cancelled() && steps.install.outcome == 'success'"
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            npm run stage:windows &
+            stage=$!
+          fi
+          result=0
+          npm run test:portable || result=1
+          if [[ -n "${stage:-}" ]]; then
+            wait "$stage" || result=1
+          fi
+          exit "$result"
       - run: npm run build
         if: "!cancelled() && steps.install.outcome == 'success'"
-      - name: Stage verified Windows media, transcription and browser tools
-        if: runner.os == 'Windows'
-        run: npm run stage:windows
       - name: Join recordings and mix many sounds with the FFmpeg that ships
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.install.outcome == 'success'
         shell: pwsh
         run: |
           $env:NAMI_FFMPEG = Join-Path $PWD 'native/windows-x64/media-tools/ffmpeg.exe'
           $env:NAMI_FFPROBE = Join-Path $PWD 'native/windows-x64/media-tools/ffprobe.exe'
           npm run test:windows-media
       - name: Exercise Windows editor, motion export and speech recognition
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.install.outcome == 'success'
         shell: pwsh
         run: |
           Remove-Item Env:ELECTRON_SKIP_BINARY_DOWNLOAD
@@ -84,3 +115,14 @@ jobs:
           $env:NAMI_TEST_SPEECH = $sample
           $env:NAMI_TEST_RECORDING = '1'
           npm run test:desktop -- --runtime
+
+  # Require this check on main. A skipped job alone can satisfy branch protection.
+  gate:
+    name: NamiCut merge check
+    needs: portable
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 2
+    steps:
+      - run: test "${{ needs.portable.result }}" = success
