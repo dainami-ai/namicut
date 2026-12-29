@@ -48,7 +48,7 @@
 }
 #root .app .sb .sb-item:hover:not(:disabled) { background: var(--white-a5); }
 #root .app .sb .sb-item > svg { flex: none; width: 16px; height: 16px; color: var(--gray-22); }
-#root .app .sb .sb-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#root .app .sb .sb-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 18px; }
 #root .app .sb kbd { font: 11px -apple-system, "NamiCut UI", system-ui, sans-serif; color: var(--color-text-3); background: none; border: 0; padding: 0; }
 #root .app .sb .sb-new { font-weight: 550; color: var(--gray-29); }
 #root .app .sb :is(.sb-posts, .sb-home, .sb-library).on { background: var(--white-a8); color: var(--gray-29); }

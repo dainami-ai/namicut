@@ -270,6 +270,7 @@ import {
 } from "./transcription-queue";
 import { PreviewCopies, heavyAssets } from "../../packages/project-core/preview-copies";
 import { homeThumbnail } from "../../packages/project-core/home-thumbnail";
+import { pictureAsset } from "../../packages/project-core/media-buckets";
 import { replacementVoices, speechMatch } from "../../packages/project-core/replace-media";
 import { storySamples } from "../../packages/project-core/story-check";
 import { inspectStory } from "./story-check";
@@ -1205,7 +1206,7 @@ async function addMotion(store: ProjectStore, a: any) {
 }
 /**
  * A project's picture (Home, Board, Posts): the picked Post cover; without one, its final (or latest) video export,
- * else its first video or image, dark opening frames skipped.
+ * else its first video or image (never a wallpaper), dark opening frames skipped.
  */
 async function homePicture(dir: string) {
   const picked = (await readDraft(dir).catch(() => null))?.pack?.covers?.find((c: any) => c.picked);
@@ -1215,10 +1216,10 @@ async function homePicture(dir: string) {
   validate(p);
   const delivery = await readDelivery(dir);
   const r = delivery.exports.find((v) => v.id === delivery.finalExportId) || [...delivery.exports].reverse().find((v) => !v.kind || v.kind === "video");
-  const asset = p.assets.find((a: any) => a.kind === "video" || a.kind === "image");
+  const asset = pictureAsset(p);
   if (!r && !asset) return null;
-  const file = r ? await confined(dir, path.resolve(dir, r.path)) : await resolveAssetFile(dir, asset, await assetRoots(store.root));
-  return homeThumbnail(dir, { file, kind: !r && asset.kind === "image" ? "image" : "video" });
+  const file = r ? await confined(dir, path.resolve(dir, r.path)) : await resolveAssetFile(dir, asset!, await assetRoots(store.root));
+  return homeThumbnail(dir, { file, kind: !r && asset!.kind === "image" ? "image" : "video" });
 }
 /** One still from an export, saved as a cover in publish-files/. */
 async function coverFrame(directory: string, exportId: string, seconds: number) {
