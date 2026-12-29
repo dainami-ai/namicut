@@ -138,3 +138,18 @@ test("only owner dispatches on canonical main can use signing permissions, indep
   assert.deepEqual(yaml.load(portable).permissions, { contents: "read" });
   assert.doesNotMatch(portable, /pull_request_target|secrets\.|id-token|azure\/login|contents: write/);
 });
+
+test("required check fails closed when a trusted portable run did not succeed", () => {
+  const yaml = createRequire(load.resolve("electron-updater"))("js-yaml");
+  const workflow = yaml.load(readFileSync(".github/workflows/portable.yml", "utf8"));
+  assert.equal(workflow.on.pull_request.paths, undefined);
+  const { portable, gate } = workflow.jobs;
+  assert.match(portable.if, /github.event.pull_request.head.repo.id == github.event.repository.id/);
+  assert.match(portable.if, /github.actor_id == '167511299'/);
+  assert.deepEqual(portable.strategy.matrix.os, ["windows-2025", "ubuntu-24.04"]);
+  assert.equal(portable.steps[0].with.ref, "${{ github.sha }}");
+  assert.equal(gate.needs, "portable");
+  assert.equal(gate.if, "always()");
+  assert.equal(gate.steps.length, 1);
+  assert.equal(gate.steps[0].run, 'test "${{ needs.portable.result }}" = success');
+});
