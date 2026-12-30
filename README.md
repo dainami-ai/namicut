@@ -29,7 +29,9 @@ Created by [Calvin Hia](https://github.com/mrdainami), founder of [Dainami AI](h
 
 ## Explore the Community Library
 
-Open **Library → Community** to preview styles, browse assets and read editing skills. Try **Big Cursor** for a screen recording. Choose **Use this style**, select your video and ask your connected agent to edit it in that style. Find your downloads in **My Library**.
+Open **Library → Community** to browse styles, assets and editing skills curated by the NamiCut team. Try **Big Cursor** for a screen recording. Choose **Use this style**, select your video and ask your connected agent to edit it in that style. Find your downloads in **My Library**.
+
+You can [share your own collections](docs/community-collections.md) directly with other editors. The Community Library is currently closed to public submissions.
 
 [Watch how to use a style](https://namicut.tech/library) · [Make your own style](docs/make-your-own-style.md)
 

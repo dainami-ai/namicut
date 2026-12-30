@@ -9,11 +9,13 @@ NamiCut is maintained by a small team, and review time is our main bottleneck. R
 - **Bug fixes** with clear reproduction steps and verification (crashes, regressions, timeline/export bugs, Windows or macOS fixes).
 - **Focused documentation and test improvements.**
 
-## Share a Library item
+## Share a collection directly
 
 [Make a style](../docs/make-your-own-style.md) or [package a graphic or editing skill](../docs/community-collections.md). Try it in a separate workspace and include a preview, a short usage example, attribution and the licenses for everything you share.
 
-Host the collection in your own repository. To propose it for **Library → Community**, open an issue here with the link, version and preview. The catalogue is curated separately. Keep media and archives out of editor pull requests.
+Send the `.namicutpack` file to another editor or host it in your own repository. Recipients can import it through **Library → My Library → Connected folders → Add archive**.
+
+The NamiCut team curates **Library → Community**. Public submissions are closed. Please keep listing requests out of issues and pull requests.
 
 For examples of the archive format, see [namicut-packs](https://github.com/mrdainami/namicut-packs).
 
