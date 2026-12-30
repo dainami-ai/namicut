@@ -321,6 +321,8 @@ const rowName = (a: PackApp, route: Route) => { const h = route.get(rowOf(a))?.h
 /** A Blotato account with a Page or board picked at connect (its channel id is account/place). */
 const placed = (ch: Channel | null | undefined) => !!ch?.account?.includes("/");
 const copy = (text: string) => void navigator.clipboard?.writeText(text);
+/** Opens Connect Blotato; after Save the tab reads the accounts again. */
+const connect = () => openBlotatoConnect({ onSaved: () => window.dispatchEvent(new Event("namicut:posting")) });
 const CopyIcon = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></svg>;
 const Plug = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4" /></svg>;
 const CopyButton = ({ label, text }: { label: string; text: string }) => (
@@ -348,7 +350,7 @@ function RouteChip({ a, ch, channels, rows, missing, edit }: { a: PackApp; ch: C
         ))}
         <button role="menuitemradio" aria-checked={!ch && !missing} onClick={() => to(HAND)}><span className="post-check">{!ch && !missing && <Check />}</span>By hand</button>
         <hr />
-        <button role="menuitem" onClick={() => { m.close(); openBlotatoConnect(); }}><span className="post-check" />{missing ? "Reconnect Blotato…" : "Connect Blotato…"}</button>
+        <button role="menuitem" onClick={() => { m.close(); connect(); }}><span className="post-check" />{missing ? "Reconnect Blotato…" : "Connect Blotato…"}</button>
       </Pop>
     </div>
   );
@@ -791,7 +793,7 @@ function SendBar({ pack, project, route, posts, pending, problems, slots, setSlo
     <div className="post-sendbar">
       <div className="post-send-box">
         {byHandButton}
-        <button className="post-button home-primary post-go" onClick={() => openBlotatoConnect()}><Plug />Connect to schedule</button>
+        <button className="post-button home-primary post-go" onClick={() => connect()}><Plug />Connect to schedule</button>
       </div>
     </div>
   );

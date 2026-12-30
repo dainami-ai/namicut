@@ -123,6 +123,8 @@ textarea.post-field { height: auto; padding: 8px 12px; line-height: 1.5; resize:
 .post-acc-label { font-size: 12px; color: var(--gray-22); height: 34px; line-height: 34px; white-space: nowrap; }
 .post-acc-body .post-field { width: 100%; }
 .post-acc-body > div, .post-hand > div { display: flex; align-items: center; min-height: 34px; min-width: 0; }
+/* One line of text is 34 px tall, like every control (7 + 18 + 7 + borders). */
+.post-acc-body textarea.post-field { padding: 7px 12px; line-height: 18px; }
 .post-acc-text { flex-direction: column; align-items: stretch !important; gap: 4px; flex: 1; min-width: 0; }
 .post-count { align-self: flex-end; font-size: 11px; color: var(--accent); font-variant-numeric: tabular-nums; }
 .post-seg { display: inline-flex; align-items: center; box-sizing: border-box; height: 34px; padding: 3px; gap: 2px; background: var(--gray-5); border: 1px solid var(--gray-12); border-radius: 8px; width: max-content; flex: none; }
