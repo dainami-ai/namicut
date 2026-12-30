@@ -37,8 +37,18 @@ let current: Request | null = null;
 const hosts = new Set<(r: Request | null) => void>();
 const show = (r: Request | null) => { current = r; for (const h of hosts) h(r); };
 
-/** Opens the Connect Blotato pop-up (Settings card, Post tab, agent). Pass a saved connection to edit its accounts. */
+/** Opens the Connect Blotato pop-up on a given saved connection (or a new one). */
 export function openBlotatoConnect(r: Request = {}) { show(r); }
+/**
+ * Every door (Post tab, Settings card, agent): the saved Blotato connection when there is one (its account list, or
+ * the steps with its error when the key was refused), else the four steps. id: that connection, when a row names it.
+ */
+export async function connectBlotato(r: Omit<Request, "sender"> & { id?: string } = {}) {
+  const list: (BlotatoSender & { kind: string })[] = await window.nami.call("publishingList").catch(() => []);
+  const blotato = list.filter((x) => x.kind === "blotato");
+  const sender = blotato.find((x) => x.id === r.id) ?? blotato[0];
+  show({ onSaved: r.onSaved, ...(sender ? { sender } : {}) });
+}
 
 /** Mounted once at the app root; draws the pop-up when something asks for it. */
 export function BlotatoConnectHost() {

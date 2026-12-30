@@ -223,6 +223,7 @@ A saved edit is not a visible edit. After each one compare editor_frame before, 
 - Fill it in when the user asks you to "pack" a video: pick the Final export, write titles and one caption per app within each app's limit, add covers from a frame time or an image.
 - Each row lists every field in \`fields\`: key, label, choices, value and default. by "sent" means NamiCut sends it. by "hand" means the user adds it in the app (YouTube tags, some first comments).
 - Set any field by its key: app.set {app, set: {notify:false, "extra.comment":"…"}}. null puts a field back to its default. A wrong key or choice fails and lists the right ones.
+- Each row's \`route\` says where it goes: an account key from \`accounts\`, "hand" (By hand) or null (the app's first switched-on account). Change it with app.route {app, account?, to}, as the Post tab's route chip does. A row with \`reconnect\` can't post until the user reconnects Blotato in NamiCut.
 - canPost says if NamiCut can post by itself. NamiCut posts through Blotato (or the user's own Webhook or API). If canPost is false, nothing is connected: ask the user to connect Blotato in NamiCut. You never see, add or change keys.
 - The pack never posts by itself. Posting always needs the user's approval in NamiCut.
 - Stages move on their own: a take or import → Recording, a timeline edit → Editing, a Final export → Ready, a recorded post → Posted.

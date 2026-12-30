@@ -20,7 +20,7 @@ import { usePublishing, PostResultDialog, sentBadge, whenText, type ReviewView }
 import { rowFields, valueOf, type Field, type Value } from "../../../packages/project-core/post-fields";
 import { rowProblem, routeOf, sendBox } from "../../../packages/project-core/post-send";
 import { AppIcon, ServiceLogo } from "./app-logos";
-import { openBlotatoConnect } from "./blotato-connect";
+import { connectBlotato } from "./blotato-connect";
 import { onApp } from "./app-events";
 import { openHandList } from "./hand-list";
 import { handItems } from "../../../packages/project-core/hand-list";
@@ -326,8 +326,8 @@ const rowName = (a: PackApp, route: Route) => { const h = route.get(rowOf(a))?.h
 /** A Blotato account with a Page or board picked at connect (its channel id is account/place). */
 const placed = (ch: Channel | null | undefined) => !!ch?.account?.includes("/");
 const copy = (text: string) => void navigator.clipboard?.writeText(text);
-/** Opens Connect Blotato. After Save, main says "posting" and the tab reads its accounts again. */
-const connect = () => openBlotatoConnect();
+/** Opens Connect Blotato: the saved connection when there is one. After Save, main says "posting" and the tab reads its accounts again. */
+const connect = (id?: string) => void connectBlotato({ id });
 const CopyIcon = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></svg>;
 const Plug = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4" /></svg>;
 const CopyButton = ({ label, text }: { label: string; text: string }) => (
@@ -342,11 +342,19 @@ function RouteChip({ a, ch, channels, rows, missing, edit }: { a: PackApp; ch: C
   const taken = (c: Channel) => rows.some((r) => r !== a && r.app === a.app && r.account === c.key);
   const to = (key: string | null) => { m.close(); edit([{ op: "app.route", app: a.app, account: a.account ?? null, to: key }]); };
   const name = (c: Channel) => c.handle ?? c.connectionName;
+  const dead = !!(ch?.keyDead || ch?.gone);
   return (
     <div className="post-menu-wrap" ref={m.anchor} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-      <button className={`post-route ${ch ? "" : "hand"} ${missing ? "bad" : ""}`} aria-haspopup="menu" aria-expanded={m.open} aria-label={`${APP_RULES[a.app].label} goes ${missing ? "nowhere: reconnect" : ch ? `through ${name(ch)}` : "by hand"}`} onClick={m.toggle}>
-        {missing ? "Reconnect" : ch ? <>{ch.kind === "blotato" && <ServiceLogo kind="blotato" />}{name(ch)}</> : "By hand"}<Chev />
-      </button>
+      {dead ? (
+        // Blotato refused the saved key, or no longer lists this account: Reconnect opens that connection's pop-up.
+        <button className="post-route bad" aria-label={`${APP_RULES[a.app].label} goes nowhere: reconnect Blotato`} onClick={() => connect(ch!.connectionId)}>
+          <ServiceLogo kind="blotato" />Reconnect
+        </button>
+      ) : (
+        <button className={`post-route ${ch ? "" : "hand"} ${missing ? "bad" : ""}`} aria-haspopup="menu" aria-expanded={m.open} aria-label={`${APP_RULES[a.app].label} goes ${missing ? "nowhere: reconnect" : ch ? `through ${name(ch)}` : "by hand"}`} onClick={m.toggle}>
+          {missing ? "Reconnect" : ch ? <>{ch.kind === "blotato" && <ServiceLogo kind="blotato" />}{name(ch)}</> : "By hand"}<Chev />
+        </button>
+      )}
       <Pop m={m}>
         {mine.map((c) => (
           <button key={c.key} role="menuitemradio" aria-checked={ch?.key === c.key} disabled={taken(c)} onClick={() => to(c.key)}>
@@ -355,7 +363,7 @@ function RouteChip({ a, ch, channels, rows, missing, edit }: { a: PackApp; ch: C
         ))}
         <button role="menuitemradio" aria-checked={!ch && !missing} onClick={() => to(HAND)}><span className="post-check">{!ch && !missing && <Check />}</span>By hand</button>
         <hr />
-        <button role="menuitem" onClick={() => { m.close(); connect(); }}><span className="post-check" />{missing ? "Reconnect Blotato…" : "Connect Blotato…"}</button>
+        <button role="menuitem" onClick={() => { m.close(); connect(ch?.connectionId); }}><span className="post-check" />{missing ? "Reconnect Blotato…" : "Connect Blotato…"}</button>
       </Pop>
     </div>
   );
@@ -699,8 +707,8 @@ function PostsMenu({ empty, waiting, others, onPick, onCopy, onCopyLast }: {
   );
 }
 
-/** Where "Set up slots" goes: Blotato's own schedule page, where posting slots are made. */
-const SLOTS_URL = "https://my.blotato.com/schedule";
+/** Where "Set up slots" goes: Blotato's public help page on the calendar and its posting slots (the app's own calendar address is not confirmed). */
+const SLOTS_URL = "https://help.blotato.com/start/calendar";
 
 /**
  * The send box, bottom right. Nothing goes through a service: Post by hand and Connect to schedule. Otherwise the time
@@ -881,7 +889,7 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
   const pack = !saved ? null : empty ? blank : saved;
   const route = useMemo(() => rowChannels(pack?.apps ?? [], channels), [pack?.apps, channels]);
   // The pre-send check, once per row: the row shows it, and Post leaves that row behind.
-  const problems = new Map((pack?.apps ?? []).map((a) => { const ch = route.get(rowOf(a)); return [rowOf(a), rowProblem(pack!, a, routeOf(ch), placed(ch))]; }));
+  const problems = new Map((pack?.apps ?? []).map((a) => { const ch = route.get(rowOf(a)); return [rowOf(a), ch?.keyDead || ch?.gone ? "Reconnect Blotato" : rowProblem(pack!, a, routeOf(ch), placed(ch))]; }));
   // Next free slot: each Blotato row's next slot time, read when the time menu opens.
   const [slots, setSlots] = useState<Map<string, string | null> | null | undefined>(undefined);
   const [slotOn, setSlotOn] = useState(false);

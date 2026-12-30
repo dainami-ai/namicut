@@ -3,7 +3,7 @@ import { PAGE_APPS, APP_NAMES, type PageApp } from "../../../packages/project-co
 import type { Channel } from "../../../packages/project-core/posting";
 import { AppIcon, ServiceLogo } from "./app-logos";
 import { Pop, useMenu } from "./layer";
-import { openBlotatoConnect } from "./blotato-connect";
+import { connectBlotato, openBlotatoConnect } from "./blotato-connect";
 import { BrandGlyph, SettingsIcon } from "./settings-icons";
 import type { SettingsSubHeader } from "./settings-ui";
 import "./publishing-settings.css";
@@ -194,7 +194,7 @@ export function PostingSettings({ onHeader }: { onHeader?: (h: SettingsSubHeader
 
   const start = (k: Kind) => {
     setError("");
-    if (k === "blotato") return openBlotatoConnect({ onSaved: () => void load() });
+    if (k === "blotato") return void connectBlotato({ onSaved: () => void load() });
     setEditing({ kind: k, authKind: k === "custom" ? "bearer" : "none", apps: ["youtube", "tiktok", "instagram"], name: "", url: "" });
   };
   const edit = (s: SenderView) =>

@@ -79,14 +79,14 @@ import { listApps, connectApp, disconnectApp, type AppDeps } from "./agent-apps"
 import { readPointer, resolvePointer, type Pointer } from "./pointer";
 import { homedir } from "node:os";
 import { addCover, isEmptyPack, APP_RULES, rowAccount, rowApp, rowOf, type Pack } from "../../packages/project-core/publish-pack";
-import { SenderStore, connectionInfo, connected, deliver, checkStatus, isProvider, NOT_CONNECTED, sendWhen, type Sender, type SendResult } from "./publishing";
+import { SenderStore, connectionInfo, connected, deliver, checkStatus, isProvider, keyRefused, KEY_DEAD, NOT_CONNECTED, sendWhen, type Sender, type SendResult } from "./publishing";
 import { fieldsView, type Route as FieldRoute } from "../../packages/project-core/post-fields";
 import { PostingStore } from "./posting";
 import { checkReviewApproval, outstandingAgentPosts, PostQueue, reviewApprovalKey, reviewView, type Review } from "./post-queue";
 import { postManager } from "./post-manage-service";
 import { manageOf, managed } from "./provider-manage";
 import { pendingApps, postItems, moveToDay, scheduledParts, SCHEDULE_CHANGE_LEAD_MS, unrecordedRows } from "../../packages/project-core/post-queue";
-import { channelList, rowChannels, rowMissing, sameAccount, sendGroups, setChannel, type Channel } from "../../packages/project-core/posting";
+import { HAND, channelList, rowChannels, rowMissing, sameAccount, sendGroups, setChannel, type Channel } from "../../packages/project-core/posting";
 import { connect as connectProvider, deliverProvider, missing as missingProviderFields, pollProvider, nextCheck, nextSlot, previewRequest as providerPreview, targetFor } from "./providers";
 import { buildPayload, sentFor, sentRows, type ReviewPayload, type Post, type SenderKindAll } from "../../packages/project-core/posts";
 import { readPosts, recordPost, recordPostedByHand, setStage } from "../../packages/project-core/project-home";
@@ -1595,6 +1595,7 @@ async function replaceSchedule(s: ProjectStore, reviewId: string, when: string, 
       if (isProvider(sender.kind)) {
         const provider = { kind: sender.kind, name: sender.name, targets: sender.targets ?? {}, apps: sender.apps };
         const found = await connectProvider(sender.kind, key);
+        await noteKey(sender.id, found.status, found.ok);
         if (!found.ok) throw new Error(found.error || `Couldn't verify ${sender.name}.`);
         for (const p of frozen.payload.posts) {
           const missing = missingProviderFields(provider, p);
@@ -1701,7 +1702,9 @@ const manager = postManager({
       apps.push(id);
       if (!row.account && p.account) to[id] = p.account;
     }
-    return { payload: named(buildPayload(pack, { reviewId, project: projectName, when, apps, to, videoFile: path.basename(await resolveExportPath(directory, pack.videoExportId)) }), await channels()), packVersion: pack.version };
+    // A row's switch is for the next send: a post already scheduled for it is edited even when it is off now.
+    const live = { ...pack, apps: pack.apps.map((a) => (apps.includes(rowOf(a)) ? { ...a, on: true } : a)) };
+    return { payload: named(buildPayload(live, { reviewId, project: projectName, when, apps, to, videoFile: path.basename(await resolveExportPath(directory, pack.videoExportId)) }), await channels()), packVersion: pack.version };
   },
   sentText: (reviewId, app, account) => { const list = queue.reviews.get(reviewId)?.payload.posts ?? []; return (list.find((x) => x.app === app && x.account === account) ?? list.find((x) => x.app === app))?.text; },
   updated: (reviewId, c) => {
@@ -1726,6 +1729,10 @@ async function projectById(s: ProjectStore, projectId: unknown) {
 /** After a person's action: tell the screen, then sync that connection's list in the background. */
 const resync = (s: ProjectStore) => void workspaceProjects(s).then((list) => manager.sync(list)).catch(() => {});
 const channels = async () => channelList((await senders.list()).map(connectionInfo), (await posting.read()).channels);
+/** After Blotato answered with a saved key: a 401/403 marks it dead (chips say Reconnect), a good answer clears that. */
+async function noteKey(id: string, status: number, ok: boolean) {
+  if ((ok || keyRefused(status)) && (await senders.markKey(id, !ok).catch(() => false))) emit({ type: "posting" });
+}
 /** Each post's account name, for the review sheet and Posts. */
 const named = (p: ReviewPayload, list: Channel[]): ReviewPayload => ({ ...p, posts: p.posts.map((x) => { const h = list.find((c) => c.key === x.account)?.handle; return h ? { ...x, accountName: h } : x; }) });
 const rowParts = (id: string) => ({ app: rowApp(id), ...(rowAccount(id) ? { account: rowAccount(id) } : {}) });
@@ -1758,6 +1765,8 @@ async function deliverReview(r: Review) {
     const error = e instanceof Error ? e.message : String(e);
     result = { ok: false, status: 0, ms: 0, error, posts: r.payload.posts.map((p): SendResult["posts"][number] => ({ app: p.app, ...acctOf(p), status: "failed", error })) };
   }
+  if (sender && isProvider(sender.kind) && keyRefused(result.status)) await noteKey(sender.id, result.status, false);
+  if (sender && "live" in result && Array.isArray(result.live) && (await senders.markAccounts(sender.id, result.live).catch(() => false))) emit({ type: "posting" });
   for (const p of result.posts)
     await recordPost(r.directory, ref, { app: p.app, ...acctOf(p), status: p.status, ...(p.id ? { externalId: p.id } : {}), ...(p.url ? { url: p.url } : {}), ...(p.error ? { error: p.error } : {}), ...(p.status === "scheduled" && (p.scheduledAt || r.when) ? { scheduledAt: p.scheduledAt || r.when! } : {}) }).catch((e) => console.error("record", e));
   r.delivery = { state: result.ok ? "done" : "failed", status: result.status, ms: result.ms, ...(result.error ? { error: result.error } : {}) };
@@ -2450,11 +2459,13 @@ async function dispatch(
       return {
         projectId: store.project.id, version: pack.version, migrated, madeFor,
         canPost: saved.some(connected),
-        ...(saved.some(connected) ? {} : { connect: NOT_CONNECTED }),
+        ...(saved.some(connected) ? {} : { connect: saved.some((x) => x.keyDead) ? KEY_DEAD : NOT_CONNECTED }),
         pack,
         // Each pack row's account: where it posts (a row without an account goes to its app's first switched-on one),
         // and every field of the row: sent by that route, or added by the user by hand.
         rows: pack.apps.map((x) => { const ch = route.get(rowOf(x)); return { row: rowOf(x), app: x.app, ...(x.account ? { account: x.account } : {}), on: x.on,
+          // Where it goes, as app.route sets it: an account key, "hand", or null (the app's first switched-on account).
+          route: x.account ?? null, ...(ch ? { via: ch.key } : {}), ...(ch?.keyDead ? { reconnect: "Blotato refused the saved key: ask the user to reconnect Blotato in NamiCut" } : ch?.gone ? { reconnect: "Blotato no longer lists this account: ask the user to link it again at Blotato, then reconnect in NamiCut" } : {}),
           postsTo: ch ? `${ch.handle ?? APP_RULES[x.app].label} via ${ch.connectionName}` : x.account ? "missing: that account isn't connected any more" : "by hand",
           fields: fieldsView(ch ? ch.kind as FieldRoute : "manual", x, counts) }; }),
         accounts: list.map((c) => ({ account: c.key, app: c.app, ...(c.handle ? { name: c.handle } : {}), connection: c.connectionName, onForNewVideos: c.on })),
@@ -2526,6 +2537,13 @@ async function dispatch(
       const others = a.ops.filter((o: any) => o?.op !== "cover.add");
       for (const c of covers) if ((c.source === undefined) === (c.time === undefined)) throw new Error("cover.add needs either source (an image path) or time (seconds into the pack's video)");
       // A pack's first save starts on the Final video unless the agent picks one.
+      // app.route (the Post tab's route chip): to is an account key of that app from editor_publish_read, "hand", or null.
+      const routes = others.filter((o: any) => o?.op === "app.route");
+      if (routes.length) {
+        const list = await channels();
+        for (const o of routes) if (o.to !== null && o.to !== HAND && !list.some((c) => c.key === o.to && c.app === o.app))
+          throw new Error(`app.route to must be "hand", null or one of this app's accounts: ${list.filter((c) => c.app === o.app).map((c) => c.key).join(", ") || "none connected"}`);
+      }
       const firstVideo = delivery.finalExportId ?? delivery.exports.filter((r) => !r.kind || r.kind === "video").at(-1)?.id;
       if (!(await readDraft(directory)).pack && firstVideo) others.unshift({ op: "video", exportId: firstVideo });
       const pack = await editPack(directory, madeFor, others, a.version, { by: "agent", agent: ctx.client || "Agent" },
@@ -2602,7 +2620,7 @@ async function dispatch(
       return senders.list();
     case "publishingTest":
       if (agent) throw new Error("Only the user manages senders, in Settings → Posting");
-      return senders.test(a.sender, a.key === undefined ? undefined : String(a.key));
+      return senders.test(a.sender, a.key === undefined ? undefined : String(a.key)).finally(() => emit({ type: "posting" }));
     case "publishingSave": {
       if (agent) throw new Error("Only the user manages senders, in Settings → Posting");
       const before = await channels();
@@ -2839,7 +2857,7 @@ async function dispatch(
       if (name && !all.some(connected)) {
         // Nothing connected: the user connects Blotato in the pop-up (on this video's Post tab when it is the one on screen).
         emit({ type: "connectBlotato", projectId: store.project.id });
-        throw new Error(NOT_CONNECTED);
+        throw new Error(all.some((x) => x.keyDead) ? KEY_DEAD : NOT_CONNECTED);
       }
       const saved = name ? await senders.get(name).catch(() => { throw new Error(`No connection called "${name}". Saved: ${all.map((x) => x.name).join(", ")}.`); }) : undefined;
       const r = await openReview(store, { approvalId: ctx.approvalId, check: ctx.check, senderKind: saved ? saved.kind : "agent", sender: saved, requestedBy: "agent", agent: ctx.client || "Agent", apps: a.apps, ...at, again: !!a.again });
