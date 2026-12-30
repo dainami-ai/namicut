@@ -299,6 +299,9 @@ async function sendBlotato(s: ProviderSender, key: string, payload: ReviewPayloa
   // 2. One post per account. Each is sent once: a doubt after sending is "unknown", never a second try.
   let last = 201;
   for (const p of ready) {
+    // Next free slot: Blotato picks the time and only answers with an id, so the slot it will use is read just before,
+    // for the row and Posts to show (and for the schedule id to be found by time).
+    const slotAt = payload.slot ? await nextSlot(key, p.app, targetFor(s, p)!, { base }) : null;
     let r: Awaited<ReturnType<typeof call>>;
     try {
       r = await call(`${base}/posts`, { method: "POST", headers: h, body: JSON.stringify(blotatoBody(s, payload, p, { video, cover: covers.get(p) })) }, opts.timeoutMs ?? TIMEOUT);
@@ -312,8 +315,8 @@ async function sendBlotato(s: ProviderSender, key: string, payload: ReviewPayloa
     if (!r.res.ok) { result(p, { status: "failed", error: sentence(r.res.status === 422 || r.res.status === 400 ? `Blotato refused the ${APP_NAMES[p.app]} post: ${said(r.body, r.text) || "a field was wrong"}` : httpError(s.kind, r.res.status, r.body, r.text)) + " Nothing was posted." }); continue; }
     const id = r.body?.postSubmissionId;
     if (!id) { result(p, { status: "unknown", error: "Blotato said OK but gave no submission id, so NamiCut can't follow it. Check Blotato → Posts." }); continue; }
-    const at = r.body?.scheduledTime ? new Date(r.body.scheduledTime).toISOString() : payload.when ?? undefined;
-    result(p, { status: payload.when || payload.slot || r.body?.scheduledTime ? "scheduled" : "sending", id: String(id), ...(at && (payload.when || r.body?.scheduledTime) ? { scheduledAt: at } : {}) });
+    const at = r.body?.scheduledTime ? new Date(r.body.scheduledTime).toISOString() : payload.when ?? slotAt ?? undefined;
+    result(p, { status: payload.when || payload.slot || r.body?.scheduledTime ? "scheduled" : "sending", id: String(id), ...(at ? { scheduledAt: at } : {}) });
   }
   return done(last);
 }
