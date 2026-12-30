@@ -8,7 +8,6 @@ import { openAsBlob, promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import sharp from "sharp";
 import { APP_NAMES, type PageApp } from "../../packages/project-core/page";
 import type { PayloadPost, PostStatus, ReviewPayload } from "../../packages/project-core/posts";
 import { blotatoSendsText, blotatoTarget, sends, type Value } from "../../packages/project-core/post-fields";
@@ -201,6 +200,7 @@ export async function fitCover(file: string, max: number): Promise<string | null
   try {
     const size = (await fs.stat(file)).size;
     if (size <= max && /\.(jpe?g|png)$/i.test(file)) return file;
+    const sharp = (await import("sharp")).default;
     const out = path.join(os.tmpdir(), `namicut-cover-${createHash("sha1").update(`${file}|${size}|${max}`).digest("hex").slice(0, 16)}.jpg`);
     for (const [edge, quality] of [[1920, 90], [1280, 85], [1280, 70], [960, 60], [640, 50]] as const) {
       const buf = await sharp(file).rotate().resize(edge, edge, { fit: "inside", withoutEnlargement: true }).flatten({ background: "#000" }).jpeg({ quality }).toBuffer();

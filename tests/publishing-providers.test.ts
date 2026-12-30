@@ -4,7 +4,7 @@ import http from "node:http";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { connect, deliverProvider, pollProvider, nextCheck, previewRequest, providerBase, blotatoBody, type ProviderSender } from "../apps/desktop/providers";
+import { connect, deliverProvider, pollProvider, nextCheck, previewRequest, providerBase, blotatoBody, fitCover, type ProviderSender } from "../apps/desktop/providers";
 import { SenderStore, cleanSender, type Vault } from "../apps/desktop/publishing";
 import type { ReviewPayload } from "../packages/project-core/posts";
 
@@ -209,4 +209,25 @@ test("first comment: Blotato posts it only on Instagram and Facebook (the field 
   const b = { ...bl, targets: { ...bl.targets, instagram: [{ account: "52738", label: "ig" }] } };
   assert.equal((blotatoBody(b, pay, pay.posts[1], { video: "v" }).post.target as any).firstComment, "Link in bio");
   assert.equal((blotatoBody(b, pay, pay.posts[0], { video: "v" }).post.target as any).firstComment, undefined);
+});
+
+test("a YouTube thumbnail over Blotato's 2 MB is made smaller as a JPEG; a small JPEG or PNG is sent as it is", async (t) => {
+  const sharp = (await import("sharp")).default;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nami-cover-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const big = path.join(dir, "big.png");
+  const noise = (await import("node:crypto")).randomBytes(1600 * 1600 * 3);
+  await sharp(noise, { raw: { width: 1600, height: 1600, channels: 3 } }).png().toFile(big);
+  assert.ok((await fs.stat(big)).size > 2e6, "the test picture is over 2 MB");
+  const fit = (await fitCover(big, 2e6))!;
+  assert.match(fit, /\.jpg$/);
+  assert.ok((await fs.stat(fit)).size <= 2e6);
+  assert.equal((await sharp(fit).metadata()).format, "jpeg");
+  const small = path.join(dir, "small.png");
+  await sharp({ create: { width: 64, height: 36, channels: 3, background: "#f00" } }).png().toFile(small);
+  assert.equal(await fitCover(small, 2e6), small);
+  const webp = path.join(dir, "c.webp");
+  await sharp({ create: { width: 64, height: 36, channels: 3, background: "#0f0" } }).webp().toFile(webp);
+  assert.match((await fitCover(webp, 2e6))!, /\.jpg$/, "another format becomes a JPEG");
+  await fs.rm(fit, { force: true });
 });
