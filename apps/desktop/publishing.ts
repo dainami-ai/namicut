@@ -28,18 +28,24 @@ export type Sender = {
   /** Blotato: the ticked accounts of each app (account, plus a Facebook or LinkedIn Page or a Pinterest board). */
   targets?: Partial<Record<PageApp, Target[]>>;
   lastTest?: { ok: boolean; status: number; ms: number; at: string };
+  /** Blotato said 401/403 to the saved key: it needs its key again (Reconnect). A good check clears it. */
+  keyDead?: true;
 };
 /** A saved sender as Settings → Posting's channels see it: each app's ticked accounts, by id and name. */
-export const connectionInfo = (s: Sender): ConnectionInfo => ({ id: s.id, kind: s.kind, name: s.name, apps: s.apps,
+export const connectionInfo = (s: Sender): ConnectionInfo => ({ id: s.id, kind: s.kind, name: s.name, apps: s.apps, ...(s.keyDead ? { keyDead: true } : {}),
   ...(s.targets ? { targets: Object.fromEntries(Object.entries(s.targets).map(([app, list]) => [app, (list ?? []).map((t) => ({ id: targetId(t), label: accountName(t) }))])) } : {}) });
 /** "@sample.creator" from "Sample Creator (@sample.creator)"; a Facebook Page or board by its own name. */
 export const accountName = (t: Target) => t.pageLabel ?? /\(?(@[^\s()]+)\)?$/.exec(t.label)?.[1] ?? t.label;
 /** What the screen and agents may see: never the key. */
 export type SenderView = Sender & { hasKey: boolean };
-/** Can NamiCut post with it by itself? Blotato needs its key; Webhook and Your own API only their address. */
-export const connected = (s: SenderView) => !isProvider(s.kind) || s.hasKey;
+/** Can NamiCut post with it by itself? Blotato needs a key that works; Webhook and Your own API only their address. */
+export const connected = (s: SenderView) => !isProvider(s.kind) || (s.hasKey && !s.keyDead);
+/** Blotato's answer meaning the key itself is refused (not one account or one post). */
+export const keyRefused = (status: number) => status === 401 || status === 403;
 /** What an agent is told when it asks NamiCut to post and nothing is connected. */
 export const NOT_CONNECTED = "Nothing is connected, so NamiCut can't post or schedule this. Ask the user to connect Blotato in NamiCut: the Connect Blotato window is open there now. Or post it yourself with sender \"agent\".";
+/** The same, when the saved Blotato key was refused. */
+export const KEY_DEAD = "Blotato refused the saved key, so NamiCut can't post or schedule this. Ask the user to reconnect Blotato in NamiCut: the Connect Blotato window is open there now. Or post it yourself with sender \"agent\".";
 /** editor_publish_send's when: "now" (or left out), "next" (each account's next free slot) or an ISO time. */
 export function sendWhen(v: unknown): { when: string | null; slot?: true } {
   if (v === undefined || v === null || v === "" || v === "now") return { when: null };
@@ -254,7 +260,8 @@ export class SenderStore {
     catch (e: any) { if (e.code === "ENOENT") return []; throw e; }
     // A connection to a service NamiCut no longer posts through is removed with its key, once, with one notice.
     const gone = raw.filter((s) => s && typeof s === "object" && !["custom", "webhook", ...PROVIDERS].includes(s.kind));
-    const all = raw.filter((s) => !gone.includes(s)).map(cleanSender);
+    // keyDead is NamiCut's own note, never taken from the screen: it is kept here and set by markKey.
+    const all = raw.filter((s) => !gone.includes(s)).map((s) => ({ ...cleanSender(s), ...(s.keyDead === true && isProvider(s.kind) ? { keyDead: true as const } : {}) }));
     if (gone.length) {
       const secrets = await this.readSecrets();
       for (const s of gone) delete secrets[s.id];
@@ -294,6 +301,14 @@ export class SenderStore {
     if (!this.vault.available()) throw new Error(`The ${words.keys} isn't available, so the key can't be read.`);
     return this.vault.decrypt(Buffer.from(enc, "base64"));
   }
+  /** Remembers that Blotato refused this connection's saved key (dead) or took it (not dead). */
+  async markKey(id: string, dead: boolean) {
+    const all = await this.readAll();
+    const s = all.find((x) => x.id === id);
+    if (!s || !isProvider(s.kind) || !!s.keyDead === dead) return false;
+    await this.write(this.file(), { schemaVersion: 1, senders: all.map((x) => { if (x !== s) return x; const { keyDead: _d, ...rest } = x; return dead ? { ...rest, keyDead: true } : rest; }) });
+    return true;
+  }
   /** Bind a custom destination to the saved endpoint and credentials without putting either in the queue. */
   async destination(sender: Sender) {
     const encrypted = sender.authKind === "none" ? "" : (await this.readSecrets())[sender.id] ?? "";
@@ -304,9 +319,11 @@ export class SenderStore {
     if (isProvider((raw as any)?.kind)) {
       // Blotato: check the key and load the accounts. Read only: nothing is posted.
       const r = raw as any;
-      const key = newKey ?? (ID.test(String(r.id ?? "")) ? await this.key(r.id).catch(() => "") : "");
+      const saved = newKey === undefined && ID.test(String(r.id ?? ""));
+      const key = newKey ?? (saved ? await this.key(r.id).catch(() => "") : "");
       if (!key) throw new Error("Paste the key first.");
       const c = await this.connectProvider(r.kind, key);
+      if (saved && (c.ok || keyRefused(c.status))) await this.markKey(r.id, !c.ok);
       if (c.ok) this.passed.set(fingerprint({ kind: r.kind } as Sender, key), { at: Date.now(), status: c.status, ms: c.ms });
       return { ok: c.ok, status: c.status, ms: c.ms, posts: [], ...(c.error ? { error: c.error } : {}), sample: "", found: { accounts: c.accounts } };
     }
@@ -337,7 +354,8 @@ export class SenderStore {
       secrets[s.id] = this.vault.encrypt(newKey).toString("base64");
     }
     if (s.authKind === "none") delete secrets[s.id];
-    const next = { ...s, ...(pass ? { lastTest: { ok: true, status: pass.status, ms: pass.ms, at: new Date(pass.at).toISOString() } } : before?.lastTest ? { lastTest: before.lastTest } : {}) };
+    // A new key that passed its check is alive; without one, a dead key stays dead.
+    const next = { ...s, ...(newKey === undefined && before?.keyDead ? { keyDead: true as const } : {}), ...(pass ? { lastTest: { ok: true, status: pass.status, ms: pass.ms, at: new Date(pass.at).toISOString() } } : before?.lastTest ? { lastTest: before.lastTest } : {}) };
     await this.write(this.secretsFile(), secrets);
     // An edited sender keeps its place: the first connection for an app is the one that posts it.
     await this.write(this.file(), { schemaVersion: 1, senders: before ? all.map((x) => (x.id === s.id ? next : x)) : [...all, next] });

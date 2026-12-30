@@ -97,7 +97,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncEx
 import "./sound-pane.css";
 import { denoisePercent } from "../../../packages/project-core/sound";
 import { SoundPane, Speaker, NoiseIcon, useSoundJob } from "./sound-pane";
-import { BlotatoConnectHost, openBlotatoConnect } from "./blotato-connect";
+import { BlotatoConnectHost, connectBlotato } from "./blotato-connect";
 import { createRoot } from "react-dom/client";
 import {
   captionGaps, captionSize,
@@ -1597,7 +1597,7 @@ function App() {
       // when it is the video on screen (another open video is left as it is).
       if (e.type === "connectBlotato") {
         if (e.projectId === stateRef.current.project?.id) { setShowLibrary(null); setSettingsTab(null); setHome(false); showTab("publish", e.projectId); }
-        openBlotatoConnect();
+        void connectBlotato();
       }
       if (e.type === "showPost") { setHome(true); setPostsPage(true); setPostShown(e.reviewId); setPlaying(false); }
       // A recorded Material: back to its Record window, the clip listed there (nothing on the timeline).

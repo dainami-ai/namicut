@@ -6,12 +6,14 @@ import { PAGE_APPS, type PageApp } from "./page";
 import type { DeliveryManifest, ExportRecord } from "./delivery";
 
 /** A saved sender as Settings → Posting sees it: a connection with the apps it can post to, and each app's ticked accounts. */
-export type ConnectionInfo = { id: string; kind: string; name: string; apps: PageApp[]; targets?: Partial<Record<PageApp, { id: string; label: string }[]>> };
+export type ConnectionInfo = { id: string; kind: string; name: string; apps: PageApp[]; keyDead?: boolean; targets?: Partial<Record<PageApp, { id: string; label: string }[]>> };
 /**
  * One account on one app through one connection. `account` is the connection's id for it (none for a webhook or your
  * own API, which post wherever they post); `handle` is its name when the connection knows it.
  */
-export type Channel = { key: string; app: PageApp; connectionId: string; connectionName: string; kind: string; account?: string; handle?: string; on: boolean };
+export type Channel = { key: string; app: PageApp; connectionId: string; connectionName: string; kind: string; account?: string; handle?: string; on: boolean;
+  /** Its connection's key was refused: the chip says Reconnect. */
+  keyDead?: true };
 /** Stored switches, by channel key. A missing key means "not set by hand". */
 export type ChannelSwitches = Record<string, boolean>;
 
@@ -36,7 +38,7 @@ export function channelList(connections: ConnectionInfo[], switches: ChannelSwit
       targets.forEach((t, i) => {
         const key = channelKey(c.id, app, t?.id);
         const sw = switches[key] ?? (i === 0 && t ? switches[channelKey(c.id, app)] : undefined);
-        list.push({ ch: { key, app, connectionId: c.id, connectionName: c.name, kind: c.kind, ...(t ? { account: t.id } : {}), ...(t?.label ? { handle: t.label } : {}), on: false }, sw });
+        list.push({ ch: { key, app, connectionId: c.id, connectionName: c.name, kind: c.kind, ...(c.keyDead ? { keyDead: true as const } : {}), ...(t ? { account: t.id } : {}), ...(t?.label ? { handle: t.label } : {}), on: false }, sw });
       });
     }
     const fallback = list.some((x) => x.sw === true) ? undefined : list.find((x) => x.sw === undefined);
