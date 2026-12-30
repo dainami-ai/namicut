@@ -2799,8 +2799,7 @@ async function dispatch(
       const name = a.sender === undefined || a.sender === "agent" ? undefined : String(a.sender);
       const all = name ? await senders.list() : [];
       if (name && !all.some(connected)) {
-        // Nothing connected: the user connects Blotato in the pop-up, on this video's Post tab.
-        if (ui.displayedId !== store.project.id) try { ui.showLoaded(store.project.id); } catch {}
+        // Nothing connected: the user connects Blotato in the pop-up (on this video's Post tab when it is the one on screen).
         emit({ type: "connectBlotato", projectId: store.project.id });
         throw new Error(NOT_CONNECTED);
       }
@@ -5277,6 +5276,7 @@ async function dispatch(
       throw new Error("Unknown editor operation");
   }
 }
+const PLAIN_POSTING = new Set(["publishRead", "publishWrite", "publishSend"]);
 /** Write results by requestId for 10 minutes: a retried write (after a timeout) returns the first result. */
 const agentRequests = new RequestResults();
 /** One agent tool call: identify the session, pick its project, run it. Many agents may edit one project at once. */
@@ -5960,7 +5960,8 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
           agents.activity(session, "editing", "Editing");
         }
         const run = () => dispatch(method, args, true, ctx);
-        const result = await operationScope.run({ check: verify, inputs }, () => LIBRARY_METHODS.has(method) ? plainly(run()) : run());
+        // Library and posting refusals reach the agent in their own plain words ("connect Blotato", a wrong field key).
+        const result = await operationScope.run({ check: verify, inputs }, () => LIBRARY_METHODS.has(method) || PLAIN_POSTING.has(method) ? plainly(run()) : run());
         verify();
         if (method === "reference" && args.saved) {
           return projectResult({ revision: result.revision, looks: result.looks.map(({ copy, ...look }: { copy: unknown }) => look) });

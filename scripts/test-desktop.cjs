@@ -181,7 +181,7 @@ async function checkDesktopExtension(call) {
 
 // Shared workspace compatibility is exercised above. Upgrade the disposable
 // profile, then use the actual connector builds with no model or account.
-async function checkPermissions(call, project) {
+async function checkPermissions(call, project, evaluate) {
   const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
   const { StdioClientTransport } = require("@modelcontextprotocol/sdk/client/stdio.js");
   const profile = process.env.NAMI_USER_DATA;
@@ -474,6 +474,34 @@ async function checkPermissions(call, project) {
     await permit(manualSlot,"workspace",{folder:sourceDir,library:true,posting:true});
     await permit("cli","workspace",{library:true,posting:true});
     console.log("Browser import, actions, scoped focus, stale refusal, role changes and cross-client retry verified");
+
+    // Posting through an agent: every field of a row, one set by its key and read back. With nothing connected a
+    // NamiCut send gets the plain connect answer and NamiCut opens Connect Blotato.
+    await run(manual, "editor_open", { id: demo.id });
+    const unpacked = await run(manual, "editor_publish_read");
+    assert.equal(unpacked.canPost, false);
+    assert.match(unpacked.connect, /Ask the user to connect Blotato in NamiCut/);
+    await run(manual, "editor_publish_write", { version: unpacked.version, ops: [{ op: "title.set", text: "Agent title" },
+      { op: "app.set", app: "youtube", text: "Agent description", set: { notify: false, privacy: "Unlisted" } }] });
+    const wrongKey = await manual.callTool({ name: "editor_publish_write", arguments: { version: unpacked.version + 1, ops: [{ op: "app.set", app: "youtube", set: { playlist: "x" } }] } });
+    assert.ok(wrongKey.isError);
+    assert.match(wrongKey.content[0].text, /YouTube has no field "playlist"\. Its fields: titleId, text/);
+    const packed = await run(manual, "editor_publish_read");
+    const youtube = packed.rows.find(r => r.app === "youtube");
+    const field = key => youtube.fields.find(f => f.key === key);
+    assert.equal(youtube.postsTo, "by hand");
+    assert.equal(field("notify").value, false);
+    assert.deepEqual([field("privacy").value, field("privacy").by], ["Unlisted", "hand"]);
+    assert.equal(field("text").value, "Agent description");
+    assert.ok(!/hasKey|apiKey|secret/i.test(JSON.stringify(packed)));
+    const noConnection = await manual.callTool({ name: "editor_publish_send", arguments: { sender: "Blotato", when: "next" } });
+    assert.ok(noConnection.isError);
+    assert.match(noConnection.content[0].text, /Nothing is connected.*Ask the user to connect Blotato in NamiCut/);
+    let popUp = false;
+    for (let i = 0; i < 50 && !popUp; i++) popUp = await evaluate("!!document.querySelector('.bc-dialog')") || (await new Promise(r => setTimeout(r, 100)), false);
+    assert.ok(popUp, "Connect Blotato opens when an agent asks to post with nothing connected");
+    await evaluate("document.querySelector('.bc-dialog .bc-x').click()");
+    console.log("Agent posting: fields read, set by key and read back; nothing connected answered plainly with Connect Blotato open");
 
     const film = (await run(manual, "editor_create", { name: "Production" })).project;
     await permit(manualSlot, [film.id], { folder: sourceDir });
@@ -831,7 +859,7 @@ async function checkManualConnection(call, project, evaluate) {
     const kimi = (await call("agentApps")).find(a => a.id === "kimi");
     await call("agentDisconnect", { id: "kimi", revision: kimi.revision, workspace, enabled: mcpEnabled });
     assert.equal((await call("agentApps")).find(a => a.id === "kimi").connected, false);
-    await checkPermissions(call, project);
+    await checkPermissions(call, project, evaluate);
     await call("mcp", { enabled: false });
     assert.deepEqual(await manual(), []);
   }

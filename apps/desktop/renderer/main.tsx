@@ -1593,8 +1593,12 @@ function App() {
       // An export was deleted (Post tab).
       if (e.type === "delivery" && e.projectId === stateRef.current.project?.id) void window.nami.call("delivery").then(setDelivery).catch(() => {});
       // The notification's Review (or an Approve that couldn't go): the post opens on the Posts page.
-      // An agent asked NamiCut to post with nothing connected: the Connect Blotato pop-up, on that video's Post tab.
-      if (e.type === "connectBlotato") { setShowLibrary(null); setSettingsTab(null); setHome(false); showTab("publish", e.projectId); openBlotatoConnect(); }
+      // An agent asked NamiCut to post with nothing connected: the Connect Blotato pop-up, on that video's Post tab
+      // when it is the video on screen (another open video is left as it is).
+      if (e.type === "connectBlotato") {
+        if (e.projectId === stateRef.current.project?.id) { setShowLibrary(null); setSettingsTab(null); setHome(false); showTab("publish", e.projectId); }
+        openBlotatoConnect();
+      }
       if (e.type === "showPost") { setHome(true); setPostsPage(true); setPostShown(e.reviewId); setPlaying(false); }
       // A recorded Material: back to its Record window, the clip listed there (nothing on the timeline).
       // Only this window's own clips: one from an earlier window is saved and placed, but not adopted here.
