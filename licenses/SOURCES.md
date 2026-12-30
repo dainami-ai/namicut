@@ -15,6 +15,9 @@ repository records package download locations and integrity values in
   includes the dependency recipes and macOS build scripts. Windows uses
   [build-win64-mxe](https://github.com/libvips/build-win64-mxe).
   [libvips 8.18.7 source](https://github.com/libvips/libvips/tree/v8.18.7).
+  The bundled [libffi 3.8.0](https://github.com/libffi/libffi/tree/v3.8.0)
+  [licence](https://github.com/libffi/libffi/blob/12ffd1f9dc56fcea79d2f742f424301ae668d663/LICENSE)
+  is included in `libffi-MIT.txt`.
 - The Windows media tools come from the
   [Gyan 9.1 essentials ZIP](https://github.com/GyanD/codexffmpeg/releases/tag/9.1).
   The distributor identifies [this FFmpeg revision](https://github.com/FFmpeg/FFmpeg/tree/74e4393595cf2b5857f0da925c4e0dd74ea306e5).
