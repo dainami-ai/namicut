@@ -99,7 +99,7 @@ export function plainError(kind: ProviderKind, app: PageApp | null, raw: string,
 export function httpError(kind: ProviderKind, status: number, body: any, text: string): string {
   const p = PROVIDER_NAME[kind];
   const msg = said(body, text);
-  if (status === 401) return `${p} refused the key. Check it in Settings → Posting.`;
+  if (status === 401) return `${p} refused the key. Paste a working one in Connect Blotato.`;
   if (status === 403) return `${p} said no (403)${msg ? `: ${msg}` : ""}. API access needs a paid ${p} plan.`;
   if (status === 429) return msg && /limit/i.test(msg) && !/rate/i.test(msg) ? plainError(kind, null, msg, body?.error_code) : `${p} says too many requests. Try again in a minute.`;
   if (status >= 500) return /not found/i.test(msg) ? plainError(kind, null, msg) : `${p} had an error (${status})${msg ? `: ${msg}` : ""}.`;

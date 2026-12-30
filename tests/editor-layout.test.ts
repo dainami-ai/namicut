@@ -94,8 +94,9 @@ test("selecting into the side panel re-opens it; the lit rail icon closes it", (
   assert.deepEqual(railClick(closed, "canvas", "canvas"), { layout: DEFAULT_LAYOUT, close: false });
 });
 
-test("only full screen is allowed of the page permissions", () => {
+test("only full screen and clipboard writes are allowed of the page permissions", () => {
   assert.equal(allowPagePermission("fullscreen"), true);
+  assert.equal(allowPagePermission("clipboard-sanitized-write"), true, "Copy buttons write text");
   for (const p of ["media", "notifications", "geolocation", "clipboard-read", "openExternal", "pointerLock", "midi", "display-capture", ""])
     assert.equal(allowPagePermission(p), false, p);
 });
