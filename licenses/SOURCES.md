@@ -38,7 +38,7 @@ repository records package download locations and integrity values in
 
 ## Additional notices
 
-- [Electron](https://github.com/electron/electron/tree/v44.9.3) and Chromium
+- [Electron](https://github.com/electron/electron/tree/v44.13.3) and Chromium
   notices are in the Mac licences directory and alongside the Windows executable.
   Each export browser includes its own licence.
 - [Puppeteer](https://github.com/puppeteer/puppeteer) and its browser tools

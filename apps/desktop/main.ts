@@ -5506,7 +5506,7 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
   // needs replay protection, especially for undo without explicit change IDs.
   const request = writing && rawRequest
     ? requestIdentity([sessionId, client, setup], projectId, name, args) : undefined;
-  const repeated = request && agentRequests.repeat(request.key, request.signature);
+  const repeated = request && agentRequests.lookupRetry(request.key, request.signature);
   if (repeated) return repeated;
   if (writing) {
     // A chat that ended without saying goodbye (killed, or a one-shot run) leaves the "editing" list.
@@ -6048,14 +6048,14 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
       };
       if (method === "cutout") return perform();
       const key = requestId && requestIdentity([grant.id, String(grant.version), sessionId], projectId, name, a);
-      const previous = key && agentRequests.repeat(key.key, key.signature);
+      const previous = key && agentRequests.lookupRetry(key.key, key.signature);
       return previous || (key ? agentRequests.remember(key.key, perform(), key.signature) : perform());
     }
     if (grant.role === "viewer" || !["edit", "history", "partsWrite", "partPlace"].includes(method)) return reject();
     if (method === "partPlace" && !agents.teamOf(session)?.lead) return reject();
     // Team membership is checked by verify() and must not fork the retry history.
     const request = a.requestId && requestIdentity([grant.id, String(grant.version), sessionId], projectId, name, a);
-    const previous = request && agentRequests.repeat(request.key, request.signature);
+    const previous = request && agentRequests.lookupRetry(request.key, request.signature);
     if (previous) return previous;
     ensureIdle(view, true);
     const write = async () => {

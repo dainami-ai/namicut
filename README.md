@@ -19,11 +19,21 @@ Record your screen, edit videos, and create motion graphics with AI agents like 
 
 **Free and open source.** No NamiCut account required. Runs on Apple Silicon Macs with macOS 15 or later and on Windows 10 or 11 (x64).
 
+Created by [Calvin Hia](https://github.com/mrdainami), founder of [Dainami AI](https://github.com/dainami-ai).
+
 ## Try your first edit
 
 1. Record your screen or import a video. You can capture your camera, microphone, and system audio on separate tracks.
 2. Transcribe the recording locally. Delete a sentence in the transcript to cut that part of the video.
 3. Fine-tune the cut on the timeline, add captions, and export an MP4. Your original recording stays intact.
+
+## Explore the Community Library
+
+Open **Library → Community** to browse styles, assets and editing skills curated by the NamiCut team. Try **Big Cursor** for a screen recording. Choose **Use this style**, select your video and ask your connected agent to edit it in that style. Find your downloads in **My Library**.
+
+You can [share your own collections](docs/community-collections.md) directly with other editors. The Community Library is currently closed to public submissions.
+
+[Watch how to use a style](https://namicut.tech/library) · [Make your own style](docs/make-your-own-style.md)
 
 ## Edit with an AI agent
 
@@ -89,7 +99,7 @@ npm run pack:windows   # Windows x64 installer in release/windows/
 
 Architecture notes and current limits: [docs/development-notes.md](docs/development-notes.md).
 Interface colour tokens: [docs/design-system.md](docs/design-system.md).
-Starter packs and developer examples: [mrdainami/namicut-packs](https://github.com/mrdainami/namicut-packs).
+[Collection format](docs/community-collections.md) · [Developer examples](https://github.com/mrdainami/namicut-packs)
 
 ## Security & privacy
 
