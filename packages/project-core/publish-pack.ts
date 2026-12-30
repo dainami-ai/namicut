@@ -4,7 +4,7 @@
  */
 import { applyPageOps, cleanBlock, blockText, PAGE_APPS, APP_NAMES, type Author, type Block, type PageApp, type PageOp } from "./page";
 import type { PublishDraft } from "./home-types";
-import { checkSet } from "./post-fields";
+import { checkField, checkSet, setValue } from "./post-fields";
 
 export type PackApp = {
   app: PageApp;
@@ -240,16 +240,15 @@ export function applyPackOps(p: Pack, ops: PackOp[], author: Author, exportIds?:
         const { op: _o, app, account, ...fields } = op;
         if (!PAGE_APPS.includes(app)) throw new Error(`App must be one of ${PAGE_APPS.join(", ")}`);
         const hit = rowsNamed(next.apps, app, account);
+        // set: any field of the table by its key (text, titleId, extra.comment, notify…); null puts one back to its default.
+        const ids = { titles: next.titles.map((t) => t.id), covers: next.covers.map((c) => c.id) };
+        const byKey = Object.entries(fields.set ?? {}).map(([k, v]) => [k, checkField(app, k, v, ids)] as const);
         const mergeIn = (row: PackApp): PackApp => {
-          const merged: any = { ...row, ...fields };
+          let merged: any = { ...row, ...fields, set: row.set };
+          if (!row.set) delete merged.set;
           if (fields.titleId === null) delete merged.titleId;
           if (fields.coverId === null) delete merged.coverId;
-          // Settings merge key by key; null puts one back to the table's default.
-          if (fields.set) {
-            const set: Record<string, string | boolean> = { ...(row.set ?? {}) };
-            for (const [k, v] of Object.entries(fields.set)) if (v === null) delete set[k]; else set[k] = v;
-            if (Object.keys(set).length) merged.set = set; else delete merged.set;
-          }
+          for (const [k, v] of byKey) merged = setValue(merged, k, v ?? undefined);
           return merged;
         };
         if (hit.length) next.apps = next.apps.map((a) => (hit.includes(a) ? mergeIn(a) : a));

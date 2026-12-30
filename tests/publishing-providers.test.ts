@@ -119,6 +119,16 @@ test("Blotato schedule: presigned upload, then one post per app with scheduledTi
   assert.deepEqual(r.posts.map((p) => [p.app, p.status, p.id, p.scheduledAt]), [["youtube", "scheduled", "sub-youtube", WHEN], ["tiktok", "scheduled", "sub-tiktok", WHEN], ["facebook", "scheduled", "sub-facebook", WHEN]]);
 });
 
+test("Blotato next free slot: useNextFreeSlot and no time go out; each row records the time Blotato gives back", async (t) => {
+  const f = await files(t);
+  const at: Record<string, string> = { youtube: "2099-01-02T09:00:00Z", tiktok: "2099-01-02T10:30:00Z", facebook: "2099-01-03T08:00:00Z" };
+  const m = await api(t, blotatoRoute({ post: (r) => ({ status: 201, body: { postSubmissionId: `sub-${r.json.post.content.platform}`, scheduledTime: at[r.json.post.content.platform] } }) }));
+  const r = await deliverProvider(bl, "good-key", { ...payload(null), slot: true }, f, { base: m.base });
+  const bodies = m.seen.filter((x) => x.url === "/posts").map((x) => x.json);
+  assert.ok(bodies.length === 3 && bodies.every((b) => b.useNextFreeSlot === true && b.scheduledTime === undefined));
+  assert.deepEqual(r.posts.map((p) => [p.app, p.status, p.scheduledAt]), Object.entries(at).map(([app, t]) => [app, "scheduled", new Date(t).toISOString()]));
+});
+
 test("Blotato: a stale account id, a missing Page, a refused field and a dropped connection each fail alone and are never re-sent", async (t) => {
   const f = await files(t);
   let n = 0;

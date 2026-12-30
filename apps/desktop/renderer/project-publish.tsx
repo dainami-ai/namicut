@@ -21,6 +21,9 @@ import { rowFields, valueOf, type Field, type Value } from "../../../packages/pr
 import { rowProblem, routeOf, sendBox } from "../../../packages/project-core/post-send";
 import { AppIcon, ServiceLogo } from "./app-logos";
 import { openBlotatoConnect } from "./blotato-connect";
+import { onApp } from "./app-events";
+import { openHandList } from "./hand-list";
+import { handItems } from "../../../packages/project-core/hand-list";
 import { RescheduleDialog, UnscheduleDialog, names, takeScheduled, type AskedPost } from "./post-manage-ui";
 import "./publish-pack.css";
 import "./post-tab.css";
@@ -50,7 +53,9 @@ function useChannels() {
     load();
     window.addEventListener("focus", load);
     window.addEventListener("namicut:posting", load);
-    return () => { window.removeEventListener("focus", load); window.removeEventListener("namicut:posting", load); };
+    // A connection saved or removed anywhere (Connect pop-up, Settings, an agent's door).
+    const off = onApp((e: any) => { if (e.type === "posting") load(); });
+    return () => { window.removeEventListener("focus", load); window.removeEventListener("namicut:posting", load); off(); };
   }, []);
   return channels;
 }
@@ -321,8 +326,8 @@ const rowName = (a: PackApp, route: Route) => { const h = route.get(rowOf(a))?.h
 /** A Blotato account with a Page or board picked at connect (its channel id is account/place). */
 const placed = (ch: Channel | null | undefined) => !!ch?.account?.includes("/");
 const copy = (text: string) => void navigator.clipboard?.writeText(text);
-/** Opens Connect Blotato; after Save the tab reads the accounts again. */
-const connect = () => openBlotatoConnect({ onSaved: () => window.dispatchEvent(new Event("namicut:posting")) });
+/** Opens Connect Blotato. After Save, main says "posting" and the tab reads its accounts again. */
+const connect = () => openBlotatoConnect();
 const CopyIcon = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></svg>;
 const Plug = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4" /></svg>;
 const CopyButton = ({ label, text }: { label: string; text: string }) => (
@@ -456,7 +461,7 @@ function RowMenu({ a, pack, route, edit }: { a: PackApp; pack: Pack; route: Rout
  * An open row, drawn from the field table: the post, a thin line, its settings (then More), and the boxed By hand list
  * for what the route can't send. A by-hand row has no box: all of it is yours.
  */
-function AppBody({ a, pack, route, projectId, edit, onOpenList }: { a: PackApp; pack: Pack; route: Route; projectId: string; edit: Edit; onOpenList: (() => void) | null }) {
+function AppBody({ a, pack, route, projectId, edit, onOpenList }: { a: PackApp; pack: Pack; route: Route; projectId: string; edit: Edit; onOpenList: () => void }) {
   const [more, setMore] = useState(false);
   const how = routeOf(route.get(rowOf(a)));
   const { sent, hand } = rowFields(how, a);
@@ -493,7 +498,7 @@ function AppBody({ a, pack, route, projectId, edit, onOpenList }: { a: PackApp; 
       {more && extra.map((f) => line(f, false))}
       {box.length > 0 && (
         <section className="post-hand" aria-label="By hand">
-          <header>By hand<button className="post-text-button" disabled={!onOpenList} onClick={() => onOpenList?.()}>Open list</button></header>
+          <header>By hand<button className="post-text-button" onClick={onOpenList}>Open list</button></header>
           {box.map((f) => line(f, true))}
         </section>
       )}
@@ -507,8 +512,8 @@ function Posts({ pack, channels, route, posts, pending, edit, held, onHeldSwitch
   problems: Map<string, string | null>;
   /** Next free slot: each row's own time, by row id, while the time menu is on it. */
   slots: Map<string, string | null> | null;
-  /** Opens the hand list of a row's last send ("Open list"); null when it has none. */
-  onOpenList: (row: string) => (() => void) | null;
+  /** Opens a row's hand list ("Open list"). */
+  onOpenList: (row: string) => () => void;
   /** The ⋯ menu at the right end of the heading. */
   menu: React.ReactNode;
   /** By-hand rows already scheduled for this video (no record yet), with their time. */
@@ -703,7 +708,7 @@ const SLOTS_URL = "https://my.blotato.com/schedule";
  * by-hand rows are on. While a post is held it shows that post's time with its own buttons: Skip · Approve for one
  * waiting for approval, Unschedule · Cancel · Save for a scheduled one being edited.
  */
-function SendBar({ pack, project, route, posts, pending, problems, slots, setSlots, slotOn, setSlotOn, busy, held, recoveryTime, onUnschedule, onLeave, ensure, flush, onShow, setError }: {
+function SendBar({ pack, project, route, posts, pending, problems, slots, setSlots, slotOn, setSlotOn, busy, held, recoveryTime, onUnschedule, onLeave, ensure, flush, onShow, onFinish, setError }: {
   pack: Pack; project: { id: string; name?: string }; route: Route; posts: Post[]; pending: Map<string, string>; busy: boolean;
   problems: Map<string, string | null>;
   /** Each row's next slot time at Blotato (null while it loads, undefined before it is read). */
@@ -716,6 +721,8 @@ function SendBar({ pack, project, route, posts, pending, problems, slots, setSlo
   /** Saves the pack (creating it from the empty layout first) before anything is sent. */
   ensure: () => Promise<void>; flush: () => Promise<void>;
   onShow: (id: string) => void; setError: (s: string) => void;
+  /** After a send through a service: the rows that went (to open Finish on <app>). */
+  onFinish: (rows: PackApp[]) => void;
 }) {
   const [mine, setMine] = useState<Date | null>(null);
   useEffect(() => setMine(recoveryTime ? new Date(recoveryTime) : null), [recoveryTime]);
@@ -773,7 +780,7 @@ function SendBar({ pack, project, route, posts, pending, problems, slots, setSlo
     });
     const shown = out.find((r) => r.senderKind === "manual");
     if (shown) onShow(shown.id);
-    if (!byHand) { setMine(null); setSlotOn(false); setSlots(undefined); }
+    if (!byHand) { setMine(null); setSlotOn(false); setSlots(undefined); onFinish(rows.map((r) => r.a)); }
   });
   const approve = () => run(async () => {
     await flush();
@@ -892,11 +899,13 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
   const publishing = usePublishing(project.id);
   const [showing, setShowing] = useState<string | null>(null);
   const shown = publishing.reviews.find((r) => r.id === showing && r.requestedBy === "user");
-  // Open list: the hand list of the row's newest send.
-  const openList = (row: string) => {
-    const last = publishing.reviews.filter((r) => r.requestedBy === "user" && r.apps.includes(row)).sort((x, y) => y.createdAt.localeCompare(x.createdAt))[0];
-    return last ? () => setShowing(last.id) : null;
+  // Open list: the row's hand list (Post by hand, or Finish on <app> for what its route can't send).
+  const openList = (row: string) => () => {
+    const a = pack?.apps.find((x) => rowOf(x) === row);
+    if (pack && a) openHandList({ projectId: project.id, pack, row: a, route: routeOf(route.get(row)), vertical: shape.height > shape.width, onError: doc.setError });
   };
+  // After a send through a service: Finish on <app>, for the first row that still has something by hand.
+  const finish = (rows: PackApp[]) => { const a = pack && rows.find((x) => handItems(routeOf(route.get(rowOf(x))), pack, x).length > 0); if (a) openList(rowOf(a))(); };
   const pending = pendingApps(publishing.reviews, project.id, pack?.videoExportId ?? null, publishing.posts);
   // An agent's post for this video waiting for approval puts the send bar in waiting mode: the one that goes first,
   // the others one click away in ⋯. Edit on a scheduled post (Posts) puts it in scheduled mode instead.
@@ -1029,7 +1038,7 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
           <SendBar pack={pack} project={project} route={route} posts={publishing.posts} pending={pending} busy={busy} held={held} recoveryTime={recoveryTime}
             problems={problems} slots={slots} setSlots={setSlots} slotOn={slotOn} setSlotOn={setSlotOn}
             onUnschedule={() => setUnscheduling(true)} onLeave={() => setSchedId(null)}
-            ensure={ensure} flush={doc.flush} onShow={setShowing} setError={doc.setError} />
+            ensure={ensure} flush={doc.flush} onShow={setShowing} onFinish={finish} setError={doc.setError} />
         )}
       </div>
       {redo && scheduled && (
