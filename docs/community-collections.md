@@ -46,7 +46,8 @@ node scripts/pack-collection.mjs /path/to/my-method /path/to/files.json /path/to
 `collection.json` is always included. The tool refuses output overwrites and files
 outside the chosen folder. It does not recursively collect neighboring files.
 
-Open **Library → My Library → Connected folders → Add archive** to inspect it. Review the
+Share the `.namicutpack` file directly or host it in your own repository. To import a file
+you receive, open **Library → My Library → Connected folders → Add archive**. Review the
 files and requirements, choose a writable library folder, then add it. Existing
 versions are immutable; an update changes the collection index after validation.
 Projects retain their existing graphic and instruction copies.
@@ -60,9 +61,11 @@ package-manager installation are not supported.
 
 ## The Community shelf
 
-**Library → Community** shows one online list. People see the film, pictures, sounds and
-songs before they download anything. A downloaded item goes into the workspace's private
-packs and appears in **My Library**. Projects keep their own copy.
+The NamiCut team curates **Library → Community**. Public submissions are closed.
+Importing an archive adds it to **My Library** without publishing it.
+
+You can preview videos, images, sounds and songs before downloading them. Downloads
+appear in **My Library**. Projects keep their own copy.
 
 The shelf is a plain folder of files on a web host:
 
@@ -74,18 +77,21 @@ The app refuses redirects, sends no credentials, and checks size and SHA-256 bef
 file. An unreadable list entry is skipped; the rest still shows. An entry can name the lowest
 app version it needs in `app`, and older apps hide it.
 
-Build a shelf from a folder of packs:
+### Build a local test shelf
+
+Developers can build a separate shelf from a folder of packs.
 
 ```sh
 node scripts/build-shelf.mjs /path/to/packs /path/to/output [/path/to/current/catalogue.json]
 ```
 
-Styles stay whole; graphics, sounds, songs and skills become one item each. The script checks the
+Styles stay whole. Graphics, sounds, songs and skills become one item each. The script checks the
 six parts of each style. It adds a small silent film for each scene, graphic and transition, and the
 words and notes people read before they download. Films are kept, so a second run only makes what
 changed. To share a style made in the app, use its newest `versions/<version>` folder. With the current list it stops when an item
-changed without a higher version. It uploads nothing. Upload new files first and `catalogue.json`
-last, so nobody sees an item whose files are missing.
+changed without a higher version. The script writes local files only. It cannot update the
+NamiCut Community Library. If you host a test shelf, upload new files first and
+`catalogue.json` last, so nobody sees an item whose files are missing.
 
 A development build can read a practice shelf with `NAMI_LIBRARY_SHELF=<address>`. Packaged apps
 ignore that setting. See [Make your own style](make-your-own-style.md).
