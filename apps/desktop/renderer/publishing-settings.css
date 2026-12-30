@@ -67,3 +67,4 @@ h3.pub-title { display: flex; align-items: center; gap: 10px; }
 .sx-disclosure { margin-top: 14px; height: 28px; min-height: 28px; padding: 0; }
 .sx-missing-channels { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid var(--white-a8); }
 .sx-plat.is-dim { opacity: 0.45; }
+.sx-app-card.is-wide { grid-column: 1 / -1; }
