@@ -58,6 +58,8 @@ export type ReviewPayload = {
   project: string;
   /** ISO time to go public, or null for now. */
   when: string | null;
+  /** At each account's next free posting slot (set up in Blotato). when is then null. */
+  slot?: true;
   video: { exportId: string; file: string };
   cover: string | null;
   posts: PayloadPost[];
@@ -95,8 +97,9 @@ export function latestByApp(posts: Post[]): Post[] {
  * or already sent are left out. `to` names the account a row without one posts to.
  */
 export function buildPayload(pack: Pack, opts: {
-  reviewId: string; project: string; when: string | null; apps: string[]; videoFile: string; test?: boolean; to?: Record<string, string | undefined>;
+  reviewId: string; project: string; when: string | null; slot?: boolean; apps: string[]; videoFile: string; test?: boolean; to?: Record<string, string | undefined>;
 }): ReviewPayload {
+  if (opts.slot && opts.when) throw new Error("Pick a time or the next free slot, not both");
   if (!pack.videoExportId) throw new Error("Pick the pack's video first");
   if (!opts.apps.length) throw new Error("Nothing to send: switch on at least one app that hasn't posted yet");
   if (opts.when && !(Date.parse(opts.when) > Date.now() - 60_000)) throw new Error("Pick a time in the future");
@@ -129,7 +132,7 @@ export function buildPayload(pack: Pack, opts: {
     if (Object.keys(set).length) out.set = set;
     return out;
   });
-  return { reviewId: opts.reviewId, ...(opts.test ? { test: true as const } : {}), project: opts.project, when: opts.when, video: { exportId: pack.videoExportId, file: opts.videoFile }, cover, posts };
+  return { reviewId: opts.reviewId, ...(opts.test ? { test: true as const } : {}), project: opts.project, when: opts.when, ...(opts.slot ? { slot: true as const } : {}), video: { exportId: pack.videoExportId, file: opts.videoFile }, cover, posts };
 }
 
 export function validPost(p: any): Post {

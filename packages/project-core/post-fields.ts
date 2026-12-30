@@ -4,7 +4,7 @@
  * Blotato names checked against https://backend.blotato.com/openapi.json on 2026-12-31.
  * Defaults equal what NamiCut sent before the table, so a saved post goes out as it did.
  */
-import type { PageApp } from "./page";
+import { APP_NAMES, type PageApp } from "./page";
 import type { PackApp } from "./publish-pack";
 
 export type Route = "blotato" | "webhook" | "custom" | "manual";
@@ -171,11 +171,9 @@ export function rowFields(route: Route, row: Partial<PackApp> & { app: PageApp }
   return { sent: pick(t.sent), hand: pick(t.hand) };
 }
 
-/** A saved `set` value the table allows for this app; throws otherwise. Keys of other apps are refused. */
-export function checkSet(app: PageApp, key: string, v: unknown): Value {
-  const f = fieldOf(app, key);
-  if (!f || (OWN as readonly string[]).includes(key) || key.startsWith("extra.")) throw new Error(`${app} has no setting "${key}"`);
-  if (f.control === "ab") throw new Error(`${f.label} has nothing to set`);
+/** A value of the right kind for a field: true/false for a switch, one of the choices, a time in milliseconds. */
+function checkValue(f: Field, v: unknown): Value {
+  if (f.control === "ab") throw new Error(`${f.label} has nothing to set: it shows the other titles and covers for a test you start in the app`);
   if (f.control === "switch") {
     if (typeof v !== "boolean") throw new Error(`${f.label} must be true or false`);
     return v;
@@ -183,8 +181,51 @@ export function checkSet(app: PageApp, key: string, v: unknown): Value {
   if (typeof v !== "string") throw new Error(`${f.label} must be text`);
   if (f.options && !f.options.some((o) => o.value === v)) throw new Error(`${f.label} must be one of ${f.options.map((o) => o.value || "(off)").join(", ")}`);
   if (f.control === "moment" && v !== "" && !/^\d{1,9}$/.test(v)) throw new Error(`${f.label} must be a time in milliseconds`);
-  if (v.length > 1000) throw new Error(`${f.label} is too long (max 1000 characters)`);
   return v;
+}
+/** A saved `set` value the table allows for this app; throws otherwise. Keys of other apps are refused. */
+export function checkSet(app: PageApp, key: string, v: unknown): Value {
+  const f = fieldOf(app, key);
+  if (!f || (OWN as readonly string[]).includes(key) || key.startsWith("extra.")) throw new Error(`${app} has no setting "${key}"`);
+  const out = checkValue(f, v);
+  if (typeof out === "string" && out.length > 1000) throw new Error(`${f.label} is too long (max 1000 characters)`);
+  return out;
+}
+/**
+ * One field set by its key (any key of the table, as agents set them). null puts it back to its default.
+ * ids: the pack's titles and covers, for the A/B/C picks. Length limits are checked when the row is saved.
+ */
+export function checkField(app: PageApp, key: string, v: unknown, ids: { titles: string[]; covers: string[] }): Value | null {
+  const f = fieldOf(app, key);
+  if (!f) throw new Error(`${APP_NAMES[app]} has no field "${key}". Its fields: ${allFields(app).filter((x) => x.control !== "ab").map((x) => x.key).join(", ")}`);
+  if (v === null && f.control !== "ab") return null;
+  if (f.control === "pick-title" || f.control === "pick-cover") {
+    const [what, list] = f.control === "pick-title" ? ["title", ids.titles] : ["cover", ids.covers];
+    if (typeof v !== "string" || !list.includes(v)) throw new Error(`${f.label} must be one of the pack's ${what} ids: ${list.join(", ") || `no ${what}s yet`}`);
+    return v;
+  }
+  return checkValue(f, v);
+}
+
+/** One field as an agent reads it. by: "sent" (the route sends it) or "hand" (the user adds it in the app). */
+export type FieldView = { key: string; label: string; control: Control; choices?: { value: string; label: string }[]; value: Value | null; default?: Value;
+  by: "sent" | "hand"; more?: true; hidden?: string };
+/**
+ * Every field of a row on its route, with its value (the default when nothing is saved). A field another field hides
+ * is still listed, with `hidden` saying when it shows. A/B test is left out when the pack has one title and one cover.
+ */
+export function fieldsView(route: Route, row: Partial<PackApp> & { app: PageApp }, pack: { titles: number; covers: number }): FieldView[] {
+  const t = fieldsFor(route, row.app);
+  const one = (f: Field, by: FieldView["by"]): FieldView => ({
+    key: f.key, label: f.label, control: f.control,
+    ...(f.options ? { choices: f.options.map(({ value, label }) => ({ value, label })) } : {}),
+    value: f.control === "ab" ? null : valueOf(row, f) ?? null,
+    ...(f.default !== undefined ? { default: f.default } : {}), by,
+    ...(f.more ? { more: true as const } : {}),
+    ...(f.when && !shown(row, row.app, f) ? { hidden: `only when ${f.when.key} is ${f.when.is}` } : {}),
+  });
+  const ab = (f: Field) => f.control !== "ab" || pack.titles > 1 || pack.covers > 1;
+  return [...t.sent.filter(ab).map((f) => one(f, "sent")), ...t.hand.filter(ab).map((f) => one(f, "hand"))];
 }
 
 /**
