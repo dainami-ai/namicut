@@ -17,8 +17,8 @@ const SW = 640, SH = 400, W = 320, H = 200;
 const MARK = { x: 476, y: 96, size: 16 }; // a white square in the source picture
 const us = (s: number) => Math.round(s * 1e6);
 
-async function fixture(cursor = false) {
-  const root = await mkdtemp(path.join(tmpdir(), "nami-zoom-"));
+async function fixture(cursor = false, prefix = "nami-zoom-") {
+  const root = await mkdtemp(path.join(tmpdir(), prefix));
   execFileSync(binary("ffmpeg"), ["-v", "error", "-y", "-f", "lavfi", "-i", `color=c=black:s=${SW}x${SH}:r=30:d=3`,
     "-vf", `drawbox=x=${MARK.x}:y=${MARK.y}:w=${MARK.size}:h=${MARK.size}:color=white:t=fill`, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "15", path.join(root, "screen.mp4")]);
   let p = createProject("Zoom export");
@@ -48,7 +48,7 @@ function centroid(frame: Buffer, threshold = 128) {
 }
 
 test("Export zoom: every frame's geometry matches the shared evaluator within 1 px, sharp from the full-res source", async () => {
-  const { root, p: base } = await fixture();
+  const { root, p: base } = await fixture(false, "Director's cut, 東京-");
   try {
     const p = apply(base, { type: "zoomAdd", zoom: { assetId: "screen", start: us(0.8), end: us(2.2), level: 2, focus: { kind: "point", x: 0.7, y: 0.3 }, animation: "smooth" } }, base.revision);
     const out = await frames(p, root);
@@ -97,7 +97,7 @@ test("Export zoom graph: +1 input at most, identical filter text at 30 and 120 f
 });
 
 test("Export cursor: drawn where the evaluator puts it, in source pixels", async () => {
-  const { root, p } = await fixture(true);
+  const { root, p } = await fixture(true, "Director's cut, 東京-");
   try {
     const out = await frames(p, root);
     const { useCursorTracks } = await import("../packages/project-core/cursor-file");

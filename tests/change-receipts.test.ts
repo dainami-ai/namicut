@@ -250,22 +250,22 @@ test("the same requestId gives one result; a failed write is not remembered", as
   const requests = new RequestResults(() => now);
   let edits = 0;
   const write = async () => ({ changeId: `c_${++edits}` });
-  const first = await (requests.repeat("p\nr1") ?? requests.remember("p\nr1", write()));
-  const second = await (requests.repeat("p\nr1") ?? requests.remember("p\nr1", write()));
+  const first = await (requests.lookupRetry("p\nr1") ?? requests.remember("p\nr1", write()));
+  const second = await (requests.lookupRetry("p\nr1") ?? requests.remember("p\nr1", write()));
   assert.equal(edits, 1);
   assert.deepEqual(second, { ...first, repeatedRequest: true });
   // In flight: the retry waits for the first write instead of editing twice.
   let release!: () => void;
   const slow = requests.remember("p\nr2", new Promise<any>((r) => (release = () => r({ changeId: "c_slow" }))));
-  const retry = requests.repeat("p\nr2")!;
+  const retry = requests.lookupRetry("p\nr2")!;
   release();
   assert.equal((await retry).changeId, "c_slow");
   await slow;
   const failed = requests.remember("p\nr3", Promise.reject(new Error("refused")));
   await assert.rejects(failed);
-  assert.equal(requests.repeat("p\nr3"), undefined);
+  assert.equal(requests.lookupRetry("p\nr3"), undefined);
   now += 11 * 60_000;
-  assert.equal(requests.repeat("p\nr1"), undefined, "kept for 10 minutes");
+  assert.equal(requests.lookupRetry("p\nr1"), undefined, "kept for 10 minutes");
 });
 
 test("6 sessions x 50 random parallel edits: the project stays valid and no committed change is lost", async () => {
