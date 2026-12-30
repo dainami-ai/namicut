@@ -50,6 +50,7 @@ function change(app: PageApp, f: Field): { v: Value; want: (target: any, body: a
       if (f.list) return { v: "@one, two", want: (t) => assert.deepEqual(at(t), ["one", "two"]) };
       if (f.key === "extra.link") return { v: "https://example.com/x", want: (t) => assert.equal(at(t), "https://example.com/x") };
       return { v: `Words ${app}`, want: (t) => assert.equal(at(t), `Words ${app}`) };
+    case "ab": throw new Error(`${f.label} is never sent`);
   }
 }
 
