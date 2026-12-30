@@ -48,6 +48,19 @@ test("runtime paths resolve from the entry's folder first, then the composition 
   assert.equal(window.__namiAsset("assets/slide-01.png"), "nami-motion://asset/pkg/assets/slide-01.png");
 });
 
+test("punctuation in a nested composition and title survives player startup", () => {
+  const m = packaged("cards <demo>/index.html");
+  const target = "Scene <one>";
+  const title = 'Title <one> & "two" – 東京';
+  m.package!.targetId = target;
+  m.package!.files.push({ path: "cards <demo>/local.png", hash: "h", bytes: 1 });
+  m.parameters = { title };
+  const { window } = boot(m);
+  window.__hfVariablesByComp = {};
+  assert.equal(window.__hfVariablesByComp[target].title, title);
+  assert.equal(window.__namiAsset("local.png"), "nami-motion://asset/pkg/cards%20%3Cdemo%3E/local.png");
+});
+
 test("compositions without pinned media get no resolver", () => {
   assert.ok(!frameDocument(template("clear-title")).includes("__namiAsset"));
 });

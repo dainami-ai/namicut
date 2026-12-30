@@ -57,6 +57,11 @@ export function motionCsp(m: Motion) {
   return `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: ${id ? assets : ""}; font-src data: ${id ? assets : ""}; media-src ${media}; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'`;
 }
 
+// JSON values embedded in the player's script must stay text when the HTML parser reads them.
+function scriptData(value: unknown): string {
+  return JSON.stringify(value).replace(/</g, "\\u003c");
+}
+
 /** Media path -> pinned URL for a packaged composition. Script, style and data files are inlined by the compiler. */
 function packageMediaUrls(m: Motion): Record<string, string> {
   return Object.fromEntries((m.package?.files || []).filter(f=>!/\.(html|css|js|json)$/i.test(f.path)).map(f=>[f.path,`nami-motion://asset/${m.package!.id}/${f.path.split("/").map(encodeURIComponent).join("/")}`]));
@@ -70,7 +75,7 @@ function assetResolver(m: Motion): string {
   if (!Object.keys(urls).length) return "";
   const folder = m.package!.entry.includes("/") ? m.package!.entry.slice(0, m.package!.entry.lastIndexOf("/") + 1) : "";
   return `
-    const assetUrls=${JSON.stringify(urls).replace(/</g, "\\u003c")},entryFolder=${JSON.stringify(folder)};
+    const assetUrls=${scriptData(urls)},entryFolder=${scriptData(folder)};
     const normal=p=>{const out=[];for(const part of p.split('/')){if(!part||part==='.')continue;if(part==='..'){if(!out.length)return '';out.pop()}else out.push(part)}return out.join('/')};
     const resolveAsset=value=>{
       if(typeof value!=='string')return value;
@@ -174,20 +179,20 @@ const bindTimeline = (m: Motion) => `<script>(()=>{
     if(!root){root=document.createElement('div');root.setAttribute('data-composition-id',name);root.setAttribute('data-start','0');
       root.style.cssText='position:fixed;inset:0;pointer-events:none';document.body.append(root);}
     if(line&&key!==name)window.__timelines={[name]:line};
-    if(!root.hasAttribute('data-duration')&&line?.duration===undefined)root.setAttribute('data-duration',${JSON.stringify(String(m.duration / 1e6))});
+    if(!root.hasAttribute('data-duration')&&line?.duration===undefined)root.setAttribute('data-duration',${scriptData(String(m.duration / 1e6))});
   })();</script>`;
 export function frameDocument(m: Motion & { checkWalkthroughText?: boolean }, runtime?: string): string {
   // This runs in an opaque iframe, without a preload or native bridge.
   // Keep host declarations in an IIFE: composition scripts own their global names.
   const resolvedParameters = Object.fromEntries(Object.entries(m.parameters).map(([key,value])=>[key,typeof value==="string" && m.package?.files.some(f=>f.path===value) ? `nami-motion://asset/${m.package.id}/${value.split("/").map(encodeURIComponent).join("/")}` : value]));
-  const initial = JSON.stringify(resolvedParameters).replace(/</g, "\\u003c");
+  const initial = scriptData(resolvedParameters);
   const source=m.package ? m.source.replace("<!--namicut-runtime-->",()=>`<script>${(runtime || sharedRuntime).replace(/<\/script/gi,"<\\/script")}</script>`) : m.source;
   const bootstrap = `<script>(()=>{window.__hfVariables=${initial};${assetResolver(m)}
-    const target=${JSON.stringify(m.package?.targetId || "")};let values={};
+    const target=${scriptData(m.package?.targetId || "")};let values={};
     Object.defineProperty(window,'__hfVariablesByComp',{configurable:true,get:()=>values,set:v=>{values=v||{};if(target)values[target]=Object.assign({},values[target]||{},window.__hfVariables);}});
     // The upstream URL guard deliberately rejects custom protocols. Bind only our
     // manifest-approved media before its DOMContentLoaded runtime initializes.
-    const assets=new Set(${JSON.stringify(m.package?.files.map(f=>`nami-motion://asset/${m.package!.id}/${f.path.split("/").map(encodeURIComponent).join("/")}`) || [])});
+    const assets=new Set(${scriptData(m.package?.files.map(f=>`nami-motion://asset/${m.package!.id}/${f.path.split("/").map(encodeURIComponent).join("/")}`) || [])});
     if(assets.size)document.addEventListener('DOMContentLoaded',()=>{
       for(const el of document.querySelectorAll('img[data-var-src],video[data-var-src],audio[data-var-src],source[data-var-src]')){
         const scope=el.closest('[data-composition-id]')?.getAttribute('data-composition-id');
@@ -200,9 +205,9 @@ export function frameDocument(m: Motion & { checkWalkthroughText?: boolean }, ru
   // Parameters arrive again with every seek; resolve media paths exactly as on first load.
   const mediaUrls = packageMediaUrls(m);
   const bridge = `<script>(()=>{
-    const mediaUrls=${JSON.stringify(mediaUrls).replace(/</g, "\\u003c")};
+    const mediaUrls=${scriptData(mediaUrls)};
     const resolveParameters=p=>Object.fromEntries(Object.entries(p).map(([k,v])=>[k,typeof v==='string'&&Object.prototype.hasOwnProperty.call(mediaUrls,v)?mediaUrls[v]:v]));
-    const refs=${JSON.stringify(graphicFootage(m)).replace(/</g, "\\u003c")};
+    const refs=${scriptData(graphicFootage(m))};
     const live=[];
     if(refs.length)for(const video of document.querySelectorAll("video[data-nami-clip]")){
       const ref=refs.find(r=>r.id===video.dataset.namiClip);
@@ -219,7 +224,7 @@ export function frameDocument(m: Motion & { checkWalkthroughText?: boolean }, ru
         if(t>=0&&t<ref.duration&&Math.abs(video.currentTime-ref.start-t*ref.speed)>0.00001) video.currentTime=ref.start+t*ref.speed;
       }
     }
-    const expectedMedia=${JSON.stringify(m.package && m.media ? m.media.map(v=>`nami-motion://asset/${m.package!.id}/${v.path.split("/").map(encodeURIComponent).join("/")}`).sort() : null)};
+    const expectedMedia=${scriptData(m.package && m.media ? m.media.map(v=>`nami-motion://asset/${m.package!.id}/${v.path.split("/").map(encodeURIComponent).join("/")}`).sort() : null)};
     const checkMedia=()=>{
       if(!expectedMedia)return;
       const actual=[...document.querySelectorAll('video,audio')].filter(v=>!live.some(l=>l.video===v)&&(v.currentSrc || v.getAttribute('src'))).map(v=>v.currentSrc || v.src).sort();

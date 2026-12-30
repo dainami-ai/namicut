@@ -22,7 +22,7 @@ async function call(method, path, body) {
   const text = await res.text();
   let json = null;
   try { json = text ? JSON.parse(text) : null; } catch {}
-  return { status: res.status, json, text };
+  return { status: res.status, json };
 }
 async function listAll() {
   const out = [];
@@ -47,20 +47,20 @@ try {
   const acc = await call("GET", "/users/me/accounts");
   need("GET /users/me/accounts lists items[]", acc.status === 200 && Array.isArray(acc.json?.items), `status ${acc.status}`);
   const me = acc.json.items.find((x) => String(x.id) === ACCOUNT);
-  if (!me) { console.error(`Account ${ACCOUNT} isn't in this key's accounts: refusing to run.`); process.exit(2); }
-  if (!TEXT_OK.includes(me.platform)) { console.error(`Account ${ACCOUNT} is ${me.platform}; pick a test account on ${TEXT_OK.join(", ")} (text-only posts). Nothing was sent.`); process.exit(2); }
+  if (!me) { console.error("The configured test account was not found. Nothing was scheduled."); process.exit(2); }
+  if (!TEXT_OK.includes(me.platform)) { console.error(`Choose a test account that supports text posts on ${TEXT_OK.join(", ")}. Nothing was scheduled.`); process.exit(2); }
   const at = new Date(Date.now() + DAYS * 86400e3); at.setUTCMinutes(0, 0, 0);
   const draft = { accountId: ACCOUNT, content: { text: `${stamp} (test post, cancelled straight away)`, mediaUrls: [], platform: me.platform }, target: { targetType: me.platform } };
 
   // 1. Schedule (the same body shape NamiCut sends: scheduledTime next to post, never inside it).
   const created = await call("POST", "/posts", { post: draft, scheduledTime: at.toISOString() });
-  need("POST /posts schedules it (2xx)", created.status >= 200 && created.status < 300, `status ${created.status} ${created.text.slice(0, 200)}`);
+  need("POST /posts schedules it (2xx)", created.status >= 200 && created.status < 300, `status ${created.status}`);
   submissionId = created.json?.postSubmissionId ?? null;
   ok("POST /posts returns postSubmissionId (string)", typeof submissionId === "string");
   ok("POST /posts returns scheduledTime", typeof created.json?.scheduledTime === "string" && Date.parse(created.json.scheduledTime) === at.getTime(), String(created.json?.scheduledTime));
   ok("POST /posts response has no schedule id (NamiCut finds it in the list)", !("scheduleId" in (created.json ?? {})), Object.keys(created.json ?? {}).join(","));
   const status = await call("GET", `/posts/${encodeURIComponent(submissionId)}`);
-  ok("GET /posts/:id says scheduled with scheduledTime", status.json?.status === "scheduled" && typeof status.json?.scheduledTime === "string", JSON.stringify(status.json));
+  ok("GET /posts/:id says scheduled with scheduledTime", status.json?.status === "scheduled" && typeof status.json?.scheduledTime === "string", `status ${status.status}`);
 
   // 2. Find it in the list by account + platform + time + text (how NamiCut learns the sch_ id).
   const list = await listAll();
@@ -77,20 +77,20 @@ try {
   // 4. Move (same time of day, one day later).
   const later = new Date(at.getTime() + 86400e3);
   const moved = await call("PATCH", `/schedules/${encodeURIComponent(scheduleId)}`, { patch: { scheduledTime: later.toISOString() } });
-  ok("PATCH scheduledTime answers 204", moved.status === 204, `status ${moved.status} ${moved.text.slice(0, 200)}`);
+  ok("PATCH scheduledTime answers 204", moved.status === 204, `status ${moved.status}`);
   const afterMove = await call("GET", `/schedules/${encodeURIComponent(scheduleId)}`);
   ok("the new time shows", Date.parse(afterMove.json?.schedule?.scheduledAt) === later.getTime(), String(afterMove.json?.schedule?.scheduledAt));
 
   // 5. Edit the text: the WHOLE draft (no partial update).
   const edited = { ...afterMove.json.schedule.draft, content: { ...afterMove.json.schedule.draft.content, text: `${stamp} edited` } };
   const patched = await call("PATCH", `/schedules/${encodeURIComponent(scheduleId)}`, { patch: { draft: edited } });
-  ok("PATCH draft answers 204", patched.status === 204, `status ${patched.status} ${patched.text.slice(0, 200)}`);
+  ok("PATCH draft answers 204", patched.status === 204, `status ${patched.status}`);
   const afterEdit = await call("GET", `/schedules/${encodeURIComponent(scheduleId)}`);
   ok("the new text shows, time kept", afterEdit.json?.schedule?.draft?.content?.text === `${stamp} edited` && Date.parse(afterEdit.json?.schedule?.scheduledAt) === later.getTime());
 
   // 6. A past time is refused with 422 (NamiCut shows the reason and snaps the chip back).
   const past = await call("PATCH", `/schedules/${encodeURIComponent(scheduleId)}`, { patch: { scheduledTime: new Date(Date.now() - 86400e3).toISOString() } });
-  ok("PATCH to a past time is refused (422) with a message", past.status === 422, `status ${past.status} ${past.text.slice(0, 200)}`);
+  ok("PATCH to a past time is refused (422) with a message", past.status === 422, `status ${past.status}`);
 
   // 7. Cancel.
   const del = await call("DELETE", `/schedules/${encodeURIComponent(scheduleId)}`);
