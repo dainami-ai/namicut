@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { PAGE_APPS, type PageApp } from "../packages/project-core/page";
 import { fieldOf, fieldsFor } from "../packages/project-core/post-fields";
-import { handItems, UPLOAD_PAGE, type HandItem } from "../packages/project-core/hand-list";
+import { handItems, rowFromPost, UPLOAD_PAGE, type HandItem } from "../packages/project-core/hand-list";
+import { buildPayload } from "../packages/project-core/posts";
 import { validatePack, type Pack, type PackApp } from "../packages/project-core/publish-pack";
 
 const TITLES = [{ id: "ta", text: "Title A" }, { id: "tb", text: "Title B" }, { id: "tc", text: "Title C" }];
@@ -72,4 +73,15 @@ test("Post by hand: every app starts with the video and hides fields another cho
   // TikTok: the cover moment reads as a time.
   const tt: PackApp = { ...full("tiktok"), set: { coverAt: "75000" } };
   assert.deepEqual(handItems("manual", packOf(tt), tt).find((i) => i.label === "Cover moment"), { kind: "value", label: "Cover moment", text: "1:15" });
+});
+
+test("After a send: the list is built from what really went out", () => {
+  const row = full("youtube");
+  const p = packOf(row);
+  const sent = buildPayload(p, { reviewId: "r1", project: "P", when: null, apps: ["youtube"], videoFile: "v.mp4" }).posts[0];
+  const again = rowFromPost(p, sent);
+  assert.equal(again.titleId, "ta");
+  assert.equal(again.coverId, "cb");
+  assert.deepEqual(handItems("blotato", p, again), handItems("blotato", p, row));
+  assert.deepEqual(handItems("manual", p, again), handItems("manual", p, row));
 });

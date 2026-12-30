@@ -6,6 +6,7 @@
 import { blockText, type PageApp } from "./page";
 import { LETTERS, type Pack, type PackApp } from "./publish-pack";
 import { rowFields, valueOf, type Field, type Route } from "./post-fields";
+import type { PayloadPost } from "./posts";
 
 export type HandCover = { id: string; path: string; letter: string; picked: boolean };
 export type HandItem =
@@ -79,4 +80,18 @@ export function handItems(route: Route, pack: Pack, row: PackApp): HandItem[] {
     if (text) out.push({ kind: "text", label: "Note", text });
   }
   return out;
+}
+
+/**
+ * A sent post as a pack row, so its list shows what really went out. The pack gives the titles and covers;
+ * the post names its own (by text and file).
+ */
+export function rowFromPost(pack: Pack, x: PayloadPost): PackApp {
+  const extra = Object.fromEntries(Object.entries({ tags: x.tags, link: x.link, comment: x.comment }).filter(([, v]) => v));
+  const titleId = pack.titles.find((t) => t.text === x.title)?.id, coverId = pack.covers.find((c) => c.path === x.cover)?.id;
+  return {
+    app: x.app, on: true, text: x.text, extra,
+    ...(x.privacy ? { privacy: x.privacy } : {}), ...(x.aiLabel !== undefined ? { aiLabel: x.aiLabel } : {}),
+    ...(titleId ? { titleId } : {}), ...(coverId ? { coverId } : {}), ...(x.set ? { set: x.set } : {}),
+  };
 }
