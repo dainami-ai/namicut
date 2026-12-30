@@ -1702,7 +1702,9 @@ const manager = postManager({
       apps.push(id);
       if (!row.account && p.account) to[id] = p.account;
     }
-    return { payload: named(buildPayload(pack, { reviewId, project: projectName, when, apps, to, videoFile: path.basename(await resolveExportPath(directory, pack.videoExportId)) }), await channels()), packVersion: pack.version };
+    // A row's switch is for the next send: a post already scheduled for it is edited even when it is off now.
+    const live = { ...pack, apps: pack.apps.map((a) => (apps.includes(rowOf(a)) ? { ...a, on: true } : a)) };
+    return { payload: named(buildPayload(live, { reviewId, project: projectName, when, apps, to, videoFile: path.basename(await resolveExportPath(directory, pack.videoExportId)) }), await channels()), packVersion: pack.version };
   },
   sentText: (reviewId, app, account) => { const list = queue.reviews.get(reviewId)?.payload.posts ?? []; return (list.find((x) => x.app === app && x.account === account) ?? list.find((x) => x.app === app))?.text; },
   updated: (reviewId, c) => {
@@ -1764,6 +1766,7 @@ async function deliverReview(r: Review) {
     result = { ok: false, status: 0, ms: 0, error, posts: r.payload.posts.map((p): SendResult["posts"][number] => ({ app: p.app, ...acctOf(p), status: "failed", error })) };
   }
   if (sender && isProvider(sender.kind) && keyRefused(result.status)) await noteKey(sender.id, result.status, false);
+  if (sender && "live" in result && Array.isArray(result.live) && (await senders.markAccounts(sender.id, result.live).catch(() => false))) emit({ type: "posting" });
   for (const p of result.posts)
     await recordPost(r.directory, ref, { app: p.app, ...acctOf(p), status: p.status, ...(p.id ? { externalId: p.id } : {}), ...(p.url ? { url: p.url } : {}), ...(p.error ? { error: p.error } : {}), ...(p.status === "scheduled" && (p.scheduledAt || r.when) ? { scheduledAt: p.scheduledAt || r.when! } : {}) }).catch((e) => console.error("record", e));
   r.delivery = { state: result.ok ? "done" : "failed", status: result.status, ms: result.ms, ...(result.error ? { error: result.error } : {}) };
@@ -2462,7 +2465,7 @@ async function dispatch(
         // and every field of the row: sent by that route, or added by the user by hand.
         rows: pack.apps.map((x) => { const ch = route.get(rowOf(x)); return { row: rowOf(x), app: x.app, ...(x.account ? { account: x.account } : {}), on: x.on,
           // Where it goes, as app.route sets it: an account key, "hand", or null (the app's first switched-on account).
-          route: x.account ?? null, ...(ch ? { via: ch.key } : {}), ...(ch?.keyDead ? { reconnect: "Blotato refused the saved key: ask the user to reconnect Blotato in NamiCut" } : {}),
+          route: x.account ?? null, ...(ch ? { via: ch.key } : {}), ...(ch?.keyDead ? { reconnect: "Blotato refused the saved key: ask the user to reconnect Blotato in NamiCut" } : ch?.gone ? { reconnect: "Blotato no longer lists this account: ask the user to link it again at Blotato, then reconnect in NamiCut" } : {}),
           postsTo: ch ? `${ch.handle ?? APP_RULES[x.app].label} via ${ch.connectionName}` : x.account ? "missing: that account isn't connected any more" : "by hand",
           fields: fieldsView(ch ? ch.kind as FieldRoute : "manual", x, counts) }; }),
         accounts: list.map((c) => ({ account: c.key, app: c.app, ...(c.handle ? { name: c.handle } : {}), connection: c.connectionName, onForNewVideos: c.on })),

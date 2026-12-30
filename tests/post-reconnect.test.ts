@@ -1,4 +1,4 @@
-/* A refused Blotato key (Reconnect), and the real time of a next-free-slot post. */
+/* A refused Blotato key or an unlinked account (Reconnect), and the real time of a next-free-slot post. */
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -54,6 +54,15 @@ test("a refused key: the connection needs its key again (chips say Reconnect) un
   await store.save(sender, "new");
   assert.equal((await read()).keyDead, undefined);
   assert.equal(JSON.stringify(await store.list()).includes("new"), false, "the key is never in the list");
+
+  // An account unlinked at Blotato: its rows say Reconnect until a check with the saved key lists it again.
+  assert.equal(await store.markAccounts("b1", ["other"]), true);
+  assert.deepEqual((await read()).gone, ["1001"]);
+  assert.equal(channelList([connectionInfo(await read())])[0].gone, true);
+  await store.save(sender);
+  assert.deepEqual((await read()).gone, ["1001"], "a save keeps it");
+  await store.test({ id: "b1", kind: "blotato", name: "Blotato" });
+  assert.equal((await read()).gone, undefined);
 });
 
 test("next free slot: the post records the slot Blotato will use, so the row and Posts show its time", async (t) => {
@@ -79,7 +88,7 @@ test("next free slot: the post records the slot Blotato will use, so the row and
   t.after(() => new Promise((ok) => server.close(ok)));
   base = `http://127.0.0.1:${(server.address() as any).port}`;
   const bl: ProviderSender = { kind: "blotato", name: "Blotato", apps: ["youtube"], targets: { youtube: [{ account: "1001", label: "@me" }] } };
-  const payload = { reviewId: "rev1", project: "P", when: null, slot: true, video: { exportId: "e1", file: "v.mp4" }, cover: null, posts: [{ app: "youtube" as const, account: "b1:youtube:1001", text: "Blotato integration testing", title: "Blotato integration testing" }] };
+  const payload = { reviewId: "rev1", project: "P", when: null, slot: true as const, video: { exportId: "e1", file: "v.mp4" }, cover: null, posts: [{ app: "youtube" as const, account: "b1:youtube:1001", text: "Blotato integration testing", title: "Blotato integration testing" }] };
   const r = await deliverProvider(bl, "k", payload, { video }, { base });
   assert.deepEqual(r.posts.map((p) => [p.status, p.scheduledAt]), [["scheduled", "2027-01-01T09:00:00.000Z"]]);
   const post = seen.find((x) => x.startsWith("POST /posts "))!;

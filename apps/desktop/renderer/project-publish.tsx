@@ -342,11 +342,11 @@ function RouteChip({ a, ch, channels, rows, missing, edit }: { a: PackApp; ch: C
   const taken = (c: Channel) => rows.some((r) => r !== a && r.app === a.app && r.account === c.key);
   const to = (key: string | null) => { m.close(); edit([{ op: "app.route", app: a.app, account: a.account ?? null, to: key }]); };
   const name = (c: Channel) => c.handle ?? c.connectionName;
-  const dead = !!ch?.keyDead;
+  const dead = !!(ch?.keyDead || ch?.gone);
   return (
     <div className="post-menu-wrap" ref={m.anchor} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
       {dead ? (
-        // Blotato refused the saved key: Reconnect opens that connection's pop-up to paste a key again.
+        // Blotato refused the saved key, or no longer lists this account: Reconnect opens that connection's pop-up.
         <button className="post-route bad" aria-label={`${APP_RULES[a.app].label} goes nowhere: reconnect Blotato`} onClick={() => connect(ch!.connectionId)}>
           <ServiceLogo kind="blotato" />Reconnect
         </button>
@@ -889,7 +889,7 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
   const pack = !saved ? null : empty ? blank : saved;
   const route = useMemo(() => rowChannels(pack?.apps ?? [], channels), [pack?.apps, channels]);
   // The pre-send check, once per row: the row shows it, and Post leaves that row behind.
-  const problems = new Map((pack?.apps ?? []).map((a) => { const ch = route.get(rowOf(a)); return [rowOf(a), ch?.keyDead ? "Reconnect Blotato" : rowProblem(pack!, a, routeOf(ch), placed(ch))]; }));
+  const problems = new Map((pack?.apps ?? []).map((a) => { const ch = route.get(rowOf(a)); return [rowOf(a), ch?.keyDead || ch?.gone ? "Reconnect Blotato" : rowProblem(pack!, a, routeOf(ch), placed(ch))]; }));
   // Next free slot: each Blotato row's next slot time, read when the time menu opens.
   const [slots, setSlots] = useState<Map<string, string | null> | null | undefined>(undefined);
   const [slotOn, setSlotOn] = useState(false);

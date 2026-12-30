@@ -30,10 +30,12 @@ export type Sender = {
   lastTest?: { ok: boolean; status: number; ms: number; at: string };
   /** Blotato said 401/403 to the saved key: it needs its key again (Reconnect). A good check clears it. */
   keyDead?: true;
+  /** Blotato account ids its list no longer has (unlinked at Blotato): those rows say Reconnect until a check finds them. */
+  gone?: string[];
 };
 /** A saved sender as Settings → Posting's channels see it: each app's ticked accounts, by id and name. */
 export const connectionInfo = (s: Sender): ConnectionInfo => ({ id: s.id, kind: s.kind, name: s.name, apps: s.apps, ...(s.keyDead ? { keyDead: true } : {}),
-  ...(s.targets ? { targets: Object.fromEntries(Object.entries(s.targets).map(([app, list]) => [app, (list ?? []).map((t) => ({ id: targetId(t), label: accountName(t) }))])) } : {}) });
+  ...(s.targets ? { targets: Object.fromEntries(Object.entries(s.targets).map(([app, list]) => [app, (list ?? []).map((t) => ({ id: targetId(t), label: accountName(t), ...(s.gone?.includes(t.account) ? { gone: true } : {}) }))])) } : {}) });
 /** "@sample.creator" from "Sample Creator (@sample.creator)"; a Facebook Page or board by its own name. */
 export const accountName = (t: Target) => t.pageLabel ?? /\(?(@[^\s()]+)\)?$/.exec(t.label)?.[1] ?? t.label;
 /** What the screen and agents may see: never the key. */
@@ -261,7 +263,8 @@ export class SenderStore {
     // A connection to a service NamiCut no longer posts through is removed with its key, once, with one notice.
     const gone = raw.filter((s) => s && typeof s === "object" && !["custom", "webhook", ...PROVIDERS].includes(s.kind));
     // keyDead is NamiCut's own note, never taken from the screen: it is kept here and set by markKey.
-    const all = raw.filter((s) => !gone.includes(s)).map((s) => ({ ...cleanSender(s), ...(s.keyDead === true && isProvider(s.kind) ? { keyDead: true as const } : {}) }));
+    const all = raw.filter((s) => !gone.includes(s)).map((s) => ({ ...cleanSender(s), ...(s.keyDead === true && isProvider(s.kind) ? { keyDead: true as const } : {}),
+      ...(Array.isArray(s.gone) && s.gone.length && isProvider(s.kind) ? { gone: s.gone.map(String) } : {}) }));
     if (gone.length) {
       const secrets = await this.readSecrets();
       for (const s of gone) delete secrets[s.id];
@@ -309,6 +312,16 @@ export class SenderStore {
     await this.write(this.file(), { schemaVersion: 1, senders: all.map((x) => { if (x !== s) return x; const { keyDead: _d, ...rest } = x; return dead ? { ...rest, keyDead: true } : rest; }) });
     return true;
   }
+  /** Notes which ticked accounts Blotato's live list (ids) no longer has, and clears the ones it has again. */
+  async markAccounts(id: string, live: string[]) {
+    const all = await this.readAll();
+    const s = all.find((x) => x.id === id);
+    if (!s || !isProvider(s.kind)) return false;
+    const gone = [...new Set(Object.values(s.targets ?? {}).flat().map((t) => t!.account).filter((a) => !live.includes(a)))];
+    if (JSON.stringify(gone) === JSON.stringify(s.gone ?? [])) return false;
+    await this.write(this.file(), { schemaVersion: 1, senders: all.map((x) => { if (x !== s) return x; const { gone: _g, ...rest } = x; return gone.length ? { ...rest, gone } : rest; }) });
+    return true;
+  }
   /** Bind a custom destination to the saved endpoint and credentials without putting either in the queue. */
   async destination(sender: Sender) {
     const encrypted = sender.authKind === "none" ? "" : (await this.readSecrets())[sender.id] ?? "";
@@ -324,6 +337,7 @@ export class SenderStore {
       if (!key) throw new Error("Paste the key first.");
       const c = await this.connectProvider(r.kind, key);
       if (saved && (c.ok || keyRefused(c.status))) await this.markKey(r.id, !c.ok);
+      if (saved && c.ok) await this.markAccounts(r.id, c.accounts.map((a) => a.id));
       if (c.ok) this.passed.set(fingerprint({ kind: r.kind } as Sender, key), { at: Date.now(), status: c.status, ms: c.ms });
       return { ok: c.ok, status: c.status, ms: c.ms, posts: [], ...(c.error ? { error: c.error } : {}), sample: "", found: { accounts: c.accounts } };
     }
@@ -355,7 +369,7 @@ export class SenderStore {
     }
     if (s.authKind === "none") delete secrets[s.id];
     // A new key that passed its check is alive; without one, a dead key stays dead.
-    const next = { ...s, ...(newKey === undefined && before?.keyDead ? { keyDead: true as const } : {}), ...(pass ? { lastTest: { ok: true, status: pass.status, ms: pass.ms, at: new Date(pass.at).toISOString() } } : before?.lastTest ? { lastTest: before.lastTest } : {}) };
+    const next = { ...s, ...(newKey === undefined && before?.keyDead ? { keyDead: true as const } : {}), ...(before?.gone && newKey === undefined ? { gone: before.gone } : {}), ...(pass ? { lastTest: { ok: true, status: pass.status, ms: pass.ms, at: new Date(pass.at).toISOString() } } : before?.lastTest ? { lastTest: before.lastTest } : {}) };
     await this.write(this.secretsFile(), secrets);
     // An edited sender keeps its place: the first connection for an app is the one that posts it.
     await this.write(this.file(), { schemaVersion: 1, senders: before ? all.map((x) => (x.id === s.id ? next : x)) : [...all, next] });

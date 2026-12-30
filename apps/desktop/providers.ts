@@ -43,7 +43,7 @@ const slot = (p: { app: PageApp; account?: string }) => `${p.app}|${p.account ??
 export type FoundAccount = { app: PageApp; id: string; label: string; handle?: string; profile?: string; expired?: boolean; pages?: { id: string; label: string }[] };
 export type Found = { profiles?: { id: string; label: string }[]; accounts: FoundAccount[] };
 export type ProviderResult = { app: PageApp; account?: string; status: PostStatus; id?: string; url?: string; error?: string; scheduledAt?: string };
-export type ProviderSend = { ok: boolean; status: number; ms: number; posts: ProviderResult[]; error?: string };
+export type ProviderSend = { ok: boolean; status: number; ms: number; posts: ProviderResult[]; error?: string; /** The account ids Blotato listed while sending. */ live?: string[] };
 type Opts = { base?: string; timeoutMs?: number; uploadTimeoutMs?: number };
 
 const LIVE_BASE: Record<ProviderKind, string> = { blotato: "https://backend.blotato.com/v2" };
@@ -255,12 +255,14 @@ type Result = (p: PayloadPost, r: Omit<ProviderResult, "app" | "account">) => vo
 async function sendBlotato(s: ProviderSender, key: string, payload: ReviewPayload, ready: PayloadPost[], files: Files, base: string, opts: Opts,
   result: Result, done: (status: number, error?: string) => ProviderSend): Promise<ProviderSend> {
   const h = { "blotato-api-key": key, "content-type": "application/json" };
-  const failAll = (status: number, error: string) => { for (const p of ready) result(p, { status: "failed", error }); return done(status, error); };
+  let live: string[] | undefined;
+  const failAll = (status: number, error: string) => { for (const p of ready) result(p, { status: "failed", error }); return { ...done(status, error), live }; };
   // Blotato account ids change when an account is reconnected: check them first, so a stale one fails in plain words, not mid-send.
   try {
     const acc = await call(`${base}/users/me/accounts`, { headers: h }, 15_000);
     if (!acc.res.ok) return failAll(acc.res.status, httpError(s.kind, acc.res.status, acc.body, acc.text) + " Nothing was posted.");
-    const ids = new Set((acc.body?.items ?? []).map((x: any) => String(x.id)));
+    const ids = new Set<string>((acc.body?.items ?? []).map((x: any) => String(x.id)));
+    live = [...ids];
     for (const p of [...ready]) if (!ids.has(targetFor(s, p)!.account)) {
       result(p, { status: "failed", error: plainError(s.kind, p.app, `Account ${targetFor(s, p)!.account} not found`) + " Nothing was posted." });
       ready.splice(ready.indexOf(p), 1);
@@ -268,7 +270,7 @@ async function sendBlotato(s: ProviderSender, key: string, payload: ReviewPayloa
   } catch (e: any) {
     return failAll(0, "Couldn't reach Blotato. Nothing was sent.");
   }
-  if (!ready.length) return done(0, "Nothing could be sent: see each app.");
+  if (!ready.length) return { ...done(0, "Nothing could be sent: see each app."), live };
   // 1. Upload the video, and each row's cover where the table sends one (YouTube thumbnail, Instagram cover).
   const upload = async (file: string, name: string) => {
     const slot = await call(`${base}/media/uploads`, { method: "POST", headers: h, body: JSON.stringify({ filename: name }) });
@@ -318,7 +320,7 @@ async function sendBlotato(s: ProviderSender, key: string, payload: ReviewPayloa
     const at = r.body?.scheduledTime ? new Date(r.body.scheduledTime).toISOString() : payload.when ?? slotAt ?? undefined;
     result(p, { status: payload.when || payload.slot || r.body?.scheduledTime ? "scheduled" : "sending", id: String(id), ...(at ? { scheduledAt: at } : {}) });
   }
-  return done(last);
+  return { ...done(last), live };
 }
 
 /* ---------- Status ---------- */
