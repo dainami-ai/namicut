@@ -1,5 +1,6 @@
 // In-app updates: check, download with progress, restart to install. Never installs or restarts on its own.
 // Public packages use GitHub anonymously. Only an explicitly private feed may consult the GitHub CLI.
+import { parseHTML } from "linkedom";
 import { moveFile } from "../../packages/project-core/files";
 import { words } from "../../packages/project-core/platform-words";
 import { execFile } from "node:child_process";
@@ -66,10 +67,13 @@ export function ghToken(paths = ghPaths()): Promise<string | null> {
 
 /** Release notes as short plain text: GitHub sends HTML, generic feeds plain text or a list. */
 export function plainNotes(notes: unknown, max = 280): string {
-  const text = (Array.isArray(notes) ? notes.map((n: any) => n?.note ?? "").join("\n") : typeof notes === "string" ? notes : "")
-    .replace(/<\/(p|li|h\d|div)>|<br\s*\/?>/gi, "\n")
-    .replace(/<[^>]*>/g, "")
-    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+  const source = Array.isArray(notes) ? notes.map(n => n?.note ?? "").join("\n") : typeof notes === "string" ? notes : "";
+  // Parse once in a detached document. Only text goes to the update view.
+  const { document } = parseHTML(source);
+  document.querySelectorAll("head, style, script").forEach(el => el.remove());
+  document.querySelectorAll("br, p, li, div, h1, h2, h3, h4, h5, h6").forEach(el => el.after("\n"));
+  const text = Array.from(document.childNodes, n => n.nodeType === 8 ? "" : n.textContent).join("")
+    .replace(/\u00a0/g, " ")
     .split("\n").map((l) => l.replace(/^\s*([-*#]+|\d+[.)])\s+/, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").trim()).filter(Boolean)
     .reduce((all, line) => (all ? all + (/[.!?:]$/.test(all) ? " " : " · ") : "") + line, "");
   return text.length > max ? text.slice(0, max - 1).trimEnd() + "…" : text;

@@ -19,7 +19,11 @@ export function pieceFrames(start: number, end: number, offset: number, fps: num
   return { first: Math.max(0, k(start)), end: Math.max(0, k(end)) };
 }
 const frameTime = (k: number, offset: number, fps: number) => offset + Math.round((k * 1e6) / fps);
-const escapeFile = (f: string) => f.replace(/\\/g, "/").replace(/'/g, "'\\''").replace(/:/g, "\\:");
+// FFmpeg parses the graph quotes first and the sendcmd option escapes second.
+function escapeFile(file: string): string {
+  const option = file.split(path.sep).join("/").replace(/[\\':]/g, "\\$&");
+  return option.replace(/'/g, "'\\''");
+}
 
 type Cell = { x: number; y: number; hx: number; hy: number };
 type Atlas = { file: string; cursorSize: number; ringSize: number; cursors: Map<string, Cell>; rings: Cell[] };
