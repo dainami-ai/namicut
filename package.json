@@ -44,18 +44,18 @@
     "linkedom": "0.18.15",
     "mediabunny": "1.66.7",
     "onnxruntime-node": "1.31.1",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "sharp": "^0.35.5"
   },
   "devDependencies": {
     "@types/node": "24.19.1",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "electron": "44.9.3",
+    "electron": "44.13.3",
     "electron-builder": "26.15.3",
-    "esbuild": "0.25.12",
-    "typescript": "7.0.2"
+    "esbuild": "0.28.2",
+    "typescript": "7.1.2"
   },
   "overrides": {
     "htmlparser2@10.1.0": {
