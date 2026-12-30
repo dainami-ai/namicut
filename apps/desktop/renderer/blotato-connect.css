@@ -29,7 +29,7 @@ button.bc-x:hover { background: var(--white-a5); color: var(--gray-28); }
 .bc-accts > div { display: flex; align-items: center; gap: 12px; height: 48px; box-sizing: border-box; padding: 0 14px; }
 .bc-accts > div + div { border-top: 1px solid var(--white-a6); }
 .bc-accts .pack-pic { width: 24px; height: 24px; border-radius: 7px; flex: none; }
-.bc-accts b { width: 84px; flex: none; font-size: 12.5px; font-weight: 550; color: var(--gray-28); }
+.bc-accts b { width: 104px; flex: none; white-space: nowrap; font-size: 12.5px; font-weight: 550; color: var(--gray-28); }
 .bc-h { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gray-23); }
 .bc-accts .post-select { height: 30px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bc-accts .off b, .bc-accts .off .bc-h, .bc-accts .off .pack-pic { opacity: .45; }
