@@ -21,7 +21,7 @@ const labels = (items: HandItem[]) => items.map((i) => i.label);
 test("Post by hand: YouTube lists the video, all thumbnails, all titles and every text", () => {
   const row = full("youtube");
   const items = handItems("manual", packOf(row), row);
-  assert.deepEqual(labels(items), ["Video", "Title", "Description", "Thumbnail", "Privacy", "Tags", "First comment"]);
+  assert.deepEqual(labels(items), ["Video", "Thumbnail", "Title", "Description", "Privacy", "Tags", "First comment"]);
   const covers = items.find((i) => i.kind === "covers")!;
   assert.equal(covers.kind === "covers" && covers.covers.map((c) => `${c.letter}${c.picked ? "*" : ""}`).join(","), "A,B*,C", "the row's own cover is marked");
   const titles = items.find((i) => i.kind === "titles")!;
@@ -69,7 +69,7 @@ test("Post by hand: every app starts with the video and hides fields another cho
   const story: PackApp = { ...full("instagram"), set: { postAs: "story" } };
   assert.deepEqual(labels(handItems("manual", packOf(story), story)), ["Video", "Post as"]);
   const reel = full("instagram");
-  assert.deepEqual(labels(handItems("manual", packOf(reel), reel)), ["Video", "Post as", "Caption", "Cover", "First comment"]);
+  assert.deepEqual(labels(handItems("manual", packOf(reel), reel)), ["Video", "Cover", "Post as", "Caption", "First comment"]);
   // TikTok: the cover moment reads as a time.
   const tt: PackApp = { ...full("tiktok"), set: { coverAt: "75000" } };
   assert.deepEqual(handItems("manual", packOf(tt), tt).find((i) => i.label === "Cover moment"), { kind: "value", label: "Cover moment", text: "1:15" });

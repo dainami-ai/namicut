@@ -79,7 +79,9 @@ export function handItems(route: Route, pack: Pack, row: PackApp): HandItem[] {
     const text = blockText(b).trim();
     if (text) out.push({ kind: "text", label: "Note", text });
   }
-  return out;
+  // By hand, the files come first (mock-up 3): video, thumbnails, then titles and the rest.
+  const rank = (i: HandItem) => (i.kind === "video" ? 0 : i.kind === "covers" && hand ? 1 : i.kind === "titles" && hand ? 2 : 3);
+  return out.map((item, n) => ({ item, n })).sort((a, b) => rank(a.item) - rank(b.item) || a.n - b.n).map((x) => x.item);
 }
 
 /**
