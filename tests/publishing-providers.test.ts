@@ -74,6 +74,10 @@ function blotatoRoute(o: { accounts?: any[]; post?: (r: Req) => Ans; status?: (i
     ] } };
     if (u.pathname === "/users/me/accounts/1003/subaccounts") return { body: { items: [{ id: "777", accountId: "1003", name: "Sam AI Page" }] } };
     if (u.pathname === "/social/pinterest/boards") return { body: { items: [{ id: "b1", name: "Videos" }] } };
+    if (u.pathname === "/integrations/oauth2/discord/channels") return { body: { items: [
+      { id: "d1", name: "general", kind: "text", isActive: true }, { id: "d2", name: "ideas", kind: "forum", isActive: true }, { id: "d3", name: "off", kind: "text", isActive: false }] } };
+    if (u.pathname === "/integrations/oauth2/slack/channels") return { body: { items: [{ id: "C0123456789", name: "launches", isActive: true }, { id: "C0999999999", name: "random", isActive: false }] } };
+    if (u.pathname === "/integrations/oauth2/googlebusiness/locations") return { body: { items: [{ id: "accounts/1/locations/2", name: "Sam's Cafe", isActive: true }] } };
     if (u.pathname === "/media/uploads") { n++; return { status: 201, body: { presignedUrl: `${base}/put/${n}-${r.json.filename}`, publicUrl: `https://database.blotato.io/public/${n}-${r.json.filename}` } }; }
     if (u.pathname === "/posts" && r.method === "POST") return o.post?.(r) ?? { status: 201, body: { postSubmissionId: `sub-${r.json.post.content.platform}`, ...(r.json.scheduledTime ? { scheduledTime: r.json.scheduledTime } : {}) } };
     if (u.pathname.startsWith("/posts/")) return o.status?.(decodeURIComponent(u.pathname.slice(7))) ?? { body: { status: "in-progress" } };
@@ -240,4 +244,24 @@ test("a YouTube thumbnail over Blotato's 2 MB is made smaller as a JPEG; a small
   await sharp({ create: { width: 64, height: 36, channels: 3, background: "#0f0" } }).webp().toFile(webp);
   assert.match((await fitCover(webp, 2e6))!, /\.jpg$/, "another format becomes a JPEG");
   await fs.rm(fit, { force: true });
+});
+
+test("Blotato connect: the five new apps; Discord and Slack channels and Google locations, only those connected in Blotato", async (t) => {
+  const m = await api(t, blotatoRoute({ accounts: [
+    { id: "7", platform: "bluesky", fullname: "Sam", username: "sam.bsky.social" },
+    { id: "8", platform: "telegram", fullname: "Sam news", username: "samnews" },
+    { id: "9", platform: "discord", fullname: "Sam server", username: "samserver" },
+    { id: "10", platform: "slack", fullname: "Sam team", username: "samteam" },
+    { id: "11", platform: "googlebusiness", fullname: "Sam's Cafe", username: "samscafe" },
+  ] }));
+  const ok = await connect("blotato", "good-key", { base: m.base });
+  assert.deepEqual(ok.accounts.map((a) => [a.app, a.pages]), [
+    ["bluesky", undefined], ["telegram", undefined],
+    ["discord", [{ id: "d1", label: "#general" }]],
+    ["slack", [{ id: "C0123456789", label: "#launches" }]],
+    ["googlebusiness", [{ id: "accounts/1/locations/2", label: "Sam's Cafe" }]],
+  ]);
+  assert.deepEqual(m.seen.filter((r) => r.url.includes("integrations")).map((r) => r.url), [
+    "/integrations/oauth2/discord/channels?accountId=9", "/integrations/oauth2/slack/channels?accountId=10", "/integrations/oauth2/googlebusiness/locations?accountId=11"]);
+  assert.ok(m.seen.every((r) => r.method === "GET"), "connecting never posts");
 });
