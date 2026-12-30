@@ -59,6 +59,8 @@ export function setChannel(channels: Channel[], switches: ChannelSwitches, key: 
   return next;
 }
 
+/** A row's account when the person picked By hand: it never goes through a connection. */
+export const HAND = "hand";
 /** A Post-tab row as the routing sees it. */
 type RowLike = { app: PageApp; account?: string };
 const idOf = (r: RowLike) => (r.account ? `${r.app}|${r.account}` : r.app);
@@ -70,14 +72,14 @@ export function rowChannels(rows: RowLike[], channels: Channel[]): Map<string, C
   const out = new Map<string, Channel | null>();
   const taken = rows.flatMap((r) => (r.account ? channels.filter((c) => c.key === r.account) : []));
   for (const r of rows) {
-    if (r.account) { out.set(idOf(r), channels.find((c) => c.key === r.account) ?? null); continue; }
+    if (r.account) { out.set(idOf(r), r.account === HAND ? null : channels.find((c) => c.key === r.account) ?? null); continue; }
     const ch = channels.find((c) => c.app === r.app && c.on && !taken.some((t) => t.key === c.key || sameAccount(t, c))) ?? null;
     out.set(idOf(r), ch);
   }
   return out;
 }
 /** Whether a row with an account lost it: the account was unticked or its connection removed. */
-export const rowMissing = (r: RowLike, to: Map<string, Channel | null>) => !!r.account && !to.get(idOf(r));
+export const rowMissing = (r: RowLike, to: Map<string, Channel | null>) => !!r.account && r.account !== HAND && !to.get(idOf(r));
 
 /** The rows to post, grouped by who sends them (connection id, or null for by hand), in pack order. `to` from rowChannels of every row. */
 export function sendGroups(rows: RowLike[], to: Map<string, Channel | null>): { connectionId: string | null; apps: string[] }[] {

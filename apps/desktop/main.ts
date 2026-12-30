@@ -86,7 +86,7 @@ import { postManager } from "./post-manage-service";
 import { manageOf, managed } from "./provider-manage";
 import { pendingApps, postItems, moveToDay, scheduledParts, SCHEDULE_CHANGE_LEAD_MS, unrecordedRows } from "../../packages/project-core/post-queue";
 import { channelList, rowChannels, rowMissing, sameAccount, sendGroups, setChannel, type Channel } from "../../packages/project-core/posting";
-import { connect as connectProvider, deliverProvider, missing as missingProviderFields, pollProvider, nextCheck, previewRequest as providerPreview, targetFor } from "./providers";
+import { connect as connectProvider, deliverProvider, missing as missingProviderFields, pollProvider, nextCheck, nextSlot, previewRequest as providerPreview, targetFor } from "./providers";
 import { buildPayload, sentFor, sentRows, type ReviewPayload, type Post, type SenderKindAll } from "../../packages/project-core/posts";
 import { readPosts, recordPost, recordPostedByHand, setStage } from "../../packages/project-core/project-home";
 import type { PageApp } from "../../packages/project-core/page";
@@ -1506,7 +1506,7 @@ async function postsAll(s: ProjectStore) {
  * Post in the Post tab: pressing Post is the approval. Each switched-on app goes through the connection its channel names
  * in Settings → Posting, or by hand when none does. Everything is checked before anything is sent.
  */
-async function postFromApp(s: ProjectStore, when: string | null, again: boolean, version: number, destinations: Map<string, string | null>) {
+async function postFromApp(s: ProjectStore, when: string | null, again: boolean, version: number, destinations: Map<string, string | null>, slot = false) {
   if (!s.project) throw new Error("Open a project first");
   const { id: projectId, name: projectName } = s.project, directory = s.directory;
   const { pack } = await readPack(directory, (await readPage(directory)).madeFor);
@@ -1527,13 +1527,17 @@ async function postFromApp(s: ProjectStore, when: string | null, again: boolean,
   const batch = uid();
   const prepared = await Promise.all(sendGroups(rows, route).map(async (g) => {
     const sender = g.connectionId ? await senders.get(g.connectionId) : undefined;
+    if (slot && sender?.kind !== undefined && sender.kind !== "blotato") throw new Error(`${sender.name} has no posting slots. Pick a time instead.`);
+    // By hand never gets a time: nothing would be sent at it.
+    const at = sender ? (slot ? null : when) : null;
     const id = uid();
-    const frozen = await freeze(directory, projectName, { id, sender, apps: g.apps, when, again, destinations });
+    const frozen = await freeze(directory, projectName, { id, sender, apps: g.apps, when: at, again, destinations });
     if (frozen.packVersion !== version || frozen.apps.length !== g.apps.length) throw new Error("The post changed. Check the Post tab and try again.");
-    return { sender, id, projectId, frozen };
+    if (slot && sender) frozen.payload = { ...frozen.payload, slot: true };
+    return { sender, id, projectId, frozen, at };
   }));
   for (const p of prepared) {
-    const r = await openReview(s, { senderKind: p.sender?.kind ?? "manual", sender: p.sender, requestedBy: "user", when, again, batch, prepared: p });
+    const r = await openReview(s, { senderKind: p.sender?.kind ?? "manual", sender: p.sender, requestedBy: "user", when: p.at, again, batch, prepared: p });
     try { out.push(await approveReview(r)); }
     catch (e) {
       if (r.status === "waiting") { r.status = "skipped"; reviewChanged(r); }
@@ -2537,7 +2541,25 @@ async function dispatch(
       if (!Array.isArray(a.destinations) || !a.destinations.every((row: unknown) => Array.isArray(row) && typeof row[0] === "string" && (row[1] === null || typeof row[1] === "string"))) {
         throw new Error("Check the Post tab and try again.");
       }
-      return (await postFromApp(store, a.when ? new Date(String(a.when)).toISOString() : null, !!a.again, a.version, new Map(a.destinations))).map(reviewView);
+      if (a.slot && a.when) throw new Error("Pick a time or the next free slot, not both.");
+      return (await postFromApp(store, a.when ? new Date(String(a.when)).toISOString() : null, !!a.again, a.version, new Map(a.destinations), a.slot === true)).map(reviewView);
+    }
+    case "postSlots": {
+      // Next free slot: each Blotato row's next open time at Blotato (null: no slot set up for that account).
+      if (agent) throw new Error("Agents read slots with editor_publish_read");
+      if (!store.project || a.projectId !== store.project.id) throw new Error("Project changed");
+      const { pack } = await readPack(store.directory, (await readPage(store.directory)).madeFor);
+      const route = rowChannels(pack.apps, await channels());
+      const out: { row: string; at: string | null }[] = [];
+      for (const row of pack.apps.filter((x) => x.on)) {
+        const ch = route.get(rowOf(row));
+        if (ch?.kind !== "blotato") continue;
+        const sender = await senders.get(ch.connectionId);
+        const t = targetFor({ targets: sender.targets ?? {} }, { app: row.app, account: ch.key });
+        const key = await senders.key(sender.id).catch(() => "");
+        out.push({ row: rowOf(row), at: t && key ? await nextSlot(key, row.app, t) : null });
+      }
+      return out;
     }
     case "postReplace": {
       if (agent || a.projectId !== store.project?.id) throw new Error("Replace a scheduled post in the app");

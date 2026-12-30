@@ -193,6 +193,7 @@ export type PackOp =
   | { op: "title.set"; id?: string; text: string }
   | { op: "title.remove"; id: string }
   | { op: "app.set"; app: PageApp; account?: string | null; on?: boolean; text?: string; titleId?: string | null; coverId?: string | null; privacy?: string; aiLabel?: boolean; extra?: PackApp["extra"]; set?: Record<string, string | boolean | null> }
+  | { op: "app.route"; app: PageApp; account?: string | null; to: string | null }
   | { op: "app.remove"; app: PageApp; account?: string | null }
   | { op: "app.copy"; app: PageApp; account?: string | null; fromApp: PageApp; fromAccount?: string | null }
   | { op: "for"; id: string; apps: PageApp[] }
@@ -263,6 +264,15 @@ export function applyPackOps(p: Pack, ops: PackOp[], author: Author, exportIds?:
         }
         break;
       }
+      case "app.route": {
+        // Where one row posts: a channel key, "hand" (By hand), or null (the app's first switched-on account).
+        const [row] = rowsNamed(next.apps, op.app, op.account ?? null);
+        if (!row) throw new Error("That row isn't on this video");
+        const to = op.to || undefined;
+        if (next.apps.some((a) => a !== row && a.app === op.app && a.account === to)) throw new Error("That account already has a row");
+        next.apps = next.apps.map((a) => { if (a !== row) return a; const { account: _a, ...rest } = a; return { ...rest, ...(to ? { account: to } : {}) }; });
+        break;
+      }
       case "app.remove": {
         const hit = rowsNamed(next.apps, op.app, op.account);
         next.apps = next.apps.filter((a) => !hit.includes(a));
@@ -292,7 +302,7 @@ export function applyPackOps(p: Pack, ops: PackOp[], author: Author, exportIds?:
         break;
       }
       default:
-        throw new Error("Pack edits are video, cover.pick, cover.remove, title.set, title.remove, app.set, app.remove, app.copy, for, or block edits (add, update, move, remove)");
+        throw new Error("Pack edits are video, cover.pick, cover.remove, title.set, title.remove, app.set, app.route, app.remove, app.copy, for, or block edits (add, update, move, remove)");
     }
   }
   return validatePack(next);

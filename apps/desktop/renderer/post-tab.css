@@ -44,7 +44,6 @@
 textarea.post-field { height: auto; padding: 8px 12px; line-height: 1.5; resize: none; display: block; width: 100%; }
 .post-muted { color: var(--gray-20); font-variant-numeric: tabular-nums; }
 .post-letter { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex: none; border-radius: 5px; background: var(--gray-12); color: var(--gray-27); font-size: 11px; font-weight: 650; }
-.post-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; box-sizing: border-box; border: 1px solid var(--white-a10); border-radius: 5px; color: var(--gray-22); font-size: 11px; flex: none; }
 
 /* Switch: 30 × 18 track in a 24 px tall target. */
 .post-switch { position: relative; flex: none; box-sizing: border-box; width: 30px; height: 24px; padding: 0; border: 0; border-radius: 9px; background: transparent; }
@@ -119,19 +118,49 @@ textarea.post-field { height: auto; padding: 8px 12px; line-height: 1.5; resize:
 .post-acc-row.open .post-acc-chev { transform: rotate(180deg); }
 .post-acc-row.off .post-acc-name, .post-acc-row.off .pack-pic { opacity: .45; }
 .post-acc-head .pack-badge { flex: none; }
-.post-acc-body { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px 12px; align-items: start; padding: 4px 14px 16px 56px; }
+/* An open row, drawn from the field table: one 128 px label column, 34 px controls, 10 px between rows. */
+.post-acc-body { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 10px 12px; align-items: start; padding: 4px 14px 16px 56px; }
 .post-acc-label { font-size: 12px; color: var(--gray-22); height: 34px; line-height: 34px; white-space: nowrap; }
 .post-acc-body .post-field { width: 100%; }
-.post-acc-body > div { display: flex; align-items: center; min-height: 34px; }
-.post-acc-text { flex-direction: column; align-items: stretch !important; gap: 4px; }
+.post-acc-body > div, .post-hand > div { display: flex; align-items: center; min-height: 34px; min-width: 0; }
+.post-acc-text { flex-direction: column; align-items: stretch !important; gap: 4px; flex: 1; min-width: 0; }
 .post-count { align-self: flex-end; font-size: 11px; color: var(--accent); font-variant-numeric: tabular-nums; }
-.post-seg { display: inline-flex; align-items: center; box-sizing: border-box; height: 34px; padding: 3px; gap: 2px; background: var(--gray-5); border: 1px solid var(--gray-12); border-radius: 8px; width: max-content; }
+.post-seg { display: inline-flex; align-items: center; box-sizing: border-box; height: 34px; padding: 3px; gap: 2px; background: var(--gray-5); border: 1px solid var(--gray-12); border-radius: 8px; width: max-content; flex: none; }
 .post-seg > button { height: 26px; padding: 0 10px; border: 0; border-radius: 5px; background: transparent; color: var(--gray-21); font-size: 12px; }
 .post-seg > button:hover:not(:disabled) { color: var(--gray-28); background: var(--white-a5); }
 .post-seg > button.on { background: var(--gray-12); color: var(--gray-29); }
-.post-remove-app { margin-left: -6px; }
-.post-row-actions { gap: 4px; margin-left: -6px; }
-.post-row-actions .post-remove-app { margin-left: 0; }
+/* A/B/C picks show the pick beside the buttons: the title's text, or a small cover. */
+.post-pick { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.post-pick-text { min-width: 0; font-size: 12.5px; color: var(--gray-23); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.post-pick-cover { display: block; height: 34px; width: auto; max-width: 61px; border-radius: 5px; object-fit: cover; flex: none; }
+.post-acc-body .post-moment { width: 72px; text-align: center; font-variant-numeric: tabular-nums; }
+.post-moment[aria-invalid="true"] { border-color: var(--accent); }
+.post-with-copy { gap: 8px; }
+.post-with-copy > .post-field, .post-with-copy > .post-pick { flex: 1; }
+/* The thin line between the post and its settings. */
+.post-acc-line { grid-column: 1 / -1; height: 1px; margin: 0; border: 0; background: var(--white-a6); }
+/* More (closed by default) on the left, the row's ⋯ on the right. */
+.post-acc-body > .post-acc-more { grid-column: 1 / -1; justify-content: space-between; }
+.post-acc-more .post-text-button { margin-left: -6px; gap: 6px; }
+.post-more-chev { transition: transform .15s; }
+.post-acc-more .open .post-more-chev { transform: rotate(180deg); }
+.post-row-menu { margin-left: auto; }
+.post-row-menu .post-icon-button { width: 28px; height: 28px; border-color: transparent; background: transparent; }
+/* By hand: what the route can't send. Labels 12 px in; controls on the same x as the rows above. */
+.post-hand { grid-column: 1 / -1; display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 10px 12px; align-items: start; padding: 4px 11px 12px; border: 1px solid var(--white-a6); border-radius: 10px; background: var(--white-a3); }
+.post-hand > header { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; height: 30px; font-size: 12px; font-weight: 600; color: var(--gray-26); }
+.post-hand > header .post-text-button { margin-right: -6px; font-weight: 500; }
+/* Route chip after the app name: the account a row posts to, or By hand. */
+.post-route { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 6px 0 4px; box-sizing: border-box; border: 1px solid var(--white-a10); border-radius: 6px; background: var(--white-a3); color: var(--gray-26); font-size: 11.5px; flex: none; white-space: nowrap; }
+.post-route:hover:not(:disabled) { background: var(--white-a7); color: var(--gray-28); }
+.post-route.hand, .post-route.bad, .post-route.static { padding-left: 8px; background: transparent; color: var(--gray-22); }
+.post-route.static { padding-right: 8px; }
+.post-route.bad { border-color: var(--accent); color: var(--accent); }
+.post-route .pub-logo { width: 14px; height: 14px; border-radius: 4px; }
+.post-route .post-chev { position: static; margin: 0; color: var(--gray-20); }
+.post-menu .pub-logo { width: 16px; height: 16px; border-radius: 4px; }
+.post-when { flex: none; font-size: 11.5px; color: var(--gray-22); font-variant-numeric: tabular-nums; }
+.post-menu-side { margin-left: auto; padding-left: 28px; color: var(--gray-20); font-variant-numeric: tabular-nums; }
 .post-add-app { margin-top: 10px; width: max-content; }
 .post-acc + .post-add-app { margin-top: 10px; }
 

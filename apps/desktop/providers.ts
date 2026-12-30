@@ -169,8 +169,16 @@ export function blotatoBody(s: ProviderSender, payload: ReviewPayload, p: Payloa
   const target: Record<string, unknown> = { targetType: platform, ...place, ...blotatoTarget(p.app, values, { title: p.title, cover: media.cover }) };
   return {
     post: { accountId: t.account, content: { text: blotatoSendsText(p.app, values) ? p.text : "", mediaUrls: [media.video], platform }, target },
-    ...(payload.when ? { scheduledTime: new Date(payload.when).toISOString() } : {}),
+    ...(payload.slot ? { useNextFreeSlot: true } : payload.when ? { scheduledTime: new Date(payload.when).toISOString() } : {}),
   };
+}
+/** Next free slot: the account's next open posting-slot time at Blotato, or null (no slot set up, or no answer). */
+export async function nextSlot(key: string, app: PageApp, t: Target, opts: Opts = {}): Promise<string | null> {
+  const base = opts.base ?? providerBase("blotato");
+  const body = { platform: app === "x" ? "twitter" : app, accountId: t.account, subaccountId: t.page ?? null };
+  const r = await call(`${base}/schedule/slots/next-available`, { method: "POST", headers: { "blotato-api-key": key, "content-type": "application/json" }, body: JSON.stringify(body) }, 15_000).catch(() => null);
+  const at = r?.res.ok ? r.body?.slot?.slotTime : undefined;
+  return typeof at === "string" && Date.parse(at) ? new Date(at).toISOString() : null;
 }
 /** The cover a row posts with, inside the project (publish-files/…). Sends from before rows had covers use the pack's. */
 export const coverOf = (payload: ReviewPayload, p: PayloadPost) => p.cover ?? payload.cover ?? undefined;
@@ -305,7 +313,7 @@ async function sendBlotato(s: ProviderSender, key: string, payload: ReviewPayloa
     const id = r.body?.postSubmissionId;
     if (!id) { result(p, { status: "unknown", error: "Blotato said OK but gave no submission id, so NamiCut can't follow it. Check Blotato → Posts." }); continue; }
     const at = r.body?.scheduledTime ? new Date(r.body.scheduledTime).toISOString() : payload.when ?? undefined;
-    result(p, { status: payload.when || r.body?.scheduledTime ? "scheduled" : "sending", id: String(id), ...(at && (payload.when || r.body?.scheduledTime) ? { scheduledAt: at } : {}) });
+    result(p, { status: payload.when || payload.slot || r.body?.scheduledTime ? "scheduled" : "sending", id: String(id), ...(at && (payload.when || r.body?.scheduledTime) ? { scheduledAt: at } : {}) });
   }
   return done(last);
 }

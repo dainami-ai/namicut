@@ -59,6 +59,7 @@ import "./post-queue.test";
 import "./post-manage.test";
 import "./many-accounts.test";
 import "./post-fields.test";
+import "./post-send.test";
 import "./blotato-connect.test";
 import "./lane-order.test";
 import "./shortcuts.test";

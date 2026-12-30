@@ -58,6 +58,8 @@ export type ReviewPayload = {
   project: string;
   /** ISO time to go public, or null for now. */
   when: string | null;
+  /** Next free slot: the service picks each account's next posting slot (then `when` is null). */
+  slot?: true;
   video: { exportId: string; file: string };
   cover: string | null;
   posts: PayloadPost[];
