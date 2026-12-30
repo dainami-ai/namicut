@@ -1,3 +1,4 @@
+import "./telemetry.test";
 import "./public-updates.test";
 import "./release-windows.test";
 import "./windows-files.test";
