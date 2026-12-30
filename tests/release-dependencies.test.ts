@@ -61,7 +61,11 @@ test("both builders ship readable notices and keep maps and test bundles out of 
     "143764b952fdb1a7c69ce653bfba74a7744d6a8a573bfb73e235fba356c83de3", "match the full upstream ONNX Runtime 1.31.1 notice");
   assert.match(read("LGPL-3.0.txt"), /GNU LESSER GENERAL PUBLIC LICENSE/);
   assert.match(read("GPL-3.0.txt"), /GNU GENERAL PUBLIC LICENSE/);
-  assert.ok(read("SOURCES.md").includes("libvips " + JSON.parse(read("libvips-versions.json")).vips));
+  const versions = JSON.parse(read("libvips-versions.json"));
+  assert.ok(read("SOURCES.md").includes("libvips " + versions.vips));
+  assert.equal(versions.ffi, "3.8.0", "Review the libffi notice when updating libvips");
+  assert.equal(createHash("sha256").update(read("libffi-MIT.txt").replace(/\r\n/g, "\n")).digest("hex"),
+    "17b64dc60f3b6897a60f971e288b973f655c2edcdf08b25f3c3dd5549857881c", "match the full upstream libffi 3.8.0 licence");
   assert.match(read("libvips-package.md"), /libvips/);
   const notices = read("npm.txt");
   for (const name of ["domutils", "electron-updater", "onnxruntime-node", "mediabunny", "@hyperframes/core", "react"])
