@@ -438,7 +438,7 @@ export class RequestResults {
   ) {}
 
   /** The first result for this key, marked `repeatedRequest`, while it is still kept. */
-  repeat(key: string, signature = ""): Promise<any> | undefined {
+  lookupRetry(key: string, signature = ""): Promise<any> | undefined {
     const now = this.now();
     for (const [k, v] of this.results) if (now - v.at > this.ttlMs) this.results.delete(k);
     const first = this.results.get(key);

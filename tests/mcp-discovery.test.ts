@@ -138,15 +138,15 @@ test("retry separates callers and projects and refuses changed inputs even while
   let done!: () => void;
   results.remember(key, new Promise(resolve => { done = () => resolve({ ok: true }); }), signature);
   now = 200;
-  assert.equal(results.repeat(id("other").key, signature), undefined);
-  assert.equal(results.repeat(id("s", "other").key, signature), undefined);
+  assert.equal(results.lookupRetry(id("other").key, signature), undefined);
+  assert.equal(results.lookupRetry(id("s", "other").key, signature), undefined);
   for (const changed of [id("s","p","editor_history"),id("s","p","editor_edit",{ b: 3 })])
-    assert.throws(() => results.repeat(key, changed.signature), { code: "request_conflict" });
-  const retry = results.repeat(key, id("s","p","editor_edit",{ b: 2, a: 1 }).signature);
+    assert.throws(() => results.lookupRetry(key, changed.signature), { code: "request_conflict" });
+  const retry = results.lookupRetry(key, id("s","p","editor_edit",{ b: 2, a: 1 }).signature);
   done();
   assert.deepEqual(await retry, { ok: true, repeatedRequest: true });
   results.clear();
-  assert.equal(results.repeat(key, signature), undefined);
+  assert.equal(results.lookupRetry(key, signature), undefined);
 });
 
 test("a lost write response never repeats the edit and structured conflict data survives", async t => {
