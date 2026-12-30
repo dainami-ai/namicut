@@ -19,6 +19,8 @@ Record your screen, edit videos, and create motion graphics with AI agents like 
 
 **Free and open source.** No NamiCut account required. Runs on Apple Silicon Macs with macOS 15 or later and on Windows 10 or 11 (x64).
 
+Created by [Calvin Hia](https://github.com/mrdainami), founder of [Dainami AI](https://github.com/dainami-ai).
+
 ## Try your first edit
 
 1. Record your screen or import a video. You can capture your camera, microphone, and system audio on separate tracks.
