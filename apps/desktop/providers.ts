@@ -18,11 +18,21 @@ export const PROVIDER_NAME: Record<ProviderKind, string> = { blotato: "Blotato" 
 /** Where each app's connection is fixed when it expires. */
 const RECONNECT: Record<ProviderKind, string> = { blotato: "Blotato → Accounts" };
 /** Apps Blotato can post a video to. */
-export const PROVIDER_APPS: PageApp[] = ["youtube", "tiktok", "instagram", "facebook", "linkedin", "x", "threads", "pinterest"];
-/** Apps that need a second pick: a Facebook Page or a Pinterest board (LinkedIn Page is optional). */
+export const PROVIDER_APPS: PageApp[] = ["youtube", "tiktok", "instagram", "facebook", "linkedin", "x", "threads", "pinterest", "bluesky", "telegram", "discord", "slack", "googlebusiness"];
+/** Apps that need a second pick: a Facebook Page, a Pinterest board, a Discord or Slack channel, a Google location (LinkedIn Page is optional). */
 export const NEEDS_PAGE: Partial<Record<PageApp, { what: string; required: boolean }>> = {
   facebook: { what: "Page", required: true }, pinterest: { what: "Board", required: true }, linkedin: { what: "Page", required: false },
+  discord: { what: "Channel", required: true }, slack: { what: "Channel", required: true }, googlebusiness: { what: "Location", required: true },
 };
+/**
+ * Where an app's places are listed: Discord and Slack channels, Google locations. Only the ones already connected in
+ * Blotato (isActive) can be posted to. Discord forum channels are left out: a post there needs a forum title.
+ */
+const PLACE_LIST: Partial<Record<PageApp, string>> = {
+  discord: "/integrations/oauth2/discord/channels", slack: "/integrations/oauth2/slack/channels", googlebusiness: "/integrations/oauth2/googlebusiness/locations",
+};
+/** The post.target field each app's place goes in. */
+const PLACE_WIRE: Partial<Record<PageApp, string>> = { facebook: "pageId", linkedin: "pageId", pinterest: "boardId", discord: "channelId", slack: "channelId", googlebusiness: "locationId" };
 
 /** One ticked account in a saved sender. account: Blotato account id; page: a Facebook or LinkedIn Page, or a board. */
 export type Target = { account: string; label: string; page?: string; pageLabel?: string };
@@ -131,6 +141,12 @@ export async function connect(kind: ProviderKind, key: string, opts: Opts = {}):
         const b = await call(`${base}/social/pinterest/boards?accountId=${encodeURIComponent(it.id)}`, { headers: h }, opts.timeoutMs ?? 15_000).catch(() => null);
         found.pages = (b?.res.ok ? b.body?.items ?? [] : []).filter((x: any) => x?.id).map((x: any) => ({ id: String(x.id), label: String(x.name ?? x.id) }));
       }
+      if (PLACE_LIST[app]) {
+        const b = await call(`${base}${PLACE_LIST[app]}?accountId=${encodeURIComponent(it.id)}`, { headers: h }, opts.timeoutMs ?? 15_000).catch(() => null);
+        if (b?.res.status === 422) found.expired = true;
+        found.pages = (b?.res.ok ? b.body?.items ?? [] : []).filter((x: any) => x?.id && x.isActive && x.kind !== "forum")
+          .map((x: any) => ({ id: String(x.id), label: app === "googlebusiness" ? String(x.name ?? x.id) : `#${String(x.name ?? x.id).replace(/^#/, "")}` }));
+      }
       accounts.push(found);
     }
     return { ok: true, status: r.res.status, ms: Date.now() - started, accounts };
@@ -165,7 +181,8 @@ export function blotatoBody(s: ProviderSender, payload: ReviewPayload, p: Payloa
   const t = targetFor(s, p)!;
   const platform = p.app === "x" ? "twitter" : p.app;
   const values = valuesOf(p);
-  const place = p.app === "facebook" ? { pageId: t.page } : p.app === "linkedin" && t.page ? { pageId: t.page } : p.app === "pinterest" ? { boardId: t.page } : {};
+  const wire = PLACE_WIRE[p.app];
+  const place = wire && (NEEDS_PAGE[p.app]?.required || t.page) ? { [wire]: t.page } : {};
   const target: Record<string, unknown> = { targetType: platform, ...place, ...blotatoTarget(p.app, values, { title: p.title, cover: media.cover }) };
   return {
     post: { accountId: t.account, content: { text: blotatoSendsText(p.app, values) ? p.text : "", mediaUrls: [media.video], platform }, target },

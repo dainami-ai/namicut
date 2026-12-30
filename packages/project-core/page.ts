@@ -7,11 +7,12 @@ export const BLOCK_TYPES = [
   "table", "divider", "image", "video", "file", "link",
 ] as const;
 export type BlockType = (typeof BLOCK_TYPES)[number];
-export const PAGE_APPS = ["youtube", "tiktok", "instagram", "facebook", "linkedin", "x", "threads", "pinterest"] as const;
+export const PAGE_APPS = ["youtube", "tiktok", "instagram", "facebook", "linkedin", "x", "threads", "pinterest", "bluesky", "telegram", "discord", "slack", "googlebusiness"] as const;
 export type PageApp = (typeof PAGE_APPS)[number];
 export const APP_NAMES: Record<PageApp, string> = {
   youtube: "YouTube", tiktok: "TikTok", instagram: "Instagram", facebook: "Facebook",
   linkedin: "LinkedIn", x: "X", threads: "Threads", pinterest: "Pinterest",
+  bluesky: "Bluesky", telegram: "Telegram", discord: "Discord", slack: "Slack", googlebusiness: "Google Business",
 };
 export type Block = {
   id: string;

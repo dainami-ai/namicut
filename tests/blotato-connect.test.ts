@@ -19,7 +19,7 @@ test("Connect Blotato: four steps, the only two notes, and Check key waits for a
   assert.ok(html.includes("Needs a paid Blotato plan."));
   assert.equal((html.match(/<small>/g) ?? []).length, 2, "no other explanation lines");
   assert.equal((html.match(/home-primary/g) ?? []).length, 1, "one coral button");
-  assert.equal((html.match(/class="pack-pic /g) ?? []).length, 8, "logos of the eight apps NamiCut posts to");
+  assert.equal((html.match(/class="pack-pic /g) ?? []).length, 13, "logos of the thirteen apps NamiCut posts to");
   assert.match(html, /<button class="post-button" disabled="">Check key<\/button>/);
   const typed = renderToStaticMarkup(React.createElement(Steps, { value: "k", busy: false, hasKey: false, onChange: () => {}, onCheck: () => {} }));
   assert.match(typed, /<button class="post-button">Check key<\/button>/);
@@ -52,4 +52,21 @@ test("Connect Blotato: saved accounts keep their switch and place; Save stores w
   assert.equal(again.find((r) => r.app === "youtube")!.on, false);
   assert.equal(again.find((r) => r.app === "linkedin")!.place, "p1");
   assert.equal(again.find((r) => r.app === "tiktok")!.on, true, "a newly linked account starts on");
+});
+
+test("Connect Blotato: Discord and Slack get a channel menu, Google Business a location menu; none of them can be on without one", () => {
+  const more: FoundAccount[] = [
+    { app: "googlebusiness", id: "11", label: "Dainami Cafe", pages: [{ id: "accounts/1/locations/2", label: "Dainami Cafe" }] },
+    { app: "slack", id: "10", label: "Dainami", pages: [{ id: "C0123456789", label: "#launches" }] },
+    { app: "discord", id: "9", label: "Dainami server", pages: [] },
+    { app: "telegram", id: "8", label: "Dainami news", handle: "@dainaminews" },
+    { app: "bluesky", id: "7", label: "calvin.bsky.social", handle: "@calvin.bsky.social" },
+  ];
+  const rows = rowsOf(more, undefined);
+  assert.deepEqual(rows.map((r) => [r.app, r.on, r.place]), [["bluesky", true, ""], ["telegram", true, ""], ["discord", false, ""], ["slack", true, "C0123456789"], ["googlebusiness", true, "accounts/1/locations/2"]]);
+  assert.deepEqual(placesOf(more[1]).map((p) => p.label), ["#launches"], "no \"You\" choice: a channel is needed");
+  const html = renderToStaticMarkup(React.createElement(Accounts, { rows, onSwitch: () => {}, onPlace: () => {} }));
+  assert.equal((html.match(/class="post-select"/g) ?? []).length, 3, "menus only for Discord, Slack, Google Business");
+  for (const t of ["Bluesky", "Telegram", "Discord", "Slack", "Google Business", "#launches", "No channels", "@dainaminews"]) assert.ok(html.includes(t), t);
+  assert.deepEqual(targetsOf(rows).slack, [{ account: "10", label: "Dainami", page: "C0123456789", pageLabel: "#launches" }]);
 });
