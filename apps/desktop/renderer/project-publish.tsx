@@ -1,5 +1,5 @@
 import { words } from "../../../packages/project-core/platform-words";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DeliveryManifest, ExportRecord } from "../../../packages/project-core/delivery";
 import { PAGE_APPS, blockText, type Block, type Page, type PageApp, type PageOp } from "../../../packages/project-core/page";
 import {
@@ -9,7 +9,7 @@ import {
 import { sentFor, sentRows, type PayloadPost, type Post } from "../../../packages/project-core/posts";
 import { pendingApps, SCHEDULE_CHANGE_LEAD_MS, unrecordedRows } from "../../../packages/project-core/post-queue";
 import {
-  addable, coverTile, dayText, defaultPostTime, exportChoices, lengthText, rowChannels, rowMissing, sizeText, stageBox, startRows,
+  HAND, addable, coverTile, dayText, defaultPostTime, exportChoices, lengthText, rowChannels, rowMissing, sizeText, stageBox, startRows,
   type Channel, type ExportChoice,
 } from "../../../packages/project-core/posting";
 import { PageEditor, PageNotices, useSaved, type DocKind, type MenuItem } from "./page-blocks";
@@ -17,7 +17,13 @@ import { useDialogFocus } from "./dialog-focus";
 import { Dialog, Pop, useMenu } from "./layer";
 import { Player } from "./post-player";
 import { usePublishing, PostResultDialog, sentBadge, whenText, type ReviewView } from "./publish-review";
-import { AppIcon } from "./app-logos";
+import { rowFields, valueOf, type Field, type Value } from "../../../packages/project-core/post-fields";
+import { rowProblem, routeOf, sendBox } from "../../../packages/project-core/post-send";
+import { AppIcon, ServiceLogo } from "./app-logos";
+import { openBlotatoConnect } from "./blotato-connect";
+import { onApp } from "./app-events";
+import { openHandList } from "./hand-list";
+import { handItems } from "../../../packages/project-core/hand-list";
 import { RescheduleDialog, UnscheduleDialog, names, takeScheduled, type AskedPost } from "./post-manage-ui";
 import "./publish-pack.css";
 import "./post-tab.css";
@@ -47,7 +53,9 @@ function useChannels() {
     load();
     window.addEventListener("focus", load);
     window.addEventListener("namicut:posting", load);
-    return () => { window.removeEventListener("focus", load); window.removeEventListener("namicut:posting", load); };
+    // A connection saved or removed anywhere (Connect pop-up, Settings, an agent's door).
+    const off = onApp((e: any) => { if (e.type === "posting") load(); });
+    return () => { window.removeEventListener("focus", load); window.removeEventListener("namicut:posting", load); off(); };
   }, []);
   return channels;
 }
@@ -66,18 +74,6 @@ const Cross = () => <svg width="10" height="10" viewBox="0 0 24 24" fill="none" 
 
 function Switch({ on, label, onChange }: { on: boolean; label: string; onChange: (v: boolean) => void }) {
   return <button role="switch" aria-checked={on} aria-label={label} className={`post-switch ${on ? "on" : ""}`} onClick={(e) => { e.stopPropagation(); onChange(!on); }} />;
-}
-
-/** A textarea that grows with its text. */
-function Area({ value, minRows = 1, ...rest }: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string; minRows?: number }) {
-  const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.height = "0";
-    el.style.height = Math.max(el.scrollHeight + 2, minRows * 19 + 20) + "px";
-  }, [value]);
-  return <textarea ref={ref} rows={minRows} value={value} {...rest} />;
 }
 
 /** Pack edits: `edit` takes ops (or a function of the latest pack), `replace` swaps the whole pack. */
@@ -327,91 +323,197 @@ function Titles({ pack, edit }: { pack: Pack; edit: Edit }) {
 /** Where each row posts, and its name: "Instagram · @sample.creator". */
 type Route = Map<string, Channel | null>;
 const rowName = (a: PackApp, route: Route) => { const h = route.get(rowOf(a))?.handle; return `${APP_RULES[a.app].label}${h ? ` · ${h}` : ""}`; };
+/** A Blotato account with a Page or board picked at connect (its channel id is account/place). */
+const placed = (ch: Channel | null | undefined) => !!ch?.account?.includes("/");
+const copy = (text: string) => void navigator.clipboard?.writeText(text);
+/** Opens Connect Blotato. After Save, main says "posting" and the tab reads its accounts again. */
+const connect = () => openBlotatoConnect();
+const CopyIcon = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></svg>;
+const Plug = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4" /></svg>;
+const CopyButton = ({ label, text }: { label: string; text: string }) => (
+  <button className="post-icon-button" aria-label={`Copy ${label.toLowerCase()}`} disabled={!text} onClick={() => copy(text)}><CopyIcon /></button>
+);
 
-/** "Copy from…": another row's text (and title and settings), into this one. */
-function CopyFrom({ a, pack, route, edit }: { a: PackApp; pack: Pack; route: Route; edit: Edit }) {
+/** The route chip after the app name: the Blotato account it posts to, or By hand. Its menu changes where the row goes. */
+function RouteChip({ a, ch, channels, rows, missing, edit }: { a: PackApp; ch: Channel | null; channels: Channel[]; rows: PackApp[]; missing: boolean; edit: Edit }) {
   const m = useMenu();
-  const others = pack.apps.filter((x) => x !== a);
-  if (!others.length) return null;
+  const mine = channels.filter((c) => c.app === a.app);
+  // An account another row of this app already posts to isn't offered twice.
+  const taken = (c: Channel) => rows.some((r) => r !== a && r.app === a.app && r.account === c.key);
+  const to = (key: string | null) => { m.close(); edit([{ op: "app.route", app: a.app, account: a.account ?? null, to: key }]); };
+  const name = (c: Channel) => c.handle ?? c.connectionName;
   return (
-    <div className="post-menu-wrap" ref={m.anchor}>
-      <button className="post-text-button" aria-haspopup="menu" aria-expanded={m.open} onClick={m.toggle}>Copy from…</button>
+    <div className="post-menu-wrap" ref={m.anchor} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+      <button className={`post-route ${ch ? "" : "hand"} ${missing ? "bad" : ""}`} aria-haspopup="menu" aria-expanded={m.open} aria-label={`${APP_RULES[a.app].label} goes ${missing ? "nowhere: reconnect" : ch ? `through ${name(ch)}` : "by hand"}`} onClick={m.toggle}>
+        {missing ? "Reconnect" : ch ? <>{ch.kind === "blotato" && <ServiceLogo kind="blotato" />}{name(ch)}</> : "By hand"}<Chev />
+      </button>
       <Pop m={m}>
-        {others.map((x) => (
-          <button key={rowOf(x)} role="menuitem" onClick={() => { m.close(); edit([{ op: "app.copy", app: a.app, account: a.account ?? null, fromApp: x.app, fromAccount: x.account ?? null }]); }}>
-            <AppIcon app={x.app} />{rowName(x, route)}
+        {mine.map((c) => (
+          <button key={c.key} role="menuitemradio" aria-checked={ch?.key === c.key} disabled={taken(c)} onClick={() => to(c.key)}>
+            <span className="post-check">{ch?.key === c.key && <Check />}</span>{c.kind === "blotato" && <ServiceLogo kind="blotato" />}{name(c)}
           </button>
         ))}
+        <button role="menuitemradio" aria-checked={!ch && !missing} onClick={() => to(HAND)}><span className="post-check">{!ch && !missing && <Check />}</span>By hand</button>
+        <hr />
+        <button role="menuitem" onClick={() => { m.close(); connect(); }}><span className="post-check" />{missing ? "Reconnect Blotato…" : "Connect Blotato…"}</button>
       </Pop>
     </div>
   );
 }
 
-function AppBody({ a, pack, route, edit }: { a: PackApp; pack: Pack; route: Route; edit: Edit }) {
-  const rules = APP_RULES[a.app];
-  const set = (v: Partial<PackApp>) => edit([{ op: "app.set", app: a.app, account: a.account ?? null, ...v } as PackOp]);
-  const near = a.text.length > rules.text * 0.9;
-  return (
-    <div className="post-acc-body">
-      {rules.title && (
-        <>
-          <span className="post-acc-label">Title</span>
-          <div className="post-seg" role="radiogroup" aria-label="Title">
-            {pack.titles.map((t, i) => (
-              <button key={t.id} role="radio" aria-checked={a.titleId === t.id} className={a.titleId === t.id ? "on" : ""} onClick={() => set({ titleId: t.id })}>{LETTERS[i]}</button>
-            ))}
-            <button role="radio" aria-checked={!a.titleId} className={!a.titleId ? "on" : ""} onClick={() => set({ titleId: null as any })}>None</button>
-          </div>
-        </>
-      )}
-      <span className="post-acc-label">{rules.field}</span>
+/** A text field that grows with its text up to 12 lines, then scrolls inside. */
+function Area({ value, ...rest }: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const cs = getComputedStyle(el);
+    const edge = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
+    const max = Math.ceil(parseFloat(cs.lineHeight) * 12 + edge);
+    el.style.height = "0";
+    const want = el.scrollHeight + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
+    el.style.height = Math.max(34, Math.min(want, max)) + "px";
+    el.style.overflowY = want > max ? "auto" : "hidden";
+  }, [value]);
+  return <textarea ref={ref} rows={1} value={value} {...rest} />;
+}
+
+/** "1:05" ⇄ 65000 ms, for TikTok's cover moment. */
+const momentText = (ms: string) => { const s = Math.round(Number(ms || 0) / 1000); return ms === "" ? "" : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+const momentMs = (t: string) => { const m = /^(?:(\d+):)?(\d{1,2})$/.exec(t.trim()); return m ? String((Number(m[1] ?? 0) * 60 + Number(m[2])) * 1000) : null; };
+
+/** One field of the table as a control. Every kind of control is drawn here, for every app. */
+function Control({ f, a, pack, projectId, put }: { f: Field; a: PackApp; pack: Pack; projectId: string; put: (key: string, v: Value | null) => void }) {
+  const v = valueOf(a, f);
+  const m = useMenu();
+  const [moment, setMoment] = useState<string | null>(null);
+  if (f.control === "pick-title" || f.control === "pick-cover") {
+    const list = f.control === "pick-title" ? pack.titles : pack.covers;
+    const at = f.control === "pick-cover" ? (list.find((c) => c.id === v) ?? pack.covers.find((c) => c.picked)) : list.find((t) => t.id === v);
+    return (
+      <div className="post-pick">
+        <div className="post-seg" role="radiogroup" aria-label={f.label}>
+          {list.map((x, i) => <button key={x.id} role="radio" aria-checked={at?.id === x.id} className={at?.id === x.id ? "on" : ""} onClick={() => put(f.key, x.id)}>{LETTERS[i]}</button>)}
+        </div>
+        {at && ("text" in at ? <span className="post-pick-text">{at.text}</span> : <img className="post-pick-cover" src={coverURL(projectId, at.path)} alt="" draggable={false} />)}
+      </div>
+    );
+  }
+  if (f.control === "ab") return (
+    <div className="post-pick">
+      {pack.covers.map((c, i) => <img key={c.id} className="post-pick-cover" src={coverURL(projectId, c.path)} alt={`Cover ${LETTERS[i]}`} draggable={false} />)}
+    </div>
+  );
+  if (f.control === "text") {
+    const max = f.key === "text" ? APP_RULES[a.app].text : COMMENT_MAX[a.app] ?? 2200;
+    const text = String(v ?? "");
+    return (
       <div className="post-acc-text">
-        <Area className="post-field" value={a.text} maxLength={rules.text} minRows={3} placeholder={rules.field} aria-label={rules.field} onChange={(e) => set({ text: e.target.value })} />
-        {near && <small className="post-count">{a.text.length} / {rules.text}</small>}
+        <Area className="post-field" value={text} maxLength={max} placeholder={f.label} aria-label={f.label} onChange={(e) => put(f.key, e.target.value)} />
+        {text.length > max * 0.9 && <small className="post-count">{text.length} / {max}</small>}
       </div>
-      {a.app === "youtube" && (
-        <>
-          <span className="post-acc-label">Tags</span>
-          <input className="post-field" value={a.extra?.tags ?? ""} maxLength={500} placeholder="Tags" aria-label="Tags" onChange={(e) => set({ extra: { ...a.extra, tags: e.target.value } })} />
-        </>
-      )}
-      {a.app === "pinterest" && (
-        <>
-          <span className="post-acc-label">Link</span>
-          <input className="post-field" value={a.extra?.link ?? ""} maxLength={2000} placeholder="Link" aria-label="Link" onChange={(e) => set({ extra: { ...a.extra, link: e.target.value } })} />
-        </>
-      )}
-      {COMMENT_MAX[a.app] && (
-        <>
-          <span className="post-acc-label">First comment</span>
-          <input className="post-field" value={a.extra?.comment ?? ""} maxLength={COMMENT_MAX[a.app]} placeholder="First comment" aria-label="First comment" onChange={(e) => set({ extra: { ...a.extra, comment: e.target.value } })} />
-        </>
-      )}
-      {rules.privacy && (
-        <>
-          <span className="post-acc-label">Privacy</span>
-          <div><select className="post-select-native" value={a.privacy ?? rules.privacy[0]} aria-label="Privacy" onChange={(e) => set({ privacy: e.target.value })}>
-            {rules.privacy.map((p) => <option key={p}>{p}</option>)}
-          </select></div>
-        </>
-      )}
-      {(a.app === "youtube" || a.app === "tiktok") && (
-        <>
-          <span className="post-acc-label">Made with AI</span>
-          <div><Switch on={!!a.aiLabel} label="Made with AI" onChange={(aiLabel) => set({ aiLabel })} /></div>
-        </>
-      )}
-      <span />
-      <div className="post-row-actions">
-        <CopyFrom a={a} pack={pack} route={route} edit={edit} />
-        <button className="post-text-button post-remove-app" onClick={() => edit([{ op: "app.remove", app: a.app, account: a.account ?? null }])}>Remove</button>
-      </div>
+    );
+  }
+  if (f.control === "line") return <input className="post-field" value={String(v ?? "")} maxLength={f.key === "extra.link" ? 2000 : 500} placeholder={f.label} aria-label={f.label} onChange={(e) => put(f.key, e.target.value)} />;
+  if (f.control === "moment") return (
+    <input className="post-field post-moment" value={moment ?? momentText(String(v ?? ""))} placeholder="0:00" aria-label={f.label} aria-invalid={moment !== null && momentMs(moment) === null && moment !== ""}
+      onChange={(e) => { setMoment(e.target.value); const ms = e.target.value.trim() === "" ? "" : momentMs(e.target.value); if (ms !== null) put(f.key, ms); }} onBlur={() => setMoment(null)} />
+  );
+  if (f.control === "switch") return <Switch on={!!v} label={f.label} onChange={(x) => put(f.key, x)} />;
+  if (f.control === "seg") return (
+    <div className="post-seg" role="radiogroup" aria-label={f.label}>
+      {f.options!.map((o) => <button key={o.value} role="radio" aria-checked={v === o.value} className={v === o.value ? "on" : ""} onClick={() => put(f.key, o.value)}>{o.label}</button>)}
+    </div>
+  );
+  // select: a menu, for more than four choices.
+  const now = f.options!.find((o) => o.value === v) ?? f.options![0];
+  return (
+    <div className="post-menu-wrap" ref={m.anchor}>
+      <button className="post-select" aria-haspopup="listbox" aria-expanded={m.open} aria-label={f.label} onClick={m.toggle}>{now.label}<Chev /></button>
+      <Pop m={m} role="listbox" label={f.label}>
+        {f.options!.map((o) => <button key={o.value} role="option" aria-selected={o === now} onClick={() => { m.close(); put(f.key, o.value); }}><span className="post-check">{o === now && <Check />}</span>{o.label}</button>)}
+      </Pop>
     </div>
   );
 }
 
-function Posts({ pack, channels, route, posts, pending, edit, held, onHeldSwitch, menu }: {
-  pack: Pack; channels: Channel[]; route: Route; posts: Post[]; edit: Edit;
+/** ⋯ at the end of an open row: Copy from another row, Remove. */
+function RowMenu({ a, pack, route, edit }: { a: PackApp; pack: Pack; route: Route; edit: Edit }) {
+  const m = useMenu();
+  const others = pack.apps.filter((x) => x !== a);
+  return (
+    <div className="post-menu-wrap post-row-menu" ref={m.anchor}>
+      <button className="post-icon-button" aria-label={`${APP_RULES[a.app].label} actions`} aria-haspopup="menu" aria-expanded={m.open} onClick={m.toggle}><More /></button>
+      <Pop m={m} right>
+        {others.map((x) => (
+          <button key={rowOf(x)} role="menuitem" onClick={() => { m.close(); edit([{ op: "app.copy", app: a.app, account: a.account ?? null, fromApp: x.app, fromAccount: x.account ?? null }]); }}>
+            <AppIcon app={x.app} />Copy from {rowName(x, route)}
+          </button>
+        ))}
+        {others.length > 0 && <hr />}
+        <button role="menuitem" onClick={() => { m.close(); edit([{ op: "app.remove", app: a.app, account: a.account ?? null }]); }}>Remove</button>
+      </Pop>
+    </div>
+  );
+}
+
+/**
+ * An open row, drawn from the field table: the post, a thin line, its settings (then More), and the boxed By hand list
+ * for what the route can't send. A by-hand row has no box: all of it is yours.
+ */
+function AppBody({ a, pack, route, projectId, edit, onOpenList }: { a: PackApp; pack: Pack; route: Route; projectId: string; edit: Edit; onOpenList: () => void }) {
+  const [more, setMore] = useState(false);
+  const how = routeOf(route.get(rowOf(a)));
+  const { sent, hand } = rowFields(how, a);
+  const yours = how === "manual";
+  // A/B test only has something to show with a second title or cover.
+  const keep = (f: Field) => f.control !== "ab" || pack.titles.length > 1 || pack.covers.length > 1;
+  const main = (yours ? hand : sent).filter(keep), box = yours ? [] : hand.filter(keep);
+  const post = main.filter((f) => f.part === "post"), settings = main.filter((f) => f.part === "setting" && !f.more), extra = main.filter((f) => f.part === "setting" && f.more);
+  const put = (key: string, v: Value | null) => {
+    const own: Record<string, string> = { text: "text", titleId: "titleId", coverId: "coverId", privacy: "privacy", aiLabel: "aiLabel" };
+    const fields = own[key] ? { [key]: v } : key.startsWith("extra.") ? { extra: { ...a.extra, [key.slice(6)]: v } } : { set: { [key]: v } };
+    edit([{ op: "app.set", app: a.app, account: a.account ?? null, ...fields } as PackOp], `${rowOf(a)}:${key}`);
+  };
+  const text = (f: Field) => f.control === "text" || f.control === "line" ? String(valueOf(a, f) ?? "") : f.control === "pick-title" ? pack.titles.find((t) => t.id === valueOf(a, f))?.text ?? "" : "";
+  const copies = (f: Field) => f.control === "text" || f.control === "line" || f.control === "pick-title";
+  const line = (f: Field, copyable: boolean) => (
+    <React.Fragment key={f.key}>
+      <span className="post-acc-label">{f.label}</span>
+      <div className={copyable && copies(f) ? "post-with-copy" : ""}>
+        <Control f={f} a={a} pack={pack} projectId={projectId} put={put} />
+        {copyable && copies(f) && <CopyButton label={f.label} text={text(f)} />}
+      </div>
+    </React.Fragment>
+  );
+  return (
+    <div className="post-acc-body">
+      {post.map((f) => line(f, yours))}
+      {post.length > 0 && settings.length + extra.length > 0 && <hr className="post-acc-line" />}
+      {settings.map((f) => line(f, false))}
+      <div className="post-acc-more">
+        {extra.length > 0 && <button className={`post-text-button ${more ? "open" : ""}`} aria-expanded={more} onClick={() => setMore(!more)}>More<Chev className="post-more-chev" /></button>}
+        <RowMenu a={a} pack={pack} route={route} edit={edit} />
+      </div>
+      {more && extra.map((f) => line(f, false))}
+      {box.length > 0 && (
+        <section className="post-hand" aria-label="By hand">
+          <header>By hand<button className="post-text-button" onClick={onOpenList}>Open list</button></header>
+          {box.map((f) => line(f, true))}
+        </section>
+      )}
+    </div>
+  );
+}
+
+function Posts({ pack, channels, route, posts, pending, edit, held, onHeldSwitch, menu, projectId, problems, slots, onOpenList }: {
+  pack: Pack; channels: Channel[]; route: Route; posts: Post[]; edit: Edit; projectId: string;
+  /** What holds each row back (pre-send check), by row id. */
+  problems: Map<string, string | null>;
+  /** Next free slot: each row's own time, by row id, while the time menu is on it. */
+  slots: Map<string, string | null> | null;
+  /** Opens a row's hand list ("Open list"). */
+  onOpenList: (row: string) => () => void;
   /** The ⋯ menu at the right end of the heading. */
   menu: React.ReactNode;
   /** By-hand rows already scheduled for this video (no record yet), with their time. */
@@ -446,14 +548,16 @@ function Posts({ pack, channels, route, posts, pending, edit, held, onHeldSwitch
                   onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && (e.preventDefault(), toggle())}>
                   <Switch on={on} label={`Post to ${name}`} onChange={(v) => (held ? onHeldSwitch(id, v) : edit([{ op: "app.set", app: a.app, account: a.account ?? null, on: v }]))} />
                   <AppIcon app={a.app} />
-                  <span className="post-acc-name">{name}</span>
-                  {!destination && !ch && !a.account && <span className="post-tag">By hand</span>}
+                  <span className="post-acc-name">{APP_RULES[a.app].label}</span>
+                  {destination ? label && <span className="post-route static">{label}</span>
+                    : <RouteChip a={a} ch={ch} channels={channels} rows={pack.apps} missing={rowMissing(a, route)} edit={edit} />}
                   <span className="post-acc-preview">{preview}</span>
-                  {!destination && rowMissing(a, route) ? <span className="pack-badge bad">Missing</span>
-                    : sentBadge(posts, pack.videoExportId, a, destination ? destination.account : ch?.key) ?? (pending.has(id) && <span className="pack-badge warn">{whenText(pending.get(id)!)}</span>)}
+                  {sentBadge(posts, pack.videoExportId, a, destination ? destination.account : ch?.key) ?? (pending.has(id) ? <span className="pack-badge warn">{whenText(pending.get(id)!)}</span>
+                    : on && !destination && problems.get(id) ? <span className="pack-badge bad">{problems.get(id)}</span>
+                    : on && slots?.has(id) ? <span className="post-when">{slots.get(id) ? whenText(slots.get(id)!) : "No slot"}</span> : null)}
                   <Chev className="post-acc-chev" />
                 </div>
-                {isOpen && <AppBody a={a} pack={pack} route={route} edit={edit} />}
+                {isOpen && <AppBody a={a} pack={pack} route={route} projectId={projectId} edit={edit} onOpenList={onOpenList(id)} />}
               </div>
             );
           })}
@@ -595,19 +699,30 @@ function PostsMenu({ empty, waiting, others, onPick, onCopy, onCopyLast }: {
   );
 }
 
+/** Where "Set up slots" goes: Blotato's own schedule page, where posting slots are made. */
+const SLOTS_URL = "https://my.blotato.com/schedule";
+
 /**
- * The send box, bottom right. Normal: Now ▾ / a time, and a button that says what it does (Post to 2 apps). While a
- * post is held it shows that post's time with its own buttons: Skip · Approve for one waiting for approval,
- * Unschedule · Cancel · Save for a scheduled one being edited.
+ * The send box, bottom right. Nothing goes through a service: Post by hand and Connect to schedule. Otherwise the time
+ * menu (Now, Next free slot, Pick a time…) and a button that says what it does, with Post by hand beside it when
+ * by-hand rows are on. While a post is held it shows that post's time with its own buttons: Skip · Approve for one
+ * waiting for approval, Unschedule · Cancel · Save for a scheduled one being edited.
  */
-function SendBar({ pack, project, route, posts, pending, busy, held, recoveryTime, onUnschedule, onLeave, ensure, flush, onShow, setError }: {
+function SendBar({ pack, project, route, posts, pending, problems, slots, setSlots, slotOn, setSlotOn, busy, held, recoveryTime, onUnschedule, onLeave, ensure, flush, onShow, onFinish, setError }: {
   pack: Pack; project: { id: string; name?: string }; route: Route; posts: Post[]; pending: Map<string, string>; busy: boolean;
+  problems: Map<string, string | null>;
+  /** Each row's next slot time at Blotato (null while it loads, undefined before it is read). */
+  slots: Map<string, string | null> | null | undefined; setSlots: (s: Map<string, string | null> | null | undefined) => void;
+  /** Next free slot is picked. */
+  slotOn: boolean; setSlotOn: (on: boolean) => void;
   held: Held | null;
   recoveryTime: string | null;
   onUnschedule: () => void; onLeave: () => void;
   /** Saves the pack (creating it from the empty layout first) before anything is sent. */
   ensure: () => Promise<void>; flush: () => Promise<void>;
   onShow: (id: string) => void; setError: (s: string) => void;
+  /** After a send through a service: the rows that went (to open Finish on <app>). */
+  onFinish: (rows: PackApp[]) => void;
 }) {
   const [mine, setMine] = useState<Date | null>(null);
   useEffect(() => setMine(recoveryTime ? new Date(recoveryTime) : null), [recoveryTime]);
@@ -619,6 +734,7 @@ function SendBar({ pack, project, route, posts, pending, busy, held, recoveryTim
   // The schedule popover opens from the same button as the time menu.
   const sched = { ...useMenu(), anchor: whenMenu.anchor };
   const waiting = held?.kind === "waiting" ? held : null, scheduled = held?.kind === "scheduled" ? held : null;
+  const slot = !held && slotOn;
   const when = held ? (moved ?? (held.when ? new Date(held.when) : null)) : mine;
   // A row whose account is gone stays behind; the rest still go.
   const on = pack.apps.filter((a) => a.on && !rowMissing(a, route));
@@ -626,28 +742,45 @@ function SendBar({ pack, project, route, posts, pending, busy, held, recoveryTim
   const done = (a: PackApp) => !!sentFor(sent, a, route.get(rowOf(a))?.key) || pending.has(rowOf(a));
   const again = !waiting && on.length > 0 && on.every(done);
   // What this press sends: the switched-on accounts that haven't gone out yet (all of them for "again").
-  const todo = again ? on : on.filter((a) => !done(a));
-  const to = todo.length === 1 ? APP_RULES[todo[0].app].label : `${todo.length} accounts`;
+  const todo = (again ? on : on.filter((a) => !done(a))).map((a) => ({ a, ch: route.get(rowOf(a)) ?? null, route: routeOf(route.get(rowOf(a))), problem: problems.get(rowOf(a)) ?? null }));
+  const box = sendBox(todo);
+  const auto = todo.filter((r) => r.route !== "manual" && !r.problem), hand = todo.filter((r) => r.route === "manual" && !r.problem);
+  const to = auto.length === 1 ? APP_RULES[auto[0].a.app].label : `${auto.length} accounts`;
+  // Next free slot is Blotato's: offered when every row that goes through a service goes through Blotato.
+  const slotsOk = todo.some((r) => r.route === "blotato") && todo.every((r) => r.route === "manual" || r.route === "blotato");
+  const soonest = slots ? [...slots.values()].filter((x): x is string => !!x).sort()[0] : undefined;
+  const noSlots = !!slots && slots.size > 0 && !soonest;
   const leadMs = scheduled ? SCHEDULE_CHANGE_LEAD_MS : 60_000;
   const late = !!when && when.getTime() <= Date.now() + leadMs;
   const run = async (fn: () => Promise<void>) => {
     setSending(true);
     try { await fn(); } catch (e) { setError(clean(e)); } finally { setSending(false); }
   };
+  const readSlots = () => void (async () => {
+    setSlots(null);
+    await flush();
+    const got: { row: string; at: string | null }[] = await window.nami.call("postSlots", { projectId: project.id });
+    setSlots(new Map(got.map((x) => [x.row, x.at])));
+  })().catch((e) => { setSlots(undefined); setSlotOn(false); setError(clean(e)); });
+  // The menu line shows the soonest slot, so it is read when the menu opens.
+  useEffect(() => { if (whenMenu.open && slotsOk && !held && slots === undefined) readSlots(); }, [whenMenu.open]);
   const setWhen = (d: Date | null) => {
     if (scheduled) return setMoved(d);
-    if (!waiting) return setMine(d);
+    if (!waiting) { setSlotOn(false); return setMine(d); }
     void run(async () => { await window.nami.call("reviewEdit", { reviewId: waiting.id, when: d?.toISOString() ?? null }); });
   };
-  const post = () => run(async () => {
+  /** Sends some rows: the ones that go through a service (at the picked time), or the by-hand ones (never a time). */
+  const send = (rows: typeof todo, byHand: boolean) => run(async () => {
     await ensure();
     const saved = await PACK_KIND.read(project.id);
     if (PACK_KIND.key(pack) !== PACK_KIND.key(saved)) throw new Error("The post changed. Check the Post tab and try again.");
-    const destinations = todo.map((row) => [rowOf(row), route.get(rowOf(row))?.key ?? null]);
-    const out: ReviewView[] = await window.nami.call("postSend", { projectId: project.id, when: mine?.toISOString() ?? null, again, version: saved.version, destinations });
-    const byHand = out.find((r) => r.senderKind === "manual");
-    if (byHand) onShow(byHand.id);
-    setMine(null);
+    const destinations = rows.map((r) => [rowOf(r.a), r.ch?.key ?? null]);
+    const out: ReviewView[] = await window.nami.call("postSend", {
+      projectId: project.id, when: byHand ? null : mine?.toISOString() ?? null, slot: !byHand && slot, again, version: saved.version, destinations,
+    });
+    const shown = out.find((r) => r.senderKind === "manual");
+    if (shown) onShow(shown.id);
+    if (!byHand) { setMine(null); setSlotOn(false); setSlots(undefined); onFinish(rows.map((r) => r.a)); }
   });
   const approve = () => run(async () => {
     await flush();
@@ -661,19 +794,37 @@ function SendBar({ pack, project, route, posts, pending, busy, held, recoveryTim
     await window.nami.call("postEdit", { projectId: project.id, reviewId: scheduled!.id, when: moved?.toISOString() ?? null });
     onLeave();
   });
+  const byHandButton = <button className="post-button" disabled={busy || sending || !pack.videoExportId || !hand.length} onClick={() => void send(hand, true)}>Post by hand</button>;
+  // Nothing goes through a service: no time menu, just Post by hand and Connect to schedule.
+  if (!held && box.kind === "connect") return (
+    <div className="post-sendbar">
+      <div className="post-send-box">
+        {byHandButton}
+        <button className="post-button home-primary post-go" onClick={() => connect()}><Plug />Connect to schedule</button>
+      </div>
+    </div>
+  );
   return (
     <div className={`post-sendbar ${held ? held.kind : ""}`}>
       <div className="post-send-box">
       {waiting && <button className="post-button" disabled={sending} onClick={() => void skip()}>Skip</button>}
       {scheduled && <button className="post-button" disabled={sending} onClick={onUnschedule}>Unschedule</button>}
+      {!held && hand.length > 0 && byHandButton}
       <div className="post-menu-wrap" ref={whenMenu.anchor}>
         <button className={`post-select ${late ? "warn" : ""}`} aria-haspopup="menu" aria-expanded={whenMenu.open} disabled={sending}
           onClick={() => { if (scheduled) { whenMenu.close(); sched.setOpen(!sched.open); } else { sched.close(); whenMenu.toggle(); } }}>
-          {when ? whenText(when.toISOString()) : "Now"}<Chev />
+          {when ? whenText(when.toISOString()) : slot ? "Next free slot" : "Now"}<Chev />
         </button>
         <Pop m={whenMenu} up right>
-          <button role="menuitemradio" aria-checked={!when} onClick={() => { whenMenu.close(); setWhen(null); }}><span className="post-check">{!when && <Check />}</span>Now</button>
-          <button role="menuitemradio" aria-checked={!!when} onClick={() => { whenMenu.close(); sched.setOpen(true); }}><span className="post-check">{when && <Check />}</span>Schedule…</button>
+          <button role="menuitemradio" aria-checked={!when && !slot} onClick={() => { whenMenu.close(); setWhen(null); }}><span className="post-check">{!when && !slot && <Check />}</span>Now</button>
+          {!held && slotsOk && (noSlots ? (
+            <button role="menuitem" onClick={() => { whenMenu.close(); void window.nami.call("pageOpenLink", { url: SLOTS_URL }).catch(() => {}); }}><span className="post-check" />Set up slots</button>
+          ) : (
+            <button role="menuitemradio" aria-checked={slot} disabled={slots === null} onClick={() => { whenMenu.close(); setMine(null); setSlotOn(true); if (slots === undefined) readSlots(); }}>
+              <span className="post-check">{slot && <Check />}</span>Next free slot<span className="post-menu-side">{slots === null ? "…" : soonest ? whenText(soonest) : ""}</span>
+            </button>
+          ))}
+          <button role="menuitemradio" aria-checked={!!when} onClick={() => { whenMenu.close(); sched.setOpen(true); }}><span className="post-check">{when && <Check />}</span>Pick a time…</button>
         </Pop>
         <Pop m={sched} up right role="dialog" label="Schedule" className="post-pop">
           <SchedulePopover start={when && !late ? when : defaultPostTime()} onSet={setWhen} onClose={sched.close} leadMs={leadMs} />
@@ -689,8 +840,8 @@ function SendBar({ pack, project, route, posts, pending, busy, held, recoveryTim
           {sending ? "Approving…" : "Approve"}
         </button>
       ) : (
-        <button className="post-button home-primary post-go" disabled={busy || sending || !pack.videoExportId || !on.length || late} onClick={() => void post()}>
-          {sending ? (mine ? "Scheduling…" : "Posting…") : again ? (mine ? "Schedule again" : "Post again") : !todo.length ? (mine ? "Schedule" : "Post") : mine ? `Schedule for ${to}` : `Post to ${to}`}
+        <button className="post-button home-primary post-go" disabled={busy || sending || !auto.length || late || (slot && (!slots || noSlots))} onClick={() => void send(auto, false)}>
+          {sending ? (mine || slot ? "Scheduling…" : "Posting…") : again ? (mine || slot ? "Schedule again" : "Post again") : mine || slot ? `Schedule for ${to}` : `Post to ${to}`}
         </button>
       )}
       </div>
@@ -729,6 +880,12 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
     [project.id, chosen?.record.id, JSON.stringify(firstRows)]);
   const pack = !saved ? null : empty ? blank : saved;
   const route = useMemo(() => rowChannels(pack?.apps ?? [], channels), [pack?.apps, channels]);
+  // The pre-send check, once per row: the row shows it, and Post leaves that row behind.
+  const problems = new Map((pack?.apps ?? []).map((a) => { const ch = route.get(rowOf(a)); return [rowOf(a), rowProblem(pack!, a, routeOf(ch), placed(ch))]; }));
+  // Next free slot: each Blotato row's next slot time, read when the time menu opens.
+  const [slots, setSlots] = useState<Map<string, string | null> | null | undefined>(undefined);
+  const [slotOn, setSlotOn] = useState(false);
+  useEffect(() => { setSlots(undefined); setSlotOn(false); }, [project.id, JSON.stringify([...route].map(([k, c]) => [k, c?.key]))]);
   const edit: Edit = (ops, group) => {
     if (!empty || !pack) return doc.edit(ops, group);
     try {
@@ -742,6 +899,13 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
   const publishing = usePublishing(project.id);
   const [showing, setShowing] = useState<string | null>(null);
   const shown = publishing.reviews.find((r) => r.id === showing && r.requestedBy === "user");
+  // Open list: the row's hand list (Post by hand, or Finish on <app> for what its route can't send).
+  const openList = (row: string) => () => {
+    const a = pack?.apps.find((x) => rowOf(x) === row);
+    if (pack && a) openHandList({ projectId: project.id, pack, row: a, route: routeOf(route.get(row)), vertical: shape.height > shape.width, onError: doc.setError });
+  };
+  // After a send through a service: Finish on <app>, for the first row that still has something by hand.
+  const finish = (rows: PackApp[]) => { const a = pack && rows.find((x) => handItems(routeOf(route.get(rowOf(x))), pack, x).length > 0); if (a) openList(rowOf(a))(); };
   const pending = pendingApps(publishing.reviews, project.id, pack?.videoExportId ?? null, publishing.posts);
   // An agent's post for this video waiting for approval puts the send bar in waiting mode: the one that goes first,
   // the others one click away in ⋯. Edit on a scheduled post (Posts) puts it in scheduled mode instead.
@@ -863,6 +1027,7 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
             <>
               <Titles pack={pack} edit={edit} />
               <Posts key={project.id} pack={pack} channels={channels} route={route} posts={publishing.posts} pending={pending} edit={edit} held={held} onHeldSwitch={heldSwitch}
+                projectId={project.id} problems={problems} slots={slotOn && !held ? slots ?? null : null} onOpenList={openList}
                 menu={<PostsMenu empty={empty} waiting={held?.kind === "waiting" ? held : null} others={held?.kind === "waiting" ? waitingList.filter((h) => h.id !== held.id) : []}
                   onPick={setPickedWaiting} onCopy={copyText} onCopyLast={copyLast} />} />
               <Notes pack={pack} edit={edit} projectId={project.id} setError={doc.setError} />
@@ -871,8 +1036,9 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
         </div>
         {pack && (
           <SendBar pack={pack} project={project} route={route} posts={publishing.posts} pending={pending} busy={busy} held={held} recoveryTime={recoveryTime}
+            problems={problems} slots={slots} setSlots={setSlots} slotOn={slotOn} setSlotOn={setSlotOn}
             onUnschedule={() => setUnscheduling(true)} onLeave={() => setSchedId(null)}
-            ensure={ensure} flush={doc.flush} onShow={setShowing} setError={doc.setError} />
+            ensure={ensure} flush={doc.flush} onShow={setShowing} onFinish={finish} setError={doc.setError} />
         )}
       </div>
       {redo && scheduled && (
