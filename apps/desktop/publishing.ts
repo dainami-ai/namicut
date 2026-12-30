@@ -25,7 +25,7 @@ export type Sender = {
   authKind: AuthKind;
   headerName?: string;
   apps: PageApp[];
-  /** Upload-Post and Blotato: the ticked accounts of each app (account, plus a Facebook Page or Pinterest board; Upload-Post: its profile). */
+  /** Blotato: the ticked accounts of each app (account, plus a Facebook or LinkedIn Page or a Pinterest board). */
   targets?: Partial<Record<PageApp, Target[]>>;
   lastTest?: { ok: boolean; status: number; ms: number; at: string };
 };
@@ -58,8 +58,8 @@ export function checkUrl(raw: string) {
 }
 const TEXT_ID = /^[^\u0000-\u001f]{1,200}$/;
 /**
- * Upload-Post / Blotato: a name, the key (stored apart) and the ticked accounts of each app. Their addresses are fixed.
- * A sender saved before accounts had one account per app (and one Upload-Post profile): it reads as a list of one.
+ * Blotato: a name, the key (stored apart) and the ticked accounts of each app. Its address is fixed.
+ * A sender saved before accounts had one account per app: it reads as a list of one.
  */
 function cleanProvider(s: any, name: string): Sender {
   const kind = s.kind as ProviderKind;
@@ -72,11 +72,8 @@ function cleanProvider(s: any, name: string): Sender {
       const page = t.page ? String(t.page) : undefined;
       if (page && !TEXT_ID.test(page)) throw new Error(`Invalid ${APP_NAMES[app]} ${NEEDS_PAGE[app]?.what ?? "page"}`);
       if (!page && NEEDS_PAGE[app]?.required && (s.apps ?? Object.keys(s.targets)).includes(app)) throw new Error(`Pick the ${APP_NAMES[app]} ${NEEDS_PAGE[app]!.what}`);
-      const profile = kind === "upload-post" ? String(t.profile ?? s.profile ?? "") : undefined;
-      if (kind === "upload-post" && !TEXT_ID.test(profile!)) throw new Error("Pick the Upload-Post profile");
-      const target: Target = { account: String(t.account), label: String(t.label ?? t.account).slice(0, 120), ...(page ? { page, pageLabel: String(t.pageLabel ?? page).slice(0, 120) } : {}), ...(profile ? { profile } : {}) };
-      // Upload-Post holds one account per app in each profile.
-      if (list.some((x) => targetId(x) === targetId(target) || (kind === "upload-post" && x.profile === target.profile))) continue;
+      const target: Target = { account: String(t.account), label: String(t.label ?? t.account).slice(0, 120), ...(page ? { page, pageLabel: String(t.pageLabel ?? page).slice(0, 120) } : {}) };
+      if (list.some((x) => targetId(x) === targetId(target))) continue;
       list.push(target);
     }
     if (list.length) targets[app] = list;
@@ -91,7 +88,7 @@ function cleanProvider(s: any, name: string): Sender {
 }
 export function cleanSender(s: any): Sender {
   if (!s || typeof s !== "object") throw new Error("Invalid sender");
-  if (!["custom", "webhook", ...PROVIDERS].includes(s.kind)) throw new Error("Sender type must be Your own API, Webhook, Upload-Post or Blotato");
+  if (!["custom", "webhook", ...PROVIDERS].includes(s.kind)) throw new Error("Sender type must be Your own API, Webhook or Blotato");
   const name = String(s.name ?? "").trim();
   if (!name || name.length > 60) throw new Error("Give the sender a name (up to 60 characters)");
   if (isProvider(s.kind)) return cleanProvider(s, name);
@@ -235,12 +232,26 @@ export function testPayload(s: Sender): ReviewPayload {
 export class SenderStore {
   /** Passing tests, by fingerprint (address, sign-in, key): a new sender has no id until it is saved. */
   private passed = new Map<string, { at: number; status: number; ms: number }>();
-  constructor(private dir: string, private vault: Vault, private send: typeof deliver = deliver, private connectProvider: typeof connect = connect) {}
+  /** retired: told the names of saved connections to services NamiCut no longer posts through, once, as they are removed. */
+  constructor(private dir: string, private vault: Vault, private send: typeof deliver = deliver, private connectProvider: typeof connect = connect,
+    private retired: (names: string[]) => void = () => {}) {}
   private file = () => path.join(this.dir, "publishing.json");
   private secretsFile = () => path.join(this.dir, "publishing-secrets.bin");
   private async readAll(): Promise<Sender[]> {
-    try { return (JSON.parse(await fs.readFile(this.file(), "utf8")).senders ?? []).map(cleanSender); }
+    let raw: any[];
+    try { raw = JSON.parse(await fs.readFile(this.file(), "utf8")).senders ?? []; }
     catch (e: any) { if (e.code === "ENOENT") return []; throw e; }
+    // A connection to a service NamiCut no longer posts through is removed with its key, once, with one notice.
+    const gone = raw.filter((s) => s && typeof s === "object" && !["custom", "webhook", ...PROVIDERS].includes(s.kind));
+    const all = raw.filter((s) => !gone.includes(s)).map(cleanSender);
+    if (gone.length) {
+      const secrets = await this.readSecrets();
+      for (const s of gone) delete secrets[s.id];
+      await this.write(this.secretsFile(), secrets);
+      await this.write(this.file(), { schemaVersion: 1, senders: all });
+      this.retired(gone.map((s) => String(s.name || s.kind)));
+    }
+    return all;
   }
   private async readSecrets(): Promise<Record<string, string>> {
     try { return JSON.parse(await fs.readFile(this.secretsFile(), "utf8")); }
@@ -280,13 +291,13 @@ export class SenderStore {
   /** Sends the dry run. A pass is remembered for 10 minutes for exactly this address, sign-in and key. */
   async test(raw: unknown, newKey?: string): Promise<SendResult & { sample: string; found?: Found }> {
     if (isProvider((raw as any)?.kind)) {
-      // Upload-Post / Blotato: check the key and load the accounts. Read only: nothing is posted.
+      // Blotato: check the key and load the accounts. Read only: nothing is posted.
       const r = raw as any;
       const key = newKey ?? (ID.test(String(r.id ?? "")) ? await this.key(r.id).catch(() => "") : "");
       if (!key) throw new Error("Paste the key first.");
       const c = await this.connectProvider(r.kind, key);
       if (c.ok) this.passed.set(fingerprint({ kind: r.kind } as Sender, key), { at: Date.now(), status: c.status, ms: c.ms });
-      return { ok: c.ok, status: c.status, ms: c.ms, posts: [], ...(c.error ? { error: c.error } : {}), sample: "", found: { ...(c.profiles ? { profiles: c.profiles } : {}), accounts: c.accounts } };
+      return { ok: c.ok, status: c.status, ms: c.ms, posts: [], ...(c.error ? { error: c.error } : {}), sample: "", found: { accounts: c.accounts } };
     }
     const s = cleanSender(raw);
     const key = newKey ?? (await this.key(s.id).catch(() => ""));

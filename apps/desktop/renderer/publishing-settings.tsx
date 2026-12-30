@@ -8,8 +8,8 @@ import type { SettingsSubHeader } from "./settings-ui";
 import "./publishing-settings.css";
 import "./post-tab.css";
 
-type Kind = "blotato" | "upload-post" | "webhook" | "custom";
-type Provider = "upload-post" | "blotato";
+type Kind = "blotato" | "webhook" | "custom";
+type Provider = "blotato";
 type Target = { account: string; label: string; page?: string; pageLabel?: string; profile?: string };
 const tid = (t: Target) => [t.profile, t.account, t.page].filter(Boolean).join("/");
 
@@ -46,30 +46,21 @@ type TestResult = {
   found?: Found;
 };
 
-const KINDS: readonly Kind[] = ["blotato", "upload-post", "webhook", "custom"];
+const KINDS: readonly Kind[] = ["blotato", "webhook", "custom"];
 
 const KIND: Record<Kind, { title: string }> = {
   blotato: { title: "Blotato" },
-  "upload-post": { title: "Upload-Post" },
   webhook: { title: "Webhook" },
   custom: { title: "Your own API" },
 };
 
-const isProvider = (k: unknown): k is Provider => k === "upload-post" || k === "blotato";
+const isProvider = (k: unknown): k is Provider => k === "blotato";
 
 /** Where to find the key and where to fix an expired account, per provider. */
 const WHERE: Record<
   Provider,
   { key: string; reconnect: string; keyUrl: string; accountsUrl: string; signUpUrl: string; note: string }
 > = {
-  "upload-post": {
-    key: "Upload-Post → API Keys",
-    reconnect: "Upload-Post → Manage Users",
-    keyUrl: "https://app.upload-post.com/api-keys",
-    accountsUrl: "https://app.upload-post.com/manage-users",
-    signUpUrl: "https://www.upload-post.com/?linkId=lp_144414&sourceId=dainami-ai&tenantId=upload-post-app",
-    note: "Make a profile there and connect your apps to it.",
-  },
   blotato: {
     key: "Blotato → Settings → API",
     reconnect: "Blotato → Accounts",
@@ -709,7 +700,7 @@ function optionsOf(found: Found, app: PageApp): Target[] {
     });
 }
 
-/** Add or edit Upload-Post / Blotato inline inside the Settings pane. */
+/** Add or edit Blotato inline inside the Settings pane. */
 function ProviderSetup({
   start,
   onClose,
@@ -777,7 +768,7 @@ function ProviderSetup({
   const tick = (app: PageApp, o: Target, on: boolean) =>
     setTargets((t) => {
       const rest = (t[app] ?? []).filter(
-        (x) => tid(x) !== tid(o) && !(on && kind === "upload-post" && x.profile === o.profile),
+        (x) => tid(x) !== tid(o),
       );
       const list = on ? [...rest, o] : rest;
       return { ...t, [app]: list.length ? list : undefined };

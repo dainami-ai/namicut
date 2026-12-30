@@ -38,7 +38,7 @@ export type PostItem = {
   picture?: string;
   /** A scheduled post that can still change: at its service, or here for a by-hand one waiting for its day. */
   manage?: Manage;
-  /** The connections (Blotato, "Blotato and Upload-Post") that hold it and can still change it. */
+  /** The connections ("Blotato") that hold it and can still change it. */
   service?: string;
   /** A waiting change to a scheduled send (from an agent). */
   change?: Change;

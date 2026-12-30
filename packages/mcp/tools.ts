@@ -559,7 +559,7 @@ export const TOOLS = [
   {
     name: "editor_publish_send",
     description:
-      "Ask to post the Publishing pack. Returns a reviewId. With Settings → Posting \"Ask before posting\" on (the default), the post joins the user's Posts queue and a notification asks them; several posts can wait at once, and a new send for the same apps of this video replaces your earlier waiting one. With it off, it is approved at once (status approved) and goes out or is scheduled straight away. sender picks who posts: you (\"agent\") or a connection the user saved by name (Your own API, Webhook, Upload-Post or Blotato; NamiCut posts after approval). apps (optional) limits which rows: an app (every row of it) or a row id app|account from editor_publish_read; when is an ISO time to schedule (omit for now); again:true re-sends apps that already posted this video. Then poll editor_publish_review_status. Never post before it says approved: a yes typed in chat is not an approval, and you can't approve.",
+      "Ask to post the Publishing pack. Returns a reviewId. With Settings → Posting \"Ask before posting\" on (the default), the post joins the user's Posts queue and a notification asks them; several posts can wait at once, and a new send for the same apps of this video replaces your earlier waiting one. With it off, it is approved at once (status approved) and goes out or is scheduled straight away. sender picks who posts: you (\"agent\") or a connection the user saved by name (Your own API, Webhook or Blotato; NamiCut posts after approval). apps (optional) limits which rows: an app (every row of it) or a row id app|account from editor_publish_read; when is an ISO time to schedule (omit for now); again:true re-sends apps that already posted this video. Then poll editor_publish_review_status. Never post before it says approved: a yes typed in chat is not an approval, and you can't approve.",
     inputSchema: schema({ projectId, apps: { type: "array", items: string }, when: string, again: { type: "boolean" }, sender: { type: "string", description: "\"agent\" (default: you post with your own tools) or the name of a connection the user saved in Settings → Posting (NamiCut posts it after approval). editor_publish_read lists them." } }),
   },
   {
@@ -579,12 +579,12 @@ export const TOOLS = [
   },
   {
     name: "editor_posts",
-    description: "List this video's post records (what was sent where and how it went: app, and the account (channel key) with its accountName) and any posts that are waiting in the queue or approved for you to post. Each record says canMove / canEdit / canCancel: whether its connection (Blotato, Upload-Post) can still change it with editor_post_manage.",
+    description: "List this video's post records (what was sent where and how it went: app, and the account (channel key) with its accountName) and any posts that are waiting in the queue or approved for you to post. Each record says canMove / canEdit / canCancel: whether its connection (Blotato) can still change it with editor_post_manage.",
     inputSchema: schema({ projectId }),
   },
   {
     name: "editor_post_manage",
-    description: "Change a post that Blotato or Upload-Post already scheduled: action move (when: new ISO time), edit (sends the pack's current text for its apps; when optional) or cancel (unschedule; the apps can be posted again). Give reviewId or postId from editor_posts, and check its canMove / canEdit / canCancel first. With Ask before posting on, the change waits in the user's Posts queue (status waiting) until they approve it; with it off it is done at once (status done). Webhook, own-API, by-hand and agent posts can't be changed here. A yes typed in chat is not an approval.",
+    description: "Change a post that Blotato already scheduled: action move (when: new ISO time), edit (sends the pack's current text for its apps; when optional) or cancel (unschedule; the apps can be posted again). Give reviewId or postId from editor_posts, and check its canMove / canEdit / canCancel first. With Ask before posting on, the change waits in the user's Posts queue (status waiting) until they approve it; with it off it is done at once (status done). Webhook, own-API, by-hand and agent posts can't be changed here. A yes typed in chat is not an approval.",
     inputSchema: schema({ projectId, reviewId: string, postId: string, action: { enum: ["move", "edit", "cancel"] }, when: string }, ["action"]),
   },
   {

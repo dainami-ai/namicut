@@ -1,34 +1,35 @@
 /**
- * Built-in senders: Upload-Post and Blotato. They take the same approved payload as every other sender,
- * map it to the provider's own API, upload the video their way and ask for each app's result while NamiCut is open.
- * API facts were checked against both providers' live docs on 2026-11-26.
+ * The built-in sender: Blotato. It takes the same approved payload as every other sender, maps it to Blotato's API
+ * through the field table (post-fields.ts), uploads the video and covers and asks for each app's result while NamiCut is open.
+ * API facts checked against https://backend.blotato.com/openapi.json on 2026-12-31.
  * A create request that may have arrived is never sent again by itself: a doubt is recorded as "unknown".
  */
 import { openAsBlob, promises as fs } from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
+import sharp from "sharp";
 import { APP_NAMES, type PageApp } from "../../packages/project-core/page";
 import type { PayloadPost, PostStatus, ReviewPayload } from "../../packages/project-core/posts";
+import { blotatoSendsText, blotatoTarget, sends, type Value } from "../../packages/project-core/post-fields";
 
-export type ProviderKind = "upload-post" | "blotato";
-export const PROVIDERS: ProviderKind[] = ["upload-post", "blotato"];
-export const PROVIDER_NAME: Record<ProviderKind, string> = { "upload-post": "Upload-Post", blotato: "Blotato" };
+export type ProviderKind = "blotato";
+export const PROVIDERS: ProviderKind[] = ["blotato"];
+export const PROVIDER_NAME: Record<ProviderKind, string> = { blotato: "Blotato" };
 /** Where each app's connection is fixed when it expires. */
-const RECONNECT: Record<ProviderKind, string> = { "upload-post": "Upload-Post → Manage Users", blotato: "Blotato → Accounts" };
-/** Apps each provider can post a video to (both cover all eight). */
+const RECONNECT: Record<ProviderKind, string> = { blotato: "Blotato → Accounts" };
+/** Apps Blotato can post a video to. */
 export const PROVIDER_APPS: PageApp[] = ["youtube", "tiktok", "instagram", "facebook", "linkedin", "x", "threads", "pinterest"];
 /** Apps that need a second pick: a Facebook Page or a Pinterest board (LinkedIn Page is optional). */
 export const NEEDS_PAGE: Partial<Record<PageApp, { what: string; required: boolean }>> = {
   facebook: { what: "Page", required: true }, pinterest: { what: "Board", required: true }, linkedin: { what: "Page", required: false },
 };
 
-/**
- * One ticked account in a saved sender. account: Blotato account id (Upload-Post: the connected account's name, display
- * only); profile: the Upload-Post profile that holds it (one account per app in each); page: a Facebook Page or board.
- */
-export type Target = { account: string; label: string; page?: string; pageLabel?: string; profile?: string };
+/** One ticked account in a saved sender. account: Blotato account id; page: a Facebook or LinkedIn Page, or a board. */
+export type Target = { account: string; label: string; page?: string; pageLabel?: string };
 export type ProviderSender = { kind: ProviderKind; name: string; targets: Partial<Record<PageApp, Target[]>>; apps: PageApp[] };
 /** A ticked account's id inside its connection: the last part of its channel key. */
-export const targetId = (t: Target) => [t.profile, t.account, t.page].filter(Boolean).join("/");
+export const targetId = (t: Target) => [t.account, t.page].filter(Boolean).join("/");
 /**
  * The account a post goes to: the one its channel key names (connection:app:id), or the app's first ticked account
  * for a post without one. undefined: that account isn't ticked in this connection any more.
@@ -40,14 +41,14 @@ export function targetFor(s: { targets: Partial<Record<PageApp, Target[]>> }, p:
 }
 /** A post's place in one send's results: app plus account. */
 const slot = (p: { app: PageApp; account?: string }) => `${p.app}|${p.account ?? ""}`;
-export type FoundAccount = { app: PageApp; id: string; label: string; profile?: string; expired?: boolean; pages?: { id: string; label: string }[] };
-export type Found = { profiles?: { id: string; label: string }[]; accounts: FoundAccount[] };
+export type FoundAccount = { app: PageApp; id: string; label: string; expired?: boolean; pages?: { id: string; label: string }[] };
+export type Found = { accounts: FoundAccount[] };
 export type ProviderResult = { app: PageApp; account?: string; status: PostStatus; id?: string; url?: string; error?: string; scheduledAt?: string };
 export type ProviderSend = { ok: boolean; status: number; ms: number; posts: ProviderResult[]; error?: string };
 type Opts = { base?: string; timeoutMs?: number; uploadTimeoutMs?: number };
 
-const LIVE_BASE: Record<ProviderKind, string> = { "upload-post": "https://api.upload-post.com/api", blotato: "https://backend.blotato.com/v2" };
-const ENV: Record<ProviderKind, string> = { "upload-post": "NAMI_UPLOAD_POST_URL", blotato: "NAMI_BLOTATO_URL" };
+const LIVE_BASE: Record<ProviderKind, string> = { blotato: "https://backend.blotato.com/v2" };
+const ENV: Record<ProviderKind, string> = { blotato: "NAMI_BLOTATO_URL" };
 const isLocal = (u: URL) => ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
 /** The API address. Tests and local mocks may point it at this Mac only; anything else uses the real service. */
 export function providerBase(kind: ProviderKind, override = process.env[ENV[kind]]): string {
@@ -101,7 +102,6 @@ export function httpError(kind: ProviderKind, status: number, body: any, text: s
   const msg = said(body, text);
   if (status === 401) return `${p} refused the key. Check it in Settings → Posting.`;
   if (status === 403) return `${p} said no (403)${msg ? `: ${msg}` : ""}. API access needs a paid ${p} plan.`;
-  if (status === 404 && body?.error_code === "profile_not_found") return `${p} has no profile with that name any more. Pick one again in Settings → Posting.`;
   if (status === 429) return msg && /limit/i.test(msg) && !/rate/i.test(msg) ? plainError(kind, null, msg, body?.error_code) : `${p} says too many requests. Try again in a minute.`;
   if (status >= 500) return /not found/i.test(msg) ? plainError(kind, null, msg) : `${p} had an error (${status})${msg ? `: ${msg}` : ""}.`;
   return `${p} refused it (${status})${msg ? `: ${msg}` : ""}.`;
@@ -114,29 +114,6 @@ export async function connect(kind: ProviderKind, key: string, opts: Opts = {}):
   const started = Date.now();
   const fail = (status: number, error: string) => ({ ok: false, status, ms: Date.now() - started, error, accounts: [] });
   try {
-    if (kind === "upload-post") {
-      const h = { authorization: `Apikey ${key}` };
-      const me = await call(`${base}/uploadposts/me`, { headers: h }, opts.timeoutMs ?? 15_000);
-      if (!me.res.ok) return fail(me.res.status, httpError(kind, me.res.status, me.body, me.text));
-      const users = await call(`${base}/uploadposts/users`, { headers: h }, opts.timeoutMs ?? 15_000);
-      if (!users.res.ok) return fail(users.res.status, httpError(kind, users.res.status, users.body, users.text));
-      const profiles: any[] = Array.isArray(users.body?.profiles) ? users.body.profiles : [];
-      const accounts: FoundAccount[] = [];
-      for (const pr of profiles) {
-        for (const app of PROVIDER_APPS) {
-          const a = pr?.social_accounts?.[app];
-          if (!a || typeof a !== "object") continue;
-          const found: FoundAccount = { app, id: String(a.username ?? a.handle ?? app), label: String(a.handle ? `@${String(a.handle).replace(/^@/, "")}` : a.display_name ?? a.username ?? app), profile: String(pr.username), ...(a.reauth_required ? { expired: true } : {}) };
-          if (app === "facebook" || app === "pinterest") {
-            const r = await call(`${base}/uploadposts/${app === "facebook" ? "facebook/pages" : "pinterest/boards"}?profile=${encodeURIComponent(pr.username)}`, { headers: h }, opts.timeoutMs ?? 15_000).catch(() => null);
-            const list: any[] = r?.res.ok ? (app === "facebook" ? r.body?.pages : r.body?.boards) ?? [] : [];
-            found.pages = list.filter((x) => x?.id).map((x) => ({ id: String(x.id), label: String(x.name ?? x.id) }));
-          }
-          accounts.push(found);
-        }
-      }
-      return { ok: true, status: users.res.status, ms: Date.now() - started, profiles: profiles.map((p) => ({ id: String(p.username), label: String(p.display_name || p.username) })), accounts };
-    }
     const h = { "blotato-api-key": key };
     const r = await call(`${base}/users/me/accounts`, { headers: h }, opts.timeoutMs ?? 15_000);
     if (!r.res.ok) return fail(r.res.status, httpError(kind, r.res.status, r.body, r.text));
@@ -165,14 +142,8 @@ export async function connect(kind: ProviderKind, key: string, opts: Opts = {}):
 
 /* ---------- The request each provider gets (pure: used for sending, the preview and tests) ---------- */
 
-const YT_PRIVACY: Record<string, string> = { Public: "public", Unlisted: "unlisted", Private: "private" };
-const TT_PRIVACY: Record<string, string> = { Public: "PUBLIC_TO_EVERYONE", Friends: "MUTUAL_FOLLOW_FRIENDS", "Only me": "SELF_ONLY" };
-/** Apps where each service posts the first comment for you (their docs, 2026-11-30). Elsewhere you post it yourself. */
-const COMMENTS: Record<ProviderKind, PageApp[]> = {
-  "upload-post": ["youtube", "tiktok", "instagram", "facebook", "linkedin", "x", "threads"],
-  blotato: ["instagram", "facebook"],
-};
-export const postsComment = (kind: ProviderKind, app: PageApp) => COMMENTS[kind].includes(app);
+/** Does Blotato post the first comment on this app? (From the field table: elsewhere you post it yourself.) */
+export const postsComment = (_kind: ProviderKind, app: PageApp) => sends("blotato", app, "extra.comment");
 /** Checks each app has what its provider requires. Returns the reason an app can't be sent, or null. */
 export function missing(s: ProviderSender, p: PayloadPost): string | null {
   const t = targetFor(s, p);
@@ -181,91 +152,34 @@ export function missing(s: ProviderSender, p: PayloadPost): string | null {
   if (NEEDS_PAGE[p.app]?.required && !t.page) return `${APP_NAMES[p.app]} needs a ${NEEDS_PAGE[p.app]!.what}. Pick one in ${where}.`;
   if (p.app === "youtube" && !p.title?.trim()) return "YouTube needs a title.";
   if (p.app === "youtube" && /[<>]/.test(p.title ?? "")) return "YouTube titles can't contain < or >.";
-  if (s.kind === "upload-post" && !t.profile) return `Pick the Upload-Post profile in ${where}.`;
   return null;
 }
-/** Upload-Post: one multipart request for every app of one profile. Values only (files are added when sending). */
-export function uploadPostFields(s: ProviderSender, payload: ReviewPayload, apps: PayloadPost[]): [string, string][] {
-  const f: [string, string][] = [["user", (apps[0] && targetFor(s, apps[0])?.profile) ?? ""]];
-  for (const p of apps) f.push(["platform[]", p.app]);
-  const first = apps.find((p) => p.title)?.title ?? apps[0]?.text.slice(0, 100) ?? payload.project;
-  f.push(["title", first]);
-  for (const p of apps) {
-    const t = targetFor(s, p);
-    switch (p.app) {
-      case "youtube":
-        f.push(["youtube_title", p.title ?? ""], ["youtube_description", p.text], ["privacyStatus", YT_PRIVACY[p.privacy ?? "Public"] ?? "public"]);
-        f.push(["containsSyntheticMedia", String(!!p.aiLabel)]);
-        if (p.tags) for (const tag of p.tags.split(",").map((x) => x.trim()).filter(Boolean)) f.push(["tags[]", tag]);
-        break;
-      case "tiktok":
-        f.push(["tiktok_title", p.text], ["privacy_level", TT_PRIVACY[p.privacy ?? "Public"] ?? "PUBLIC_TO_EVERYONE"], ["tiktok_is_ai_generated", String(!!p.aiLabel)]);
-        break;
-      case "instagram": f.push(["instagram_title", p.text], ["media_type", "REELS"]); if (p.aiLabel !== undefined) f.push(["is_ai_generated", String(!!p.aiLabel)]); break;
-      case "facebook": f.push(["facebook_title", p.title ?? ""], ["facebook_description", p.text], ["facebook_page_id", t?.page ?? ""], ["facebook_media_type", "REELS"]); break;
-      case "linkedin": f.push(["linkedin_title", p.title ?? ""], ["linkedin_description", p.text]); if (t?.page) f.push(["target_linkedin_page_id", t.page]); break;
-      case "x": f.push(["x_title", p.text]); break;
-      case "threads": f.push(["threads_title", p.text]); if (p.aiLabel !== undefined) f.push(["threads_is_made_with_ai", String(!!p.aiLabel)]); break;
-      case "pinterest":
-        f.push(["pinterest_title", p.title ?? ""], ["pinterest_description", p.text], ["pinterest_board_id", t?.page ?? ""]);
-        if (p.link) f.push(["pinterest_link", p.link]);
-        break;
-    }
-  }
-  for (const p of apps) if (p.comment && postsComment("upload-post", p.app)) f.push([`${p.app}_first_comment`, p.comment]);
-  // A time → Upload-Post schedules it (202 + job id). Now → it posts in the background (request id), so a big upload never times out.
-  if (payload.when) f.push(["scheduled_date", new Date(payload.when).toISOString()]);
-  else f.push(["async_upload", "true"]);
-  // One request per profile: the first keeps the review id (so a send from before accounts is still found), the others add the profile.
-  const prof = f[0][1], lead = profilesOf(s, payload.posts)[0];
-  const rid = !prof || prof === lead ? payload.reviewId : `${payload.reviewId}-${prof}`.slice(0, 120);
-  f.push(["request_id", rid], ["external_id", rid]);
-  return f;
-}
-/** Upload-Post profiles of these posts, in order: one request (and job) each. */
-export function profilesOf(s: ProviderSender, posts: PayloadPost[]): string[] {
-  return [...new Set(posts.map((p) => targetFor(s, p)?.profile ?? ""))];
-}
-/** Blotato: one POST /posts per account. Scheduling sits at the root, next to post (nested, Blotato would post right away). */
+/** A row's values by field key, as the payload carries them. */
+export const valuesOf = (p: PayloadPost): Record<string, Value | undefined> => ({
+  ...p.set, privacy: p.privacy, aiLabel: p.aiLabel, "extra.tags": p.tags, "extra.link": p.link, "extra.comment": p.comment,
+});
+/**
+ * Blotato: one POST /posts per account, its target built from the field table. Scheduling sits at the root, next to
+ * post (nested, Blotato would post right away). media.cover: this row's uploaded cover.
+ */
 export function blotatoBody(s: ProviderSender, payload: ReviewPayload, p: PayloadPost, media: { video: string; cover?: string }) {
   const t = targetFor(s, p)!;
   const platform = p.app === "x" ? "twitter" : p.app;
-  let target: Record<string, unknown> = { targetType: platform };
-  switch (p.app) {
-    case "youtube": {
-      const privacy = YT_PRIVACY[p.privacy ?? "Public"] ?? "public";
-      target = { ...target, title: p.title ?? "", privacyStatus: privacy, shouldNotifySubscribers: privacy === "public", isMadeForKids: false, containsSyntheticMedia: !!p.aiLabel };
-      break;
-    }
-    case "tiktok":
-      target = { ...target, privacyLevel: TT_PRIVACY[p.privacy ?? "Public"] ?? "PUBLIC_TO_EVERYONE", disabledComments: false, disabledDuet: false, disabledStitch: false, isBrandedContent: false, isYourBrand: false, isAiGenerated: !!p.aiLabel };
-      break;
-    case "instagram": target = { ...target, mediaType: "reel", shareToFeed: true, ...(media.cover ? { coverImageUrl: media.cover } : {}) }; break;
-    case "facebook": target = { ...target, pageId: t.page, mediaType: "reel" }; break;
-    case "linkedin": if (t.page) target = { ...target, pageId: t.page }; break;
-    case "pinterest": target = { ...target, boardId: t.page, ...(p.title ? { title: p.title } : {}), ...(p.link ? { link: p.link } : {}) }; break;
-  }
-  if (p.comment && postsComment("blotato", p.app)) target.firstComment = p.comment;
+  const values = valuesOf(p);
+  const place = p.app === "facebook" ? { pageId: t.page } : p.app === "linkedin" && t.page ? { pageId: t.page } : p.app === "pinterest" ? { boardId: t.page } : {};
+  const target: Record<string, unknown> = { targetType: platform, ...place, ...blotatoTarget(p.app, values, { title: p.title, cover: media.cover }) };
   return {
-    post: { accountId: t.account, content: { text: p.text, mediaUrls: [media.video], platform }, target },
+    post: { accountId: t.account, content: { text: blotatoSendsText(p.app, values) ? p.text : "", mediaUrls: [media.video], platform }, target },
     ...(payload.when ? { scheduledTime: new Date(payload.when).toISOString() } : {}),
   };
 }
+/** The cover a row posts with, inside the project (publish-files/…). Sends from before rows had covers use the pack's. */
+export const coverOf = (payload: ReviewPayload, p: PayloadPost) => p.cover ?? payload.cover ?? undefined;
 /** "See what NamiCut sends", for a provider. */
 export function previewRequest(s: ProviderSender, payload: ReviewPayload): string {
   const posts = payload.posts.filter((p) => s.apps.includes(p.app));
-  if (s.kind === "upload-post") {
-    const one = (list: PayloadPost[]) => uploadPostFields(s, payload, list).map(([k, v]) => `  ${k} = ${v.length > 70 ? v.slice(0, 70) + "…" : v}`).join("\n");
-    const fields = profilesOf(s, posts).map((pr) => one(posts.filter((p) => (targetFor(s, p)?.profile ?? "") === pr))).join("\n\n");
-    return `POST api.upload-post.com/api/upload   multipart/form-data${profilesOf(s, posts).length > 1 ? ", once per profile" : ""}
-  Authorization: Apikey ••••   Idempotency-Key: the review id
-  video = the mp4 file${payload.cover ? "\n  cover_image = the cover (Instagram/Facebook), thumbnail = the cover (YouTube)" : ""}
-${fields}
-
-Then NamiCut asks GET /uploadposts/status for each app's result.`;
-  }
-  const bodies = posts.map((p) => JSON.stringify(blotatoBody(s, payload, p, { video: "<uploaded video>", cover: payload.cover ? "<uploaded cover>" : undefined }), null, 2)).join("\n\n");
-  return `1. POST backend.blotato.com/v2/media/uploads → PUT the mp4${payload.cover ? " (and the cover)" : ""}
+  const bodies = posts.map((p) => JSON.stringify(blotatoBody(s, payload, p, { video: "<uploaded video>", cover: coverOf(payload, p) ? "<uploaded cover>" : undefined }), null, 2)).join("\n\n");
+  return `1. POST backend.blotato.com/v2/media/uploads → PUT the mp4${posts.some((p) => coverOf(payload, p)) ? " (and the covers)" : ""}
 2. POST /v2/posts, once per account:
 
 ${bodies}
@@ -275,17 +189,40 @@ ${bodies}
 
 /* ---------- Send ---------- */
 
-const contentType = (file: string) => (/\.png$/i.test(file) ? "image/png" : /\.jpe?g$/i.test(file) ? "image/jpeg" : "video/mp4");
-async function under(file: string | null | undefined, max: number) {
-  if (!file) return false;
-  try { return (await fs.stat(file)).size <= max; } catch { return false; }
+/** video: the mp4; folder: the project, where each row's cover lives; cover: the pack's cover (for sends without a folder). */
+export type Files = { video?: string; cover?: string | null; folder?: string };
+/** Biggest cover each app takes through Blotato (its API description): YouTube 2 MB, Instagram 8 MB. JPEG or PNG. */
+const COVER_MAX: Partial<Record<PageApp, number>> = { youtube: 2e6, instagram: 8e6 };
+/**
+ * A cover Blotato will take: the file itself when it is a small enough JPEG or PNG, else a JPEG made smaller step by step
+ * (in the temp folder; the original is never changed). null when it can't be read.
+ */
+export async function fitCover(file: string, max: number): Promise<string | null> {
+  try {
+    const size = (await fs.stat(file)).size;
+    if (size <= max && /\.(jpe?g|png)$/i.test(file)) return file;
+    const out = path.join(os.tmpdir(), `namicut-cover-${createHash("sha1").update(`${file}|${size}|${max}`).digest("hex").slice(0, 16)}.jpg`);
+    for (const [edge, quality] of [[1920, 90], [1280, 85], [1280, 70], [960, 60], [640, 50]] as const) {
+      const buf = await sharp(file).rotate().resize(edge, edge, { fit: "inside", withoutEnlargement: true }).flatten({ background: "#000" }).jpeg({ quality }).toBuffer();
+      if (buf.length <= max) { await fs.writeFile(out, buf); return out; }
+    }
+    return null;
+  } catch { return null; }
 }
 
+/** The cover file on this Mac for a row. */
+function coverFile(payload: ReviewPayload, p: PayloadPost, files: Files): string | null {
+  const rel = coverOf(payload, p);
+  if (!rel) return null;
+  if (files.folder) return path.join(files.folder, rel);
+  return rel === payload.cover ? files.cover ?? null : null;
+}
+const contentType = (file: string) => (/\.png$/i.test(file) ? "image/png" : /\.jpe?g$/i.test(file) ? "image/jpeg" : "video/mp4");
 /**
  * Sends one approved review with a provider. Apps missing a required field fail first, with the reason, and aren't sent.
  * Returns one result per app: scheduled, sending (NamiCut keeps asking), live, failed (nothing posted) or unknown (it may have posted).
  */
-export async function deliverProvider(s: ProviderSender, key: string, payload: ReviewPayload, files: { video?: string; cover?: string | null }, opts: Opts = {}): Promise<ProviderSend> {
+export async function deliverProvider(s: ProviderSender, key: string, payload: ReviewPayload, files: Files, opts: Opts = {}): Promise<ProviderSend> {
   if (!key) throw new Error(`${s.name} has no key. Add it in Settings → Posting.`);
   if (!files.video) throw new Error("The video file is missing");
   const base = opts.base ?? providerBase(s.kind);
@@ -303,98 +240,11 @@ export async function deliverProvider(s: ProviderSender, key: string, payload: R
     return { ok: posts.every((p) => p.status !== "failed" && p.status !== "unknown"), status, ms: Date.now() - started, posts, ...(error ? { error } : {}) };
   };
   if (!ready.length) return done(0, "Nothing could be sent: see each app.");
-  if (s.kind === "blotato") return sendBlotato(s, key, payload, ready, files, base, opts, result, done);
-  // Upload-Post: one upload per profile (a profile holds one account per app).
-  let status = 0, error: string | undefined;
-  for (const pr of profilesOf(s, ready)) {
-    const r = await sendUploadPost(s, key, payload, ready.filter((p) => (targetFor(s, p)?.profile ?? "") === pr), pr, files, base, opts, result);
-    status = r.status || status;
-    error ??= r.error;
-  }
-  return done(status, error);
+  return sendBlotato(s, key, payload, ready, files, base, opts, result, done);
 }
 
 type Result = (p: PayloadPost, r: Omit<ProviderResult, "app" | "account">) => void;
-const accountName = (value: unknown) => typeof value === "string" ? value.trim().replace(/^@/, "").toLowerCase() : "";
-async function sendUploadPost(s: ProviderSender, key: string, payload: ReviewPayload, ready: PayloadPost[], profile: string, files: { video?: string; cover?: string | null }, base: string, opts: Opts,
-  result: Result): Promise<{ status: number; error?: string }> {
-  const h = { authorization: `Apikey ${key}` };
-  const done = (status: number, error?: string) => ({ status, ...(error ? { error } : {}) });
-  const notSent = (status: number, error: string) => {
-    for (const p of ready) result(p, { status: "failed", error });
-    return done(status, error);
-  };
-  // The profile is the upload target. Make sure its current accounts still match the selected accounts.
-  try {
-    const pr = await call(`${base}/uploadposts/users/${encodeURIComponent(profile)}`, { headers: h }, 15_000);
-    if (pr.res.status === 401 || pr.res.status === 404) {
-      const error = (pr.res.status === 401 ? httpError(s.kind, 401, pr.body, pr.text) : `Upload-Post has no profile called "${profile}" any more. Pick one again in Settings → Posting → ${s.name}.`) + " Nothing was posted.";
-      return notSent(pr.res.status, error);
-    }
-    const acc = pr.res.ok ? (pr.body?.profile ?? pr.body)?.social_accounts : null;
-    if (!acc || typeof acc !== "object") return notSent(pr.res.status, "Couldn't verify the accounts in Upload-Post. Check the connection before retrying.");
-    for (const p of [...ready]) {
-      const a = acc[p.app];
-      const current = accountName(a?.username ?? a?.handle);
-      const selected = accountName(targetFor(s, p)?.account);
-      const why = !a || typeof a !== "object" ? `${APP_NAMES[p.app]} isn't connected in Upload-Post profile "${profile}" any more. Connect it in Upload-Post → Manage Users, then press Retry.`
-        : a.reauth_required ? plainError(s.kind, p.app, "reauth", "account_reauth_required")
-        : !selected || current !== selected ? `The ${APP_NAMES[p.app]} account in Upload-Post profile "${profile}" couldn't be matched. Reconnect the account in Settings → Posting before retrying.` : null;
-      if (why) { result(p, { status: "failed", error: why }); ready.splice(ready.indexOf(p), 1); }
-    }
-  } catch { return notSent(0, "Couldn't verify the accounts in Upload-Post. Check the connection before retrying."); }
-  if (!ready.length) return done(0, "Nothing could be sent: see each app.");
-  const form = new FormData();
-  const fields = uploadPostFields(s, payload, ready);
-  const rid = fields.find(([k]) => k === "request_id")![1];
-  for (const [k, v] of fields) form.append(k, v);
-  form.append("video", await openAsBlob(files.video!, { type: "video/mp4" }), payload.video.file);
-  const cover = files.cover && /\.jpe?g$/i.test(files.cover) ? files.cover : null;
-  if (cover && ready.some((p) => p.app === "instagram" || p.app === "facebook") && (await under(cover, 8e6))) form.append("cover_image", await openAsBlob(cover, { type: "image/jpeg" }), path.basename(cover));
-  if (files.cover && ready.some((p) => p.app === "youtube") && (await under(files.cover, 50e6))) form.append("thumbnail", await openAsBlob(files.cover, { type: contentType(files.cover) }), path.basename(files.cover));
-  let r: Awaited<ReturnType<typeof call>>;
-  try {
-    r = await call(`${base}/upload`, { method: "POST", body: form, headers: { ...h, "idempotency-key": rid } }, opts.uploadTimeoutMs ?? UPLOAD_TIMEOUT);
-  } catch (e: any) {
-    if (neverSent(e)) { for (const p of ready) result(p, { status: "failed", error: "Couldn't reach Upload-Post. Nothing was sent." }); return done(0, "Couldn't reach Upload-Post. Nothing was sent."); }
-    // It may be on its way: NamiCut sent our own request id, so it can still ask Upload-Post how it went. Never re-sent by itself.
-    const error = payload.when ? "The connection dropped while sending. It may have been scheduled: check Upload-Post before sending again." : "The connection dropped while sending. NamiCut is asking Upload-Post how it went.";
-    for (const p of ready) result(p, { status: payload.when ? "unknown" : "sending", id: `req:${rid}`, error });
-    return done(0, error);
-  }
-  const { res, body, text } = r;
-  if (!res.ok && res.status !== 202) {
-    const error = httpError(s.kind, res.status, body, text) + " Nothing was posted.";
-    for (const p of ready) result(p, { status: "failed", error });
-    return done(res.status, error);
-  }
-  if (body?.job_id) {
-    const at = body.scheduled_date ? new Date(body.scheduled_date).toISOString() : payload.when ?? undefined;
-    for (const p of ready) result(p, { status: "scheduled", id: `job:${body.job_id}`, ...(at ? { scheduledAt: at } : {}) });
-    return done(res.status);
-  }
-  if (body?.results && typeof body.results === "object") {
-    for (const p of ready) { const { app: _a, ...x } = readUploadPostResult(p.app, body.results[p.app], `req:${body.request_id ?? rid}`); result(p, x); }
-    return done(res.status);
-  }
-  // Async: accepted, results come later from /uploadposts/status.
-  for (const p of ready) result(p, { status: "sending", id: `req:${body?.request_id ?? rid}` });
-  return done(res.status);
-}
-function readUploadPostResult(app: PageApp, x: any, id: string): ProviderResult {
-  // Each app's own status decides. `success` is false while a post is still queued, so it never means "failed" alone.
-  if (!x) return { app, status: "sending", id };
-  if (x.skipped || x.status === "skipped") return { app, status: "failed", id, error: `${APP_NAMES[app]} isn't connected in that Upload-Post profile. Connect it in Upload-Post → Manage Users, then press Retry.` };
-  if (["queued", "processing", "retryable", "pending", "in_progress"].includes(x.status)) return { app, status: "sending", id };
-  const why = String(x.error_message ?? x.error ?? x.message ?? "");
-  if (x.status === "failed" || (x.success === false && (why || x.error_code))) return { app, status: "failed", id, error: plainError("upload-post", app, why, x.error_code) };
-  if (x.fallback_to_inbox) return { app, status: "sent", id, error: "TikTok put it in your inbox (drafts) because of a daily limit. Open TikTok to publish it." };
-  if (x.success !== true && x.status !== "completed") return { app, status: "sending", id };
-  const url = typeof (x.post_url ?? x.url) === "string" && /^https?:\/\//.test(x.post_url ?? x.url) ? (x.post_url ?? x.url) : undefined;
-  return { app, status: "live", id, ...(url ? { url } : {}) };
-}
-
-async function sendBlotato(s: ProviderSender, key: string, payload: ReviewPayload, ready: PayloadPost[], files: { video?: string; cover?: string | null }, base: string, opts: Opts,
+async function sendBlotato(s: ProviderSender, key: string, payload: ReviewPayload, ready: PayloadPost[], files: Files, base: string, opts: Opts,
   result: Result, done: (status: number, error?: string) => ProviderSend): Promise<ProviderSend> {
   const h = { "blotato-api-key": key, "content-type": "application/json" };
   const failAll = (status: number, error: string) => { for (const p of ready) result(p, { status: "failed", error }); return done(status, error); };
@@ -411,7 +261,7 @@ async function sendBlotato(s: ProviderSender, key: string, payload: ReviewPayloa
     return failAll(0, "Couldn't reach Blotato. Nothing was sent.");
   }
   if (!ready.length) return done(0, "Nothing could be sent: see each app.");
-  // 1. Upload the video (and the cover, for Instagram) to Blotato's storage.
+  // 1. Upload the video, and each row's cover where the table sends one (YouTube thumbnail, Instagram cover).
   const upload = async (file: string, name: string) => {
     const slot = await call(`${base}/media/uploads`, { method: "POST", headers: h, body: JSON.stringify({ filename: name }) });
     if (!slot.res.ok) throw new Error(httpError(s.kind, slot.res.status, slot.body, slot.text));
@@ -419,10 +269,22 @@ async function sendBlotato(s: ProviderSender, key: string, payload: ReviewPayloa
     if (!put.ok) throw new Error(`Blotato didn't take the file (upload ${put.status}).`);
     return String(slot.body.publicUrl);
   };
-  let media: { video: string; cover?: string };
+  let video: string;
+  const covers = new Map<PayloadPost, string>();
   try {
-    media = { video: await upload(files.video!, `namicut-${payload.reviewId.slice(0, 12)}${path.extname(payload.video.file) || ".mp4"}`) };
-    if (files.cover && ready.some((p) => p.app === "instagram") && (await under(files.cover, 8e6))) media.cover = await upload(files.cover, `namicut-${payload.reviewId.slice(0, 12)}-cover${path.extname(files.cover)}`).catch(() => undefined);
+    video = await upload(files.video!, `namicut-${payload.reviewId.slice(0, 12)}${path.extname(payload.video.file) || ".mp4"}`);
+    const seen = new Map<string, string | undefined>();
+    for (const p of ready) {
+      const file = coverFile(payload, p, files), max = COVER_MAX[p.app];
+      if (!file || !max || !sends("blotato", p.app, "coverId")) continue;
+      const k = `${file}|${max}`;
+      if (!seen.has(k)) {
+        const fit = await fitCover(file, max);
+        seen.set(k, fit ? await upload(fit, `namicut-${payload.reviewId.slice(0, 12)}-cover-${seen.size + 1}${path.extname(fit)}`).catch(() => undefined) : undefined);
+      }
+      const url = seen.get(k);
+      if (url) covers.set(p, url);
+    }
   } catch (e: any) {
     return failAll(0, `${e?.name === "TimeoutError" ? "The video upload to Blotato took too long." : e?.message ?? "The video upload to Blotato failed."} Nothing was posted.`);
   }
@@ -431,7 +293,7 @@ async function sendBlotato(s: ProviderSender, key: string, payload: ReviewPayloa
   for (const p of ready) {
     let r: Awaited<ReturnType<typeof call>>;
     try {
-      r = await call(`${base}/posts`, { method: "POST", headers: h, body: JSON.stringify(blotatoBody(s, payload, p, media)) }, opts.timeoutMs ?? TIMEOUT);
+      r = await call(`${base}/posts`, { method: "POST", headers: h, body: JSON.stringify(blotatoBody(s, payload, p, { video, cover: covers.get(p) })) }, opts.timeoutMs ?? TIMEOUT);
     } catch (e: any) {
       result(p, neverSent(e)
         ? { status: "failed", error: "Couldn't reach Blotato. Nothing was sent." }
@@ -454,32 +316,6 @@ async function sendBlotato(s: ProviderSender, key: string, payload: ReviewPayloa
 export async function pollProvider(kind: ProviderKind, key: string, items: { app: PageApp; account?: string; id: string }[], opts: Opts = {}): Promise<ProviderResult[]> {
   const base = opts.base ?? providerBase(kind);
   const out: ProviderResult[] = [];
-  if (kind === "upload-post") {
-    // One job or request per profile, holding at most one account per app: its results are by app.
-    const byId = new Map<string, PageApp[]>();
-    for (const it of items) byId.set(it.id, [...(byId.get(it.id) ?? []), it.app]);
-    const acct = (id: string, app: PageApp) => { const a = items.find((x) => x.id === id && x.app === app)?.account; return a ? { account: a } : {}; };
-    const push = (id: string, r: ProviderResult) => out.push({ ...r, ...acct(id, r.app) });
-    for (const [id, apps] of byId) {
-      const [type, raw] = id.split(":");
-      if (!raw || (type !== "job" && type !== "req")) continue;
-      const r = await call(`${base}/uploadposts/status?${type === "job" ? "job_id" : "request_id"}=${encodeURIComponent(raw)}`, { headers: { authorization: `Apikey ${key}` } }, 15_000).catch(() => null);
-      if (!r || !r.res.ok) {
-        if (r?.res.status === 404) for (const app of apps) push(id, { app, status: "unknown", id, error: "Upload-Post has no record of this send. Check Upload-Post before sending again." });
-        continue;
-      }
-      const results: any[] = Array.isArray(r.body?.results) ? r.body.results : [];
-      for (const app of apps) {
-        const x = results.find((y) => y?.platform === app);
-        const waiting = type === "job" && ["pending", "queued"].includes(r.body?.status);
-        if (x && !(waiting && readUploadPostResult(app, x, id).status === "sending")) push(id, readUploadPostResult(app, x, id));
-        else if (r.body?.status === "failed") push(id, { app, status: "failed", id, error: plainError(kind, app, String(r.body?.message ?? "")) });
-        else if (type === "job" && (r.body?.status === "pending" || r.body?.status === "queued")) push(id, { app, status: "scheduled", id });
-        else push(id, { app, status: "sending", id });
-      }
-    }
-    return out;
-  }
   for (const it of items) {
     const r = await call(`${base}/posts/${encodeURIComponent(it.id)}`, { headers: { "blotato-api-key": key } }, 15_000).catch(() => null);
     if (!r || !r.res.ok) continue;

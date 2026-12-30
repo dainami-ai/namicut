@@ -4,6 +4,7 @@
  */
 import { applyPageOps, cleanBlock, blockText, PAGE_APPS, APP_NAMES, type Author, type Block, type PageApp, type PageOp } from "./page";
 import type { PublishDraft } from "./home-types";
+import { checkSet } from "./post-fields";
 
 export type PackApp = {
   app: PageApp;
@@ -16,6 +17,10 @@ export type PackApp = {
   aiLabel?: boolean;
   /** App-specific extras: YouTube tags, Pinterest link, and the first comment to post under the video. */
   extra?: { tags?: string; link?: string; comment?: string };
+  /** The cover this row posts with. None = the pack's picked cover. */
+  coverId?: string;
+  /** Every other setting of the row, by its key in the field table (post-fields.ts). Missing = the table's default. */
+  set?: Record<string, string | boolean>;
 };
 export type Pack = {
   /** Bumped on every save. 0 means nothing saved yet (an empty or migrated pack). */
@@ -32,7 +37,7 @@ export type Pack = {
 /** What each app accepts. `title` means the app has its own title field. */
 export const APP_RULES: Record<PageApp, { text: number; title?: number; privacy?: string[]; label: string; field: string }> = {
   youtube: { text: 5000, title: 100, privacy: ["Public", "Unlisted", "Private"], label: "YouTube", field: "Description" },
-  tiktok: { text: 2200, privacy: ["Public", "Friends", "Only me"], label: "TikTok", field: "Caption" },
+  tiktok: { text: 2200, privacy: ["Public", "Followers", "Friends", "Only me"], label: "TikTok", field: "Caption" },
   instagram: { text: 2200, label: "Instagram", field: "Caption" },
   facebook: { text: 5000, label: "Facebook", field: "Caption" },
   linkedin: { text: 3000, label: "LinkedIn", field: "Post" },
@@ -96,6 +101,13 @@ function cleanApp(a: any): PackApp {
     }
     out.extra = e;
   }
+  if (a.coverId !== undefined && a.coverId !== null) out.coverId = str(a.coverId, 64, "Cover id");
+  if (a.set !== undefined && a.set !== null) {
+    if (typeof a.set !== "object" || Array.isArray(a.set)) throw new Error("Settings must be key → value");
+    const set: Record<string, string | boolean> = {};
+    for (const [k, v] of Object.entries(a.set)) set[k] = checkSet(a.app, k, v);
+    if (Object.keys(set).length) out.set = set;
+  }
   return out;
 }
 export function validatePack(v: any): Pack {
@@ -117,6 +129,7 @@ export function validatePack(v: any): Pack {
   const apps = v.apps.map(cleanApp);
   if (new Set(apps.map(rowOf)).size !== apps.length) throw new Error("Each account appears once");
   for (const a of apps) if (a.titleId && !titles.some((t: { id: string }) => t.id === a.titleId)) delete a.titleId;
+  for (const a of apps) if (a.coverId && !covers.some((c: { id: string }) => c.id === a.coverId)) delete a.coverId;
   if (!Array.isArray(v.blocks) || v.blocks.length > 200) throw new Error("More holds up to 200 blocks");
   const blocks = v.blocks.map(cleanBlock);
   const ids = new Set(blocks.map((b: Block) => b.id));
@@ -166,9 +179,9 @@ export function shapeFrom(last: Pack, videoExportId: string | null): Pack {
     ...emptyPack(),
     videoExportId,
     titles: [{ id: pid(), text: "" }],
-    apps: last.apps.map(({ app, on, privacy, account, aiLabel, extra }) => ({
+    apps: last.apps.map(({ app, on, privacy, account, aiLabel, extra, set }) => ({
       app, on, text: tags(last.apps.find((a) => a.app === app && a.account === account)?.text ?? ""), ...(privacy ? { privacy } : {}), ...(account ? { account } : {}),
-      ...(aiLabel !== undefined ? { aiLabel } : {}), ...(extra?.tags ? { extra: { tags: extra.tags } } : {}),
+      ...(aiLabel !== undefined ? { aiLabel } : {}), ...(extra?.tags ? { extra: { tags: extra.tags } } : {}), ...(set ? { set: { ...set } } : {}),
     })),
   };
 }
@@ -179,7 +192,7 @@ export type PackOp =
   | { op: "cover.remove"; id: string }
   | { op: "title.set"; id?: string; text: string }
   | { op: "title.remove"; id: string }
-  | { op: "app.set"; app: PageApp; account?: string | null; on?: boolean; text?: string; titleId?: string | null; privacy?: string; aiLabel?: boolean; extra?: PackApp["extra"] }
+  | { op: "app.set"; app: PageApp; account?: string | null; on?: boolean; text?: string; titleId?: string | null; coverId?: string | null; privacy?: string; aiLabel?: boolean; extra?: PackApp["extra"]; set?: Record<string, string | boolean | null> }
   | { op: "app.remove"; app: PageApp; account?: string | null }
   | { op: "app.copy"; app: PageApp; account?: string | null; fromApp: PageApp; fromAccount?: string | null }
   | { op: "for"; id: string; apps: PageApp[] }
@@ -229,6 +242,13 @@ export function applyPackOps(p: Pack, ops: PackOp[], author: Author, exportIds?:
         const mergeIn = (row: PackApp): PackApp => {
           const merged: any = { ...row, ...fields };
           if (fields.titleId === null) delete merged.titleId;
+          if (fields.coverId === null) delete merged.coverId;
+          // Settings merge key by key; null puts one back to the table's default.
+          if (fields.set) {
+            const set: Record<string, string | boolean> = { ...(row.set ?? {}) };
+            for (const [k, v] of Object.entries(fields.set)) if (v === null) delete set[k]; else set[k] = v;
+            if (Object.keys(set).length) merged.set = set; else delete merged.set;
+          }
           return merged;
         };
         if (hit.length) next.apps = next.apps.map((a) => (hit.includes(a) ? mergeIn(a) : a));
@@ -257,7 +277,8 @@ export function applyPackOps(p: Pack, ops: PackOp[], author: Author, exportIds?:
         next.apps = next.apps.map((a) => a !== to ? a : {
           ...a, text: from.text.slice(0, rules.text),
           ...(from.titleId && rules.title ? { titleId: from.titleId } : {}),
-          ...(from.app === to.app ? { ...(from.privacy ? { privacy: from.privacy } : {}), ...(from.aiLabel !== undefined ? { aiLabel: from.aiLabel } : {}), ...(from.extra ? { extra: { ...from.extra } } : {}) } : {}),
+          ...(from.coverId ? { coverId: from.coverId } : {}),
+          ...(from.app === to.app ? { ...(from.privacy ? { privacy: from.privacy } : {}), ...(from.aiLabel !== undefined ? { aiLabel: from.aiLabel } : {}), ...(from.extra ? { extra: { ...from.extra } } : {}), ...(from.set ? { set: { ...from.set } } : {}) } : {}),
         });
         break;
       }

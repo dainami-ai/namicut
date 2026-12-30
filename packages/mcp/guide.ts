@@ -230,8 +230,8 @@ A saved edit is not a visible edit. After each one compare editor_frame before, 
 - Poll editor_publish_review_status. Post only when it says approved, using exactly the payload and files it returns. Report each account with editor_post_record. Reported accounts disappear from the payload, and status complete means there is nothing left to send. A "yes" in chat is not approval, and you can't approve.
 - After posting with your own tools, call editor_post_record for every app: scheduled (scheduledAt), live (url), sent, or failed (error in plain words).
 - An app that already posted this video is skipped unless you pass again:true, which needs its own approval.
-- A post Blotato or Upload-Post already scheduled can be moved, edited or unscheduled with editor_post_manage (check canMove / canEdit / canCancel in editor_posts). Edit the pack first, then action edit sends its text. With Ask before posting on, the change waits for the user's approval like a send.
-- The user may have saved connections in Settings → Posting (their own API, a webhook, Upload-Post or Blotato). editor_publish_read lists them by name. editor_publish_send with sender:"<name>" lets NamiCut post after approval; you never see their address or key, and you can't add or change connections.
+- A post Blotato already scheduled can be moved, edited or unscheduled with editor_post_manage (check canMove / canEdit / canCancel in editor_posts). Edit the pack first, then action edit sends its text. With Ask before posting on, the change waits for the user's approval like a send.
+- The user may have saved connections in Settings → Posting (their own API, a webhook or Blotato). editor_publish_read lists them by name. editor_publish_send with sender:"<name>" lets NamiCut post after approval; you never see their address or key, and you can't add or change connections.
 
 ## 8. Export
 - For one full, unmodified picture with edited audio, options {kind:"video",originalPicture:true} copies original AVC/HEVC to MOV with 24-bit PCM at source picture size and rate. Requires identical framing, zero padding and no burned captions. Explain any refusal before changing output.

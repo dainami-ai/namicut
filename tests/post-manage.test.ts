@@ -8,7 +8,7 @@ import { readPost, sentRows, storedPost, validPost, type Post, type ReviewPayloa
 import { postFacts } from "../packages/project-core/project-stage";
 import { readPosts, recordPost } from "../packages/project-core/project-home";
 import { groupItems, pendingApps, postItems, scheduledParts } from "../packages/project-core/post-queue";
-import { blotatoDraft, can, cancelScheduled, editScheduled, listScheduled, manageOf, matchBlotato, moveScheduled, uploadPostPatch } from "../apps/desktop/provider-manage";
+import { blotatoDraft, can, cancelScheduled, editScheduled, listScheduled, manageOf, matchBlotato, moveScheduled } from "../apps/desktop/provider-manage";
 import type { ProviderSender } from "../apps/desktop/providers";
 
 const post = (over: Partial<Post> = {}): Post => ({
@@ -94,7 +94,7 @@ test("Posts items: one press of Schedule is one post, however many connections i
   const posts = [
     post({ id: "p1", reviewId: "r1", app: "tiktok", batch: "b1" }),
     post({ id: "p2", reviewId: "r1", app: "youtube", batch: "b1" }),
-    post({ id: "p3", reviewId: "r2", app: "instagram", senderKind: "upload-post", senderName: "Upload-Post", senderId: "u1", batch: "b1" }),
+    post({ id: "p3", reviewId: "r2", app: "instagram", senderKind: "blotato", senderName: "Team Blotato", senderId: "b2", batch: "b1" }),
     post({ id: "p4", reviewId: "r3", app: "x", senderKind: "webhook", senderName: "Zapier", senderId: "w1", batch: "b1" }),
     post({ id: "p5", reviewId: "other", app: "youtube", exportId: "e2" }),
   ];
@@ -105,7 +105,7 @@ test("Posts items: one press of Schedule is one post, however many connections i
     ["other", null, "youtube"],
   ], "the press is one row; the part no service can change stays its own row; another press is another row");
   assert.deepEqual(items[0].manage, { move: true, edit: true, cancel: true });
-  assert.equal(items[0].service, "Blotato and Upload-Post");
+  assert.equal(items[0].service, "Blotato and Team Blotato");
   assert.equal(items[0].byHand, undefined, "only partly by hand");
   assert.equal(items[0].when, at);
   assert.equal(items[1].manage, undefined);
@@ -124,8 +124,8 @@ test("every part of one press is found from any of its sends", () => {
   const hand = { id: "h1", projectId: "A", status: "approved", apps: ["linkedin"], when: "2027-01-02T10:00:00.000Z", senderKind: "manual", batch: "b1" };
   const posts = [
     post({ id: "p1", reviewId: "r1", batch: "b1" }),
-    post({ id: "p2", reviewId: "r2", app: "instagram", senderKind: "upload-post", batch: "b1" }),
-    post({ id: "p3", reviewId: "r2", app: "tiktok", senderKind: "upload-post", status: "cancelled", batch: "b1" }),
+    post({ id: "p2", reviewId: "r2", app: "instagram", senderId: "b2", batch: "b1" }),
+    post({ id: "p3", reviewId: "r2", app: "tiktok", senderId: "b2", status: "cancelled", batch: "b1" }),
     post({ id: "p4", reviewId: "r9", app: "x", batch: "b2" }),
   ];
   const ids = (id: string, sends = [hand]) => { const p = scheduledParts(posts, sends, "A", id, now); return [p.records.map((x) => x.id).join(), p.hand.map((x) => x.id).join()]; };
@@ -167,8 +167,8 @@ test("a by-hand post already scheduled counts as scheduled, so Schedule never ad
   assert.deepEqual(postItems([{ id: "A", name: "A", posts: records }], [partial], now).map((x) => x.state), ["scheduled"]);
 });
 
-test("connection contract: Blotato and Upload-Post can do everything, webhook and own API only send, by hand and agent nothing", () => {
-  for (const k of ["blotato", "upload-post"] as const) for (const c of ["accounts", "send", "schedule", "status", "move", "edit", "cancel", "list"] as const) assert.equal(can(k, c), true, `${k} ${c}`);
+test("connection contract: Blotato can do everything, webhook and own API only send, by hand and agent nothing", () => {
+  for (const k of ["blotato"] as const) for (const c of ["accounts", "send", "schedule", "status", "move", "edit", "cancel", "list"] as const) assert.equal(can(k, c), true, `${k} ${c}`);
   for (const k of ["webhook", "custom"] as const) { assert.equal(can(k, "send"), true); assert.equal(can(k, "schedule"), true); assert.equal(can(k, "move"), false); assert.equal(can(k, "cancel"), false); }
   for (const k of ["manual", "agent"] as const) assert.deepEqual(manageOf(k), { move: false, edit: false, cancel: false });
 });
@@ -190,22 +190,17 @@ test("Blotato schedule ids: only a single match by account, platform, time and t
   assert.equal(m[2], undefined, "two look-alikes stay unresolved");
 });
 
-const sender: ProviderSender = { kind: "blotato", name: "Blotato", targets: { youtube: [{ account: "yt1", label: "@me", profile: "me" }], facebook: [{ account: "fb1", label: "Me", page: "pg1", profile: "me" }] }, apps: ["youtube", "facebook"] };
+const sender: ProviderSender = { kind: "blotato", name: "Blotato", targets: { youtube: [{ account: "yt1", label: "@me" }], facebook: [{ account: "fb1", label: "Me", page: "pg1" }] }, apps: ["youtube", "facebook"] };
 const payload: ReviewPayload = { reviewId: "r1", project: "P", when: "2027-01-02T10:00:00.000Z", video: { exportId: "e1", file: "v.mp4" }, cover: null,
   posts: [{ app: "youtube", title: "New title", text: "New description", privacy: "Unlisted" }, { app: "facebook", text: "FB text" }] };
 
-test("edit bodies: Blotato gets the whole rebuilt draft with its own media; Upload-Post only the text fields", () => {
+test("edit bodies: Blotato gets the whole rebuilt draft with its own media", () => {
   const d = blotatoDraft(sender, payload, { app: "youtube" }, { accountId: "yt9", content: { text: "old", mediaUrls: ["https://database.blotato.com/v.mp4"], platform: "youtube" }, target: { targetType: "youtube" } });
   assert.equal(d.accountId, "yt9", "the account Blotato holds is kept");
   assert.deepEqual(d.content, { text: "New description", mediaUrls: ["https://database.blotato.com/v.mp4"], platform: "youtube" });
   assert.equal(d.target.title, "New title");
   assert.equal(d.target.privacyStatus, "unlisted");
   assert.throws(() => blotatoDraft(sender, payload, { app: "youtube" }, { content: { mediaUrls: [] } }), /no video/);
-  const up = uploadPostPatch({ ...sender, kind: "upload-post" }, payload, "2027-01-04T10:00:00Z");
-  assert.equal(up.scheduled_date, "2027-01-04T10:00:00.000Z");
-  assert.equal(up.fields.youtube_title, "New title");
-  assert.equal(up.fields.facebook_description, "FB text");
-  for (const k of ["user", "platform[]", "facebook_page_id", "scheduled_date", "external_id", "title"]) assert.equal(k in up.fields, false, k);
 });
 
 async function api(t: any, route: (m: string, u: string, json: any) => { status?: number; body?: unknown }) {
@@ -233,7 +228,7 @@ test("Blotato: list pages, move, edit (GET then whole-draft PATCH) and cancel se
     if (u === "/schedules/sch_bad") return { status: 422, body: { message: "scheduled time past your plan's scheduling horizon" } };
     return { status: 204 };
   });
-  const list = await listScheduled("blotato", "k", undefined, { base });
+  const list = await listScheduled("blotato", "k", { base });
   assert.deepEqual(list.map((x) => [x.id, x.app, x.accountId]), [["sch_1", "youtube", "yt1"], ["sch_2", "youtube", "yt1"]]);
   assert.deepEqual(await moveScheduled("blotato", "k", ["sch_1"], "2027-01-04T10:00:00Z", { base }), { done: ["sch_1"] });
   assert.deepEqual(seen.at(-1)!.json, { patch: { scheduledTime: "2027-01-04T10:00:00.000Z" } });
@@ -249,49 +244,29 @@ test("Blotato: list pages, move, edit (GET then whole-draft PATCH) and cancel se
   assert.equal(seen.at(-1)!.method, "DELETE");
 });
 
-test("Upload-Post: one PATCH per job, 409 in progress refused in plain words, a failed list throws", async (t) => {
-  let fail = false;
-  const { base, seen } = await api(t, (m, u) => {
-    if (u.startsWith("/uploadposts/schedule?")) return fail ? { status: 500, body: { error: "down" } } : { body: { scheduled_posts: [{ job_id: "j1", scheduled_date: "2027-01-02T10:00:00Z", external_id: "r1" }], total: 1 } };
-    if (u === "/uploadposts/schedule/j9") return { status: 409, body: { success: false, error: "Post is being published", error_code: "scheduled_post_in_progress" } };
-    return { body: { success: true } };
-  });
-  const list = await listScheduled("upload-post", "k", ["me"], { base });
-  assert.deepEqual(list, [{ id: "j1", at: "2027-01-02T10:00:00.000Z", externalId: "r1" }]);
-  assert.equal(seen[0].url, "/uploadposts/schedule?profile_username=me");
-  const r = await moveScheduled("upload-post", "k", ["j1", "j1"], "2027-01-04T10:00:00Z", { base });
-  assert.deepEqual(r, { done: ["j1"] }, "two apps of one job: one call");
-  assert.deepEqual(seen.at(-1)!.json, { scheduled_date: "2027-01-04T10:00:00.000Z" });
-  assert.equal(seen.at(-1)!.headers.authorization, "Apikey k");
-  const busy = await moveScheduled("upload-post", "k", ["j9"], "2027-01-04T10:00:00Z", { base });
-  assert.equal(busy.status, 409);
-  assert.match(busy.error!, /already posting it/);
-  fail = true;
-  await assert.rejects(listScheduled("upload-post", "k", ["me"], { base }), /error \(500\)/);
-});
-
 test("a partial schedule edit updates the queue for the account the provider changed", async (t) => {
   const { postManager } = await import("../apps/desktop/post-manage-service");
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "nami-partial-edit-")));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
-  const { base } = await api(t, (_method, url) => url.endsWith("/j2")
-    ? { status: 409, body: { error: "Already publishing", error_code: "scheduled_post_in_progress" } }
-    : { body: { success: true } });
-  const before = process.env.NAMI_UPLOAD_POST_URL;
-  process.env.NAMI_UPLOAD_POST_URL = base;
-  t.after(() => { if (before === undefined) delete process.env.NAMI_UPLOAD_POST_URL; else process.env.NAMI_UPLOAD_POST_URL = before; });
+  const draft = { accountId: "first", content: { text: "old", mediaUrls: ["https://database.blotato.com/v.mp4"], platform: "instagram" }, target: { targetType: "instagram" } };
+  const { base } = await api(t, (method, url) => method === "PATCH" && url.endsWith("/sch_2")
+    ? { status: 409, body: { error: "Already publishing" } }
+    : method === "GET" ? { body: { schedule: { draft } } } : { status: 204 });
+  const before = process.env.NAMI_BLOTATO_URL;
+  process.env.NAMI_BLOTATO_URL = base;
+  t.after(() => { if (before === undefined) delete process.env.NAMI_BLOTATO_URL; else process.env.NAMI_BLOTATO_URL = before; });
 
-  const accounts = ["u1:instagram:first", "u1:instagram:second"];
+  const accounts = ["b1:instagram:first", "b1:instagram:second"];
   const scheduledAt = new Date(Date.now() + 3600_000).toISOString();
   const at = new Date(Date.now() + 7200_000).toISOString();
-  const ref: ReviewRef = { id: "r1", packVersion: 1, exportId: "e1", apps: accounts.map((a) => `instagram|${a}`), again: false, senderKind: "upload-post", senderName: "Upload-Post", senderId: "u1", by: "user" };
+  const ref: ReviewRef = { id: "r1", packVersion: 1, exportId: "e1", apps: accounts.map((a) => `instagram|${a}`), again: false, senderKind: "blotato", senderName: "Blotato", senderId: "b1", by: "user" };
   for (const [i, account] of accounts.entries()) {
-    await recordPost(dir, ref, { app: "instagram", account, status: "scheduled", scheduledAt, externalId: `job:j${i + 1}` });
+    await recordPost(dir, ref, { app: "instagram", account, status: "scheduled", scheduledAt, externalId: `sub-${i + 1}`, scheduleId: `sch_${i + 1}` });
   }
   const requested = { ...payload, posts: accounts.map((account) => ({ app: "instagram" as const, account, text: `New ${account}` })) };
   const updates: unknown[] = [];
   const m = postManager({
-    senders: { get: async () => ({ id: "u1", kind: "upload-post", name: "Upload-Post", url: "", authKind: "header", apps: ["instagram"] }), key: async () => "k", list: async () => [] },
+    senders: { get: async () => ({ id: "b1", kind: "blotato", name: "Blotato", url: "", authKind: "header", apps: ["instagram"], targets: { instagram: [{ account: "first", label: "first" }, { account: "second", label: "second" }] } }), key: async () => "k", list: async () => [] },
     emit: () => {}, payloadFor: async () => ({ payload: requested, packVersion: 2 }), sentText: () => undefined, updated: (_id, change) => updates.push(change),
   });
   await assert.rejects(m.edit(dir, "P", "Video", "r1", at), /already posting it/);
@@ -304,28 +279,29 @@ test("sync: a new time at the service shows, a post gone there is cancelled, for
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "nami-sync-")));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   let fail = false;
+  const draft = (platform: string, accountId: string) => ({ accountId, content: { text: "t", mediaUrls: [], platform }, target: { targetType: platform } });
   const { base } = await api(t, (_m, u) => {
     if (fail) return { status: 503, body: { error: "maintenance" } };
-    if (u.startsWith("/uploadposts/schedule?")) return { body: { scheduled_posts: [
-      { job_id: "j1", scheduled_date: "2027-01-09T08:00:00Z", external_id: "r1" },
-      { job_id: "foreign", scheduled_date: "2027-01-01T08:00:00Z", external_id: "someone-else" },
+    if (u.startsWith("/schedules?")) return { body: { items: [
+      { id: "sch_1", scheduledAt: "2027-01-09T08:00:00Z", draft: draft("instagram", "ig") },
+      { id: "foreign", scheduledAt: "2027-01-01T08:00:00Z", draft: draft("x", "someone-else") },
     ] } };
-    if (u === "/uploadposts/schedule/j3") return { body: { success: true, job_id: "j3", scheduled_date: "2027-01-04T10:00:00Z" } };
+    if (u === "/schedules/sch_3") return { body: { schedule: { id: "sch_3", draft: draft("instagram", "ig") } } };
     return { status: 404 };
   });
-  const before = process.env.NAMI_UPLOAD_POST_URL;
-  process.env.NAMI_UPLOAD_POST_URL = base;
-  t.after(() => { if (before === undefined) delete process.env.NAMI_UPLOAD_POST_URL; else process.env.NAMI_UPLOAD_POST_URL = before; });
-  const ref = (id: string): ReviewRef => ({ id, packVersion: 1, exportId: "e1", apps: ["instagram", "tiktok"], again: true, senderKind: "upload-post", senderName: "Upload-Post", senderId: "u1", by: "user" });
-  await recordPost(dir, ref("r1"), { app: "instagram", status: "scheduled", scheduledAt: "2027-01-02T10:00:00.000Z", externalId: "job:j1" });
-  await recordPost(dir, ref("r2"), { app: "tiktok", status: "scheduled", scheduledAt: "2027-01-03T10:00:00.000Z", externalId: "job:j2" });
-  // j3 is missing from the list (a list can be cut short) but the service still has it when asked by id.
-  await recordPost(dir, ref("r3"), { app: "instagram", status: "scheduled", scheduledAt: "2027-01-04T10:00:00.000Z", externalId: "job:j3" });
+  const before = process.env.NAMI_BLOTATO_URL;
+  process.env.NAMI_BLOTATO_URL = base;
+  t.after(() => { if (before === undefined) delete process.env.NAMI_BLOTATO_URL; else process.env.NAMI_BLOTATO_URL = before; });
+  const ref = (id: string): ReviewRef => ({ id, packVersion: 1, exportId: "e1", apps: ["instagram", "tiktok"], again: true, senderKind: "blotato", senderName: "Blotato", senderId: "b1", by: "user" });
+  await recordPost(dir, ref("r1"), { app: "instagram", status: "scheduled", scheduledAt: "2027-01-02T10:00:00.000Z", externalId: "sub-1", scheduleId: "sch_1" });
+  await recordPost(dir, ref("r2"), { app: "tiktok", status: "scheduled", scheduledAt: "2027-01-03T10:00:00.000Z", externalId: "sub-2", scheduleId: "sch_2" });
+  // sch_3 is missing from the list (a list can be cut short) but the service still has it when asked by id.
+  await recordPost(dir, ref("r3"), { app: "instagram", status: "scheduled", scheduledAt: "2027-01-04T10:00:00.000Z", externalId: "sub-3", scheduleId: "sch_3" });
   const events: any[] = [], updates: any[] = [];
-  let kind: ProviderSender["kind"] = "upload-post";
+  let kind: "blotato" | "webhook" = "blotato";
   let keyReads = 0;
   const m = postManager({
-    senders: { get: async () => ({ id: "u1", kind, name: "Upload-Post", url: "", authKind: "header", apps: ["instagram", "tiktok"], targets: { instagram: [{ account: "ig", label: "ig", profile: "me" }], tiktok: [{ account: "tt", label: "tt", profile: "me" }] } }), key: async () => { keyReads++; return "k"; }, list: async () => [] },
+    senders: { get: async () => ({ id: "b1", kind, name: "Blotato", url: "", authKind: "header", apps: ["instagram", "tiktok"], targets: { instagram: [{ account: "ig", label: "ig" }], tiktok: [{ account: "tt", label: "tt" }] } }), key: async () => { keyReads++; return "k"; }, list: async () => [] },
     emit: (e) => events.push(e), payloadFor: async () => { throw new Error("unused"); }, sentText: () => undefined, updated: (id, c) => updates.push([id, c]),
   });
   fail = true;
@@ -344,15 +320,15 @@ test("sync: a new time at the service shows, a post gone there is cancelled, for
   assert.deepEqual(events, [{ type: "posts", projectId: "P" }]);
 
   const soon = new Date(Date.now() + 90_000).toISOString();
-  await recordPost(dir, ref("r4"), { app: "instagram", status: "scheduled", scheduledAt: soon, externalId: "job:j4" });
+  await recordPost(dir, ref("r4"), { app: "instagram", status: "scheduled", scheduledAt: soon, externalId: "sub-4", scheduleId: "sch_4" });
   await assert.rejects(m.cancel(dir, "P", "r4"), /within two minutes/);
   const soonItem = postItems([{ id: "P", name: "Test", posts: (await readPosts(dir)).posts }], [], Date.now(), manageOf)
     .find((item) => item.id === "r4");
   assert.equal(soonItem?.state, "scheduled");
   assert.equal(soonItem?.manage, undefined);
   const future = new Date(Date.now() + 3600_000).toISOString();
-  await recordPost(dir, ref("r5"), { app: "instagram", status: "scheduled", scheduledAt: future, externalId: "job:j5" });
-  kind = "blotato";
+  await recordPost(dir, ref("r5"), { app: "instagram", status: "scheduled", scheduledAt: future, externalId: "sub-5", scheduleId: "sch_5" });
+  kind = "webhook";
   const previousReads = keyReads;
   await assert.rejects(m.cancel(dir, "P", "r5"), /saved connection no longer matches/);
   await m.sync([{ id: "P", directory: dir }]);

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import type { PageApp } from "../../../packages/project-core/page";
 import { APP_RULES, appName } from "../../../packages/project-core/publish-pack";
 import { type Post, type ReviewPayload } from "../../../packages/project-core/posts";
+import { sends } from "../../../packages/project-core/post-fields";
 import type { Change } from "../../../packages/project-core/post-queue";
 import { AppIcon } from "./app-logos";
 import { Layer } from "./layer";
@@ -10,7 +11,7 @@ import { onApp } from "./app-events";
 /* What the main process tells the screen about a review (no file paths). */
 export type ReviewView = {
   id: string; projectId: string; projectName: string;
-  senderKind: "agent" | "manual" | "custom" | "webhook" | "upload-post" | "blotato"; senderId?: string; senderName?: string; agent?: string; requestedBy: "user" | "agent";
+  senderKind: "agent" | "manual" | "custom" | "webhook" | "blotato"; senderId?: string; senderName?: string; agent?: string; requestedBy: "user" | "agent";
   delivery?: { state: "sending" | "done" | "failed"; status?: number; ms?: number; error?: string };
   /** The send's rows: an app, or app|account for one account of it. */
   apps: string[]; skipped: { app: PageApp; reason: string }[]; when: string | null; again: boolean;
@@ -70,9 +71,8 @@ export function sentBadge(posts: Post[], exportId: string | null, row: { app: Pa
   return <span className="pack-badge">{p.status === "sending" ? "Sending…" : "Sent"}</span>;
 }
 
-/** Built-in senders post the first comment only on some apps (see providers.ts); there, and by hand, you post it. */
-const COMMENT_APPS: Record<string, PageApp[]> = { "upload-post": ["youtube", "tiktok", "instagram", "facebook", "linkedin", "x", "threads"], blotato: ["instagram", "facebook"] };
-const commentByHand = (kind: string, app: PageApp) => kind === "manual" ? false : COMMENT_APPS[kind] ? !COMMENT_APPS[kind].includes(app) : false;
+/** The first comment you post yourself once it's live: where the route can't send it (the field table). By hand, everything is yours. */
+const commentByHand = (kind: string, app: PageApp) => (kind === "blotato" || kind === "webhook" || kind === "custom") && !sends(kind, app, "extra.comment");
 
 /* ---------- After Post: how each app went, or the by-hand steps ---------- */
 

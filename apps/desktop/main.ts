@@ -1580,7 +1580,7 @@ async function replaceSchedule(s: ProjectStore, reviewId: string, when: string, 
           const missing = missingProviderFields(provider, p);
           if (missing) throw new Error(missing);
           const target = targetFor(provider, p)!;
-          if (!found.accounts.some((a) => a.app === p.app && a.id === target.account && a.profile === target.profile && !a.expired &&
+          if (!found.accounts.some((a) => a.app === p.app && a.id === target.account && !a.expired &&
             (!target.page || a.pages?.some((page) => page.id === target.page)))) throw new Error(`An account in ${sender.name} changed. Check it in Settings → Posting.`);
         }
       }
@@ -1658,10 +1658,13 @@ const senders = new SenderStore(app.getPath("userData"), {
   available: () => safeStorage.isEncryptionAvailable(),
   encrypt: (t) => safeStorage.encryptString(t),
   decrypt: (b) => safeStorage.decryptString(b),
+}, undefined, undefined, (names) => {
+  // Saved connections to a service NamiCut no longer posts through: removed once. Their scheduled posts still go out there.
+  if (Notification.isSupported()) new Notification({ title: `${names.join(", ")} removed`, body: "NamiCut now posts through Blotato. Posts it already scheduled still go out." }).show();
 });
 /** Settings → Posting: "Ask before posting" and which connection sends each app. */
 const posting = new PostingStore(app.getPath("userData"));
-/** Move, edit, unschedule and sync posts Blotato or Upload-Post already scheduled. */
+/** Move, edit, unschedule and sync posts Blotato already scheduled. */
 const manager = postManager({
   senders, emit,
   payloadFor: async (directory, projectName, reviewId, posts, when) => {
@@ -1729,7 +1732,7 @@ async function deliverReview(r: Review) {
     if (destination && destination.version !== r.destinationVersion) throw new Error("The posting connection changed. Review the post again.");
     const key = destination ? destination.key() : await senders.key(sender.id);
     result = isProvider(sender.kind)
-      ? await deliverProvider({ kind: sender.kind, name: sender.name, targets: sender.targets ?? {}, apps: sender.apps }, key, r.payload, { video: r.videoPath, cover: r.coverPath })
+      ? await deliverProvider({ kind: sender.kind, name: sender.name, targets: sender.targets ?? {}, apps: sender.apps }, key, r.payload, { video: r.videoPath, cover: r.coverPath, folder: r.directory })
       : await deliver(sender, key, r.payload, { video: r.videoPath, cover: r.coverPath });
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
@@ -1745,7 +1748,7 @@ async function deliverReview(r: Review) {
   if (r.senderKind === "blotato" && result.posts.some((p) => p.status === "scheduled")) void manager.learnIds(r.directory, r.id).catch(() => {});
 }
 /**
- * Upload-Post / Blotato: while NamiCut is open, asks the provider about every app of a review that isn't finished yet
+ * Blotato: while NamiCut is open, asks the provider about every app of a review that isn't finished yet
  * (sending, or scheduled and its time has come). Stops once each is live or failed, or after a day.
  */
 const following = new Set<string>();
@@ -2586,7 +2589,7 @@ async function dispatch(
       // "See what NamiCut sends": the real payload for the open project's pack, or a sample.
       if (agent) throw new Error("Open Settings → Posting in the app");
       if (isProvider(a.sender?.kind)) {
-        // Upload-Post / Blotato: the request they get, for the open project's pack, or a sample.
+        // Blotato: the request it gets, for the open project's pack, or a sample.
         const ps = { kind: a.sender.kind, name: String(a.sender.name || ""), targets: a.sender.targets ?? {}, apps: (Array.isArray(a.sender.apps) ? a.sender.apps : []) as PageApp[] };
         if (!ps.apps.length) return null;
         let payload: ReviewPayload | null = null;
