@@ -32,7 +32,8 @@ const ref = (id: string, apps: any[], again = false): ReviewRef => ({ id, packVe
 test("payload: exactly what the review shows — titles, privacy, tags and tagged notes; off apps and bad times refused", () => {
   const p = buildPayload(pack(), { reviewId: "r1", project: "Claude made me $10K", when: null, apps: ["youtube", "tiktok"], videoFile: "final.mp4" });
   assert.deepEqual(p.video, { exportId: "exp1", file: "final.mp4" });
-  assert.deepEqual(p.posts[0], { app: "youtube", text: "Description", title: "Claude Made Me $10K", privacy: "Private", tags: "claude", notes: ["Pinned: comment LIST"] });
+  assert.deepEqual(p.posts[0], { app: "youtube", text: "Description", title: "Claude Made Me $10K", privacy: "Private", tags: "claude", notes: ["Pinned: comment LIST"],
+    set: { notify: true, madeForKids: false } }, "the table's other fields ride along by key, defaults filled in");
   assert.equal(p.posts[1].privacy, "Public", "an app with privacy options defaults to the first");
   assert.equal(p.posts[1].notes, undefined, "notes only go to the apps they're tagged to");
   assert.throws(() => buildPayload(pack(), { reviewId: "r", project: "p", when: null, apps: ["instagram"], videoFile: "f" }), /off/);
