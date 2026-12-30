@@ -27,6 +27,12 @@ Created by [Calvin Hia](https://github.com/mrdainami), founder of [Dainami AI](h
 2. Transcribe the recording locally. Delete a sentence in the transcript to cut that part of the video.
 3. Fine-tune the cut on the timeline, add captions, and export an MP4. Your original recording stays intact.
 
+## Explore the Community Library
+
+Open **Library → Community** to preview styles, browse assets and read editing skills. Try **Big Cursor** for a screen recording. Choose **Use this style**, select your video and ask your connected agent to edit it in that style. Find your downloads in **My Library**.
+
+[Watch how to use a style](https://namicut.tech/library) · [Make your own style](docs/make-your-own-style.md)
+
 ## Edit with an AI agent
 
 Connect [an MCP-compatible agent](https://namicut.tech/agents) to a workspace you choose. Try asking it to trim a pause, add B-roll, or animate a title. You can adjust or undo its changes on the same timeline.
@@ -91,7 +97,7 @@ npm run pack:windows   # Windows x64 installer in release/windows/
 
 Architecture notes and current limits: [docs/development-notes.md](docs/development-notes.md).
 Interface colour tokens: [docs/design-system.md](docs/design-system.md).
-Starter packs and developer examples: [mrdainami/namicut-packs](https://github.com/mrdainami/namicut-packs).
+[Collection format](docs/community-collections.md) · [Developer examples](https://github.com/mrdainami/namicut-packs)
 
 ## Security & privacy
 

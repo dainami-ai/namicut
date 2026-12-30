@@ -8,7 +8,14 @@ NamiCut is maintained by a small team, and review time is our main bottleneck. R
 
 - **Bug fixes** with clear reproduction steps and verification (crashes, regressions, timeline/export bugs, Windows or macOS fixes).
 - **Focused documentation and test improvements.**
-- **Starter packs and motion templates** belong in [mrdainami/namicut-packs](https://github.com/mrdainami/namicut-packs).
+
+## Share a Library item
+
+[Make a style](../docs/make-your-own-style.md) or [package a graphic or editing skill](../docs/community-collections.md). Try it in a separate workspace and include a preview, a short usage example, attribution and the licenses for everything you share.
+
+Host the collection in your own repository. To propose it for **Library → Community**, open an issue here with the link, version and preview. The catalogue is curated separately. Keep media and archives out of editor pull requests.
+
+For examples of the archive format, see [namicut-packs](https://github.com/mrdainami/namicut-packs).
 
 ## Open an issue or discussion first
 
