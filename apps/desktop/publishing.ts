@@ -36,6 +36,17 @@ export const connectionInfo = (s: Sender): ConnectionInfo => ({ id: s.id, kind: 
 export const accountName = (t: Target) => t.pageLabel ?? /\(?(@[^\s()]+)\)?$/.exec(t.label)?.[1] ?? t.label;
 /** What the screen and agents may see: never the key. */
 export type SenderView = Sender & { hasKey: boolean };
+/** Can NamiCut post with it by itself? Blotato needs its key; Webhook and Your own API only their address. */
+export const connected = (s: SenderView) => !isProvider(s.kind) || s.hasKey;
+/** What an agent is told when it asks NamiCut to post and nothing is connected. */
+export const NOT_CONNECTED = "Nothing is connected, so NamiCut can't post or schedule this. Ask the user to connect Blotato in NamiCut: the Connect Blotato window is open on this video's Post tab. Or post it yourself with sender \"agent\".";
+/** editor_publish_send's when: "now" (or left out), "next" (each account's next free slot) or an ISO time. */
+export function sendWhen(v: unknown): { when: string | null; slot?: true } {
+  if (v === undefined || v === null || v === "" || v === "now") return { when: null };
+  if (v === "next") return { when: null, slot: true };
+  if (typeof v !== "string" || !Number.isFinite(Date.parse(v))) throw new Error('when must be "now", "next" (the next free slot) or an ISO time');
+  return { when: new Date(v).toISOString() };
+}
 /** Encrypts keys with the OS keychain (Electron safeStorage in the app; a stand-in in tests). */
 export type Vault = { available(): boolean; encrypt(text: string): Buffer; decrypt(data: Buffer): string };
 export type AppResult = { app: PageApp; account?: string; status: PostStatus; id?: string; url?: string; error?: string; scheduledAt?: string };

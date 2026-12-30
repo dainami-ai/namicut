@@ -169,7 +169,7 @@ export function blotatoBody(s: ProviderSender, payload: ReviewPayload, p: Payloa
   const target: Record<string, unknown> = { targetType: platform, ...place, ...blotatoTarget(p.app, values, { title: p.title, cover: media.cover }) };
   return {
     post: { accountId: t.account, content: { text: blotatoSendsText(p.app, values) ? p.text : "", mediaUrls: [media.video], platform }, target },
-    ...(payload.when ? { scheduledTime: new Date(payload.when).toISOString() } : {}),
+    ...(payload.slot ? { useNextFreeSlot: true } : payload.when ? { scheduledTime: new Date(payload.when).toISOString() } : {}),
   };
 }
 /** The cover a row posts with, inside the project (publish-files/…). Sends from before rows had covers use the pack's. */
