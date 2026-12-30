@@ -28,6 +28,11 @@ export const UPLOAD_PAGE: Record<PageApp, { label: string; url: string }> = {
   x: { label: "Open X", url: "https://x.com/compose/post" },
   threads: { label: "Open Threads", url: "https://www.threads.com/" },
   pinterest: { label: "Open Pinterest", url: "https://www.pinterest.com/pin-creation-tool/" },
+  bluesky: { label: "Open Bluesky", url: "https://bsky.app/" },
+  telegram: { label: "Open Telegram", url: "https://web.telegram.org/" },
+  discord: { label: "Open Discord", url: "https://discord.com/channels/@me" },
+  slack: { label: "Open Slack", url: "https://app.slack.com/" },
+  googlebusiness: { label: "Open Google Business", url: "https://business.google.com/" },
 };
 
 const msText = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;

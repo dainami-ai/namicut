@@ -44,6 +44,11 @@ export const APP_RULES: Record<PageApp, { text: number; title?: number; privacy?
   x: { text: 280, label: "X", field: "Post" },
   threads: { text: 500, label: "Threads", field: "Post" },
   pinterest: { text: 500, title: 100, label: "Pinterest", field: "Description" },
+  bluesky: { text: 300, label: "Bluesky", field: "Post" },
+  telegram: { text: 1024, label: "Telegram", field: "Caption" },
+  discord: { text: 2000, label: "Discord", field: "Message" },
+  slack: { text: 4000, label: "Slack", field: "Message" },
+  googlebusiness: { text: 1500, label: "Google Business", field: "Post" },
 };
 /** Longest first comment each app takes (X and Threads replies are short). Pinterest has none. */
 export const COMMENT_MAX: Partial<Record<PageApp, number>> = { youtube: 2200, tiktok: 2200, instagram: 2200, facebook: 2200, linkedin: 2200, x: 280, threads: 500 };

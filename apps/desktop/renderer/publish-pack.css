@@ -58,6 +58,11 @@
 .pack-pic.x { background: #000; border: 1px solid #444; }
 .pack-pic.th { background: #1c1c1c; border: 1px solid #444; }
 .pack-pic.pi { background: #e60023; }
+.pack-pic.bs { background: #0a7aff; }
+.pack-pic.tg { background: #26a5e4; }
+.pack-pic.dc { background: #5865f2; }
+.pack-pic.sl { background: #4a154b; }
+.pack-pic.gb { background: #4285f4; }
 
 button.pack-switch {
   width: 30px;
