@@ -82,3 +82,17 @@ test("bad settings, development profiles and unsupported platforms do not report
   await new UsageReporting({ ...options, platform: "linux" }).active();
   assert.equal(reports.length, 0);
 });
+
+test("another instance cannot revive consent after it was withdrawn", async t => {
+  const { options, reports, advance } = fixture(t);
+  const owner = new UsageReporting({ ...options, send: null });
+  owner.setEnabled(true);
+  const other = new UsageReporting(options);
+  const pending = other.active();
+  owner.setEnabled(false);
+  await pending;
+  advance(86_400_000);
+  await other.active();
+  assert.equal(reports.length, 1);
+  assert.equal(new UsageReporting(options).enabled, false);
+});

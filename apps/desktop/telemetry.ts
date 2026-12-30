@@ -19,11 +19,15 @@ export class UsageReporting {
   private retryAt = 0;
 
   constructor(private options: Options) {
+    this.consent = this.readConsent();
+  }
+
+  private readConsent(): Consent | undefined {
     try {
-      const { id, day } = JSON.parse(readFileSync(options.file, "utf8"));
+      const { id, day } = JSON.parse(readFileSync(this.options.file, "utf8"));
       if (typeof id === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)
         && typeof day === "string" && (!day || /^\d{4}-\d{2}-\d{2}$/.test(day)))
-        this.consent = { id, day };
+        return { id, day };
     } catch { /* Missing or unreadable preferences default to off. */ }
   }
 
@@ -65,6 +69,16 @@ export class UsageReporting {
     if (time < this.retryAt) return;
     const day = new Date(time).toISOString().slice(0, 10);
     if (consent.day === day) return;
+    // A second Mac instance may have disabled reporting or reported already.
+    const saved = this.readConsent();
+    if (saved?.id !== consent.id) {
+      this.consent = undefined;
+      return;
+    }
+    if (saved.day === day) {
+      consent.day = day;
+      return;
+    }
     const request = this.pending = new AbortController();
     const timeout = setTimeout(() => request.abort(), 8000);
     try {
@@ -78,7 +92,7 @@ export class UsageReporting {
         }),
       });
       if (!response.ok || (await response.json()).ok !== true) throw new Error("Report declined");
-      if (this.consent === consent && !request.signal.aborted) {
+      if (this.consent === consent && !request.signal.aborted && this.readConsent()?.id === consent.id) {
         consent.day = day;
         this.save(consent);
       }
