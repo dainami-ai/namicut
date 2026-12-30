@@ -352,7 +352,12 @@ function GeneralPane({
   const [analytics, setAnalytics] = useState<boolean | null>(null);
   const [analyticsError, setAnalyticsError] = useState(false);
   useEffect(() => {
-    void window.nami.call("usageReporting", {}).then(setAnalytics).catch(() => setAnalyticsError(true));
+    const refresh = () => {
+      void window.nami.call("usageReporting", {}).then(setAnalytics).catch(() => setAnalyticsError(true));
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
   }, []);
 
   async function toggleAnalytics() {

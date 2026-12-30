@@ -6509,7 +6509,7 @@ app.whenReady().then(async () => {
   await win.loadFile(path.join(__dirname, "index.html"));
   const activity = () => { void usage.active(); };
   activity();
-  win.on("focus", activity);
+  win.on("focus", () => { if (usage.enabled) activity(); });
   win.webContents.on("before-input-event", (_, input) => { if (input.type === "keyDown") activity(); });
   win.webContents.on("before-mouse-event", (_, mouse) => { if (mouse.type === "mouseDown") activity(); });
   // Checks run in the background after launch, then every 6 hours while "Check automatically" is on.

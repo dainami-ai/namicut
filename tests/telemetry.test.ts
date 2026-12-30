@@ -96,3 +96,24 @@ test("another instance cannot revive consent after it was withdrawn", async t =>
   assert.equal(reports.length, 1);
   assert.equal(new UsageReporting(options).enabled, false);
 });
+
+test("Settings in an already-open instance reflects the current shared preference", async t => {
+  const { options } = fixture(t);
+  const a = new UsageReporting({ ...options, send: null });
+  const b = new UsageReporting({ ...options, send: null });
+  a.setEnabled(true);
+  assert.equal(b.enabled, true);
+  b.setEnabled(false);
+  assert.equal(a.enabled, false);
+});
+
+test("two instances reporting together share one daily request", async t => {
+  const { options, reports } = fixture(t);
+  new UsageReporting({ ...options, send: null }).setEnabled(true);
+  const a = new UsageReporting(options);
+  const b = new UsageReporting(options);
+  await Promise.all([a.active(), b.active()]);
+  assert.equal(reports.length, 1);
+  await b.active();
+  assert.equal(reports.length, 1);
+});

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 
 type Consent = { id: string; day: string };
 type Options = {
@@ -22,18 +22,26 @@ export class UsageReporting {
     this.consent = this.readConsent();
   }
 
-  private readConsent(): Consent | undefined {
+  private readConsent(source: string | number = this.options.file): Consent | undefined {
     try {
-      const { id, day } = JSON.parse(readFileSync(this.options.file, "utf8"));
+      const { id, day } = JSON.parse(readFileSync(source, "utf8"));
       if (typeof id === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)
         && typeof day === "string" && (!day || /^\d{4}-\d{2}-\d{2}$/.test(day)))
         return { id, day };
     } catch { /* Missing or unreadable preferences default to off. */ }
   }
 
-  get enabled() { return !!this.consent; }
+  get enabled() {
+    const saved = this.readConsent();
+    if (this.consent?.id !== saved?.id) {
+      this.pending?.abort();
+      this.retryAt = 0;
+    }
+    this.consent = saved;
+    return !!saved;
+  }
 
-  private save(value: Consent) {
+  private optIn(value: Consent) {
     const { file } = this.options;
     const tmp = file + "." + randomUUID();
     try {
@@ -44,6 +52,21 @@ export class UsageReporting {
     }
   }
 
+  // Update only the file we opened. A concurrent unlink or replacement can
+  // never be undone by a late response, even between the ID check and write.
+  private recordDay(id: string, day: string) {
+    const fd = openSync(this.options.file, "r+");
+    try {
+      const saved = this.readConsent(fd);
+      if (saved?.id !== id || saved.day >= day) return;
+      // The day goes from empty to YYYY-MM-DD, then stays the same length.
+      writeSync(fd, JSON.stringify({ id, day }), 0, "utf8");
+      if (this.consent?.id === id) this.consent.day = day;
+    } finally {
+      closeSync(fd);
+    }
+  }
+
   setEnabled(enabled: boolean) {
     if (!enabled) {
       this.pending?.abort();
@@ -51,9 +74,9 @@ export class UsageReporting {
       this.retryAt = 0;
       rmSync(this.options.file, { force: true });
       this.consent = undefined;
-    } else if (!this.consent) {
+    } else if (!this.enabled) {
       const consent = { id: randomUUID(), day: "" };
-      this.save(consent);
+      this.optIn(consent);
       this.consent = consent;
       void this.active();
     }
@@ -69,37 +92,42 @@ export class UsageReporting {
     if (time < this.retryAt) return;
     const day = new Date(time).toISOString().slice(0, 10);
     if (consent.day === day) return;
-    // A second Mac instance may have disabled reporting or reported already.
-    const saved = this.readConsent();
-    if (saved?.id !== consent.id) {
-      this.consent = undefined;
-      return;
-    }
-    if (saved.day === day) {
-      consent.day = day;
+    // Claim the send across instances. Reclaim a crashed sender's marker
+    // well after the request timeout. No identifier is stored in this file.
+    const marker = this.options.file + ".sending";
+    try {
+      writeFileSync(marker, "", { flag: "wx", mode: 0o600 });
+    } catch {
+      try {
+        if (Date.now() - statSync(marker).mtimeMs > 60_000) rmSync(marker);
+      } catch { /* Another instance may already have finished. */ }
+      this.retryAt = time + 1000;
       return;
     }
     const request = this.pending = new AbortController();
     const timeout = setTimeout(() => request.abort(), 8000);
     try {
+      const saved = this.readConsent();
+      if (saved?.id !== consent.id || saved.day === day) {
+        this.consent = saved;
+        return;
+      }
       const response = await send("https://dainami.ai/api/ping", {
         method: "POST", redirect: "error", credentials: "omit", signal: request.signal,
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           product: "namicut", id: consent.id, version, arch,
           os: platform === "darwin" ? "mac" : "windows",
-          first: !consent.day, agent_connected: connected(),
+          first: !saved.day, agent_connected: connected(),
         }),
       });
       if (!response.ok || (await response.json()).ok !== true) throw new Error("Report declined");
-      if (this.consent === consent && !request.signal.aborted && this.readConsent()?.id === consent.id) {
-        consent.day = day;
-        this.save(consent);
-      }
+      if (!request.signal.aborted) this.recordDay(consent.id, day);
     } catch {
-      if (this.consent === consent) this.retryAt = now() + 5 * 60_000;
+      if (this.consent?.id === consent.id) this.retryAt = now() + 5 * 60_000;
     } finally {
       clearTimeout(timeout);
+      try { rmSync(marker, { force: true }); } catch { /* Recovered on later activity. */ }
       if (this.pending === request) this.pending = undefined;
     }
   }
