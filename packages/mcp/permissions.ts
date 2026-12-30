@@ -88,7 +88,7 @@ function checkCommand(value: unknown, full: boolean, nested = false): void {
 
 const page = ["add", "update", "move", "remove", "madeFor"];
 const pack = [...page, "video", "cover.pick", "cover.remove", "cover.add",
-  "title.set", "title.remove", "app.set", "app.remove", "app.copy", "for"];
+  "title.set", "title.remove", "app.set", "app.route", "app.remove", "app.copy", "for"];
 function checkOps(ops: unknown, allowed: string[]) {
   if (!Array.isArray(ops) || !ops.length || ops.length > 200) denied();
   for (const op of ops) if (!object(op) || !allowed.includes(id(op.op))) denied();
