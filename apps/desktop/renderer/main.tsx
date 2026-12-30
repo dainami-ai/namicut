@@ -97,6 +97,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncEx
 import "./sound-pane.css";
 import { denoisePercent } from "../../../packages/project-core/sound";
 import { SoundPane, Speaker, NoiseIcon, useSoundJob } from "./sound-pane";
+import { BlotatoConnectHost } from "./blotato-connect";
 import { createRoot } from "react-dom/client";
 import {
   captionGaps, captionSize,
@@ -2186,6 +2187,7 @@ function App() {
       {!home && p && styleNext === p.id && !showLibrary && !settingsTab && !record && !state.capturing &&
         <StyleNext key={"next-" + p.id} project={p} agentOn={state.mcpEnabled} busy={busy} send={send} onRecord={() => openRecord()} onConnect={() => openSettings("agents")} done={() => setStyleNext("")} />}
       <Toast />
+      <BlotatoConnectHost />
       {loaded && !state.workspace && <WorkspaceStep send={send} />}
       {settingsTab && (
         <SettingsDialog

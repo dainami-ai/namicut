@@ -1,0 +1,55 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server.edge";
+import { Accounts, Steps, placesOf, rowsOf, targetsOf, type FoundAccount } from "../apps/desktop/renderer/blotato-connect";
+
+const found: FoundAccount[] = [
+  { app: "x", id: "9", label: "Calvin (@calvinhia_ai)", handle: "@calvinhia_ai" },
+  { app: "youtube", id: "1", label: "Calvin Hia AI", handle: "Calvin Hia AI" },
+  { app: "linkedin", id: "4", label: "Calvin Hia", pages: [{ id: "p1", label: "Dainami AI" }] },
+  { app: "facebook", id: "5", label: "Calvin Hia", pages: [{ id: "f1", label: "Dainami AI" }, { id: "f2", label: "Other" }] },
+  { app: "pinterest", id: "6", label: "calvinhia", pages: [] },
+];
+
+test("Connect Blotato: four steps, the only two notes, and Check key waits for a key", () => {
+  const html = renderToStaticMarkup(React.createElement(Steps, { value: "", busy: false, hasKey: false, onChange: () => {}, onCheck: () => {} }));
+  for (const t of ["Get Blotato", "Link your channels", "Copy your API key", "Paste your API key", "Check key", "Sign up"]) assert.ok(html.includes(t), t);
+  assert.ok(html.includes("Keeps NamiCut free: we earn a commission, you pay the same."));
+  assert.ok(html.includes("Needs a paid Blotato plan."));
+  assert.equal((html.match(/<small>/g) ?? []).length, 2, "no other explanation lines");
+  assert.equal((html.match(/home-primary/g) ?? []).length, 1, "one coral button");
+  assert.equal((html.match(/class="pack-pic /g) ?? []).length, 8, "logos of the eight apps NamiCut posts to");
+  assert.match(html, /<button class="post-button" disabled="">Check key<\/button>/);
+  const typed = renderToStaticMarkup(React.createElement(Steps, { value: "k", busy: false, hasKey: false, onChange: () => {}, onCheck: () => {} }));
+  assert.match(typed, /<button class="post-button">Check key<\/button>/);
+});
+
+test("Connect Blotato: one row per account in app order; places where the app needs one", () => {
+  const rows = rowsOf(found, undefined);
+  assert.deepEqual(rows.map((r) => r.app), ["youtube", "facebook", "linkedin", "x", "pinterest"]);
+  assert.deepEqual(placesOf(found[2]).map((p) => p.label), ["You", "Dainami AI"], "LinkedIn: you or a page");
+  assert.deepEqual(placesOf(found[3]).map((p) => p.label), ["Dainami AI", "Other"], "Facebook: a page");
+  // New connection: everything usable is on; Facebook gets its first page, LinkedIn posts as you, Pinterest without a board can't be on.
+  assert.deepEqual(rows.map((r) => [r.app, r.on, r.place]), [["youtube", true, ""], ["facebook", true, "f1"], ["linkedin", true, ""], ["x", true, ""], ["pinterest", false, ""]]);
+  const html = renderToStaticMarkup(React.createElement(Accounts, { rows, onSwitch: () => {}, onPlace: () => {} }));
+  assert.equal((html.match(/role="switch"/g) ?? []).length, 5);
+  assert.equal((html.match(/class="post-select"/g) ?? []).length, 3, "menus only for Facebook, LinkedIn, Pinterest");
+  assert.ok(html.includes("@calvinhia_ai") && html.includes("Dainami AI") && html.includes("No boards"));
+});
+
+test("Connect Blotato: saved accounts keep their switch and place; Save stores what is on", () => {
+  const saved = { facebook: [{ account: "5", label: "Calvin Hia", page: "f2", pageLabel: "Other" }], youtube: [{ account: "1", label: "Calvin Hia AI" }] };
+  let rows = rowsOf(found, saved);
+  assert.deepEqual(rows.filter((r) => r.on).map((r) => `${r.app}:${r.place}`), ["youtube:", "facebook:f2"]);
+  rows = rows.map((r) => (r.app === "linkedin" ? { ...r, on: true, place: "p1" } : r.app === "youtube" ? { ...r, on: false } : r));
+  assert.deepEqual(targetsOf(rows), {
+    facebook: [{ account: "5", label: "Calvin Hia", page: "f2", pageLabel: "Other" }],
+    linkedin: [{ account: "4", label: "Calvin Hia", page: "p1", pageLabel: "Dainami AI" }],
+  });
+  // After "Link more" the list reads again: rows already shown keep what the user set, a new account starts on.
+  const again = rowsOf([...found, { app: "tiktok", id: "7", label: "tt", handle: "@tt" }], saved, rows);
+  assert.equal(again.find((r) => r.app === "youtube")!.on, false);
+  assert.equal(again.find((r) => r.app === "linkedin")!.place, "p1");
+  assert.equal(again.find((r) => r.app === "tiktok")!.on, true, "a newly linked account starts on");
+});

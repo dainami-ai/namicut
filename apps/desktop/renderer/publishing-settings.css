@@ -34,7 +34,7 @@ button.pub-disclosure { display: inline-flex; align-items: center; gap: 8px; ali
 .pub-test.bad { color: color-mix(in oklab, var(--accent) 80%, var(--white)); }
 button.pub-delete { color: color-mix(in oklab, var(--accent) 80%, var(--white)); background: transparent; border-color: transparent; }
 .pub-test.warn { color: #f7b842; }
-/* Upload-Post / Blotato: a list of accounts. Logo, app and account, an on/off switch; a Page or board under it when needed. */
+/* Blotato: a list of accounts. Logo, app and account, an on/off switch; a Page or board under it when needed. */
 .pub-logo { width: 22px; height: 22px; border-radius: 6px; flex: none; display: block; object-fit: cover; background: var(--white); }
 
 h3.pub-title { display: flex; align-items: center; gap: 10px; }
@@ -67,3 +67,4 @@ h3.pub-title { display: flex; align-items: center; gap: 10px; }
 .sx-disclosure { margin-top: 14px; height: 28px; min-height: 28px; padding: 0; }
 .sx-missing-channels { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid var(--white-a8); }
 .sx-plat.is-dim { opacity: 0.45; }
+.sx-app-card.is-wide { grid-column: 1 / -1; }

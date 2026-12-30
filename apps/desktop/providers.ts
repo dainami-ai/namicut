@@ -40,8 +40,8 @@ export function targetFor(s: { targets: Partial<Record<PageApp, Target[]>> }, p:
 }
 /** A post's place in one send's results: app plus account. */
 const slot = (p: { app: PageApp; account?: string }) => `${p.app}|${p.account ?? ""}`;
-export type FoundAccount = { app: PageApp; id: string; label: string; expired?: boolean; pages?: { id: string; label: string }[] };
-export type Found = { accounts: FoundAccount[] };
+export type FoundAccount = { app: PageApp; id: string; label: string; handle?: string; profile?: string; expired?: boolean; pages?: { id: string; label: string }[] };
+export type Found = { profiles?: { id: string; label: string }[]; accounts: FoundAccount[] };
 export type ProviderResult = { app: PageApp; account?: string; status: PostStatus; id?: string; url?: string; error?: string; scheduledAt?: string };
 export type ProviderSend = { ok: boolean; status: number; ms: number; posts: ProviderResult[]; error?: string };
 type Opts = { base?: string; timeoutMs?: number; uploadTimeoutMs?: number };
@@ -121,7 +121,7 @@ export async function connect(kind: ProviderKind, key: string, opts: Opts = {}):
     for (const it of items) {
       const app: PageApp | undefined = it?.platform === "twitter" ? "x" : PROVIDER_APPS.find((a) => a === it?.platform);
       if (!app || !it.id) continue;
-      const found: FoundAccount = { app, id: String(it.id), label: String(it.fullname || it.username || it.id) + (it.username && it.fullname ? ` (@${it.username})` : "") };
+      const found: FoundAccount = { app, id: String(it.id), label: String(it.fullname || it.username || it.id) + (it.username && it.fullname ? ` (@${it.username})` : ""), handle: it.username ? `@${String(it.username).replace(/^@/, "")}` : String(it.fullname || it.id) };
       if (app === "facebook" || app === "linkedin") {
         const s = await call(`${base}/users/me/accounts/${encodeURIComponent(it.id)}/subaccounts`, { headers: h }, opts.timeoutMs ?? 15_000).catch(() => null);
         if (s?.res.status === 422) found.expired = true;
