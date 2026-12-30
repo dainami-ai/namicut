@@ -8,7 +8,8 @@ import type { PageApp } from "./page";
 import type { PackApp } from "./publish-pack";
 
 export type Route = "blotato" | "webhook" | "custom" | "manual";
-export type Control = "pick-title" | "pick-cover" | "text" | "line" | "seg" | "select" | "switch" | "moment";
+/** "ab": nothing saved. It shows the pack's other titles and covers, for a test you start yourself in the app. */
+export type Control = "pick-title" | "pick-cover" | "text" | "line" | "seg" | "select" | "switch" | "moment" | "ab";
 export type Value = string | boolean;
 export type Field = {
   /** Where it is saved on the row: text, titleId, coverId, privacy, aiLabel, extra.<name>, or set.<key> for any other key. */
@@ -57,7 +58,7 @@ const BLOTATO: Record<PageApp, AppFields> = {
     hand: [
       { key: "extra.tags", label: "Tags", control: "line", part: "setting" },
       comment(),
-      yesNo("abTest", "A/B test", false),
+      { key: "abTest", label: "A/B test", control: "ab", part: "post" },
     ],
   },
   tiktok: {
@@ -174,6 +175,7 @@ export function rowFields(route: Route, row: Partial<PackApp> & { app: PageApp }
 export function checkSet(app: PageApp, key: string, v: unknown): Value {
   const f = fieldOf(app, key);
   if (!f || (OWN as readonly string[]).includes(key) || key.startsWith("extra.")) throw new Error(`${app} has no setting "${key}"`);
+  if (f.control === "ab") throw new Error(`${f.label} has nothing to set`);
   if (f.control === "switch") {
     if (typeof v !== "boolean") throw new Error(`${f.label} must be true or false`);
     return v;
