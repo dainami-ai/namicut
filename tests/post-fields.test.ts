@@ -13,10 +13,10 @@ import { blotatoBody, deliverProvider, type ProviderSender } from "../apps/deskt
 import { manageOf } from "../apps/desktop/provider-manage";
 import { SenderStore, type Vault } from "../apps/desktop/publishing";
 
-/** One Blotato account per app (Facebook with a Page, Pinterest with a board, Discord and Slack with a channel, Google with a location). */
+/** One Blotato account per app (Facebook with a Page, Pinterest with a board, Discord with a channel, Google with a location). */
 const ACCOUNT: Record<PageApp, string> = { youtube: "1001", tiktok: "1002", facebook: "1003", instagram: "1004", linkedin: "1005", x: "55", threads: "1006", pinterest: "66",
-  bluesky: "1007", telegram: "1008", discord: "1009", slack: "1010", googlebusiness: "1011" };
-const PLACED: Partial<Record<PageApp, string>> = { facebook: "777", pinterest: "b1", discord: "1234567890123456789", slack: "C0123456789", googlebusiness: "accounts/1/locations/2" };
+  bluesky: "1007", telegram: "1008", discord: "1009", googlebusiness: "1011" };
+const PLACED: Partial<Record<PageApp, string>> = { facebook: "777", pinterest: "b1", discord: "1234567890123456789", googlebusiness: "accounts/1/locations/2" };
 const bl: ProviderSender = {
   kind: "blotato", name: "Blotato", apps: [...PAGE_APPS],
   targets: Object.fromEntries(PAGE_APPS.map((app) => [app, [{ account: ACCOUNT[app], label: app, ...(PLACED[app] ? { page: PLACED[app] } : {}) }]])),
@@ -120,12 +120,11 @@ test("defaults equal what NamiCut sent before the table (a saved post goes out a
   assert.deepEqual(body(fresh("x")), { targetType: "twitter" });
   assert.deepEqual(body(fresh("threads")), { targetType: "threads" });
   assert.deepEqual(body({ ...fresh("pinterest"), titleId: "ta", extra: { link: "https://e.com" } }), { targetType: "pinterest", boardId: "b1", title: "Title A", link: "https://e.com" });
-  // The five apps added later: text and the video, plus the channel or location where the app needs one.
+  // The four apps added later: text and the video, plus the channel or location where the app needs one.
   assert.deepEqual(body(fresh("bluesky")), { targetType: "bluesky" });
   assert.deepEqual(body(fresh("telegram")), { targetType: "telegram" });
   assert.deepEqual(body(setValue(setValue(fresh("telegram"), "silent", true), "protect", true)), { targetType: "telegram", disableNotification: true, protectContent: true });
   assert.deepEqual(body(fresh("discord")), { targetType: "discord", channelId: "1234567890123456789" });
-  assert.deepEqual(body(fresh("slack")), { targetType: "slack", channelId: "C0123456789" });
   assert.deepEqual(body(fresh("googlebusiness")), { targetType: "googlebusiness", locationId: "accounts/1/locations/2" });
   // The only new default: YouTube now gets its thumbnail when there is a cover.
   assert.equal(body(fresh("youtube"), "https://t").thumbnailUrl, "https://t");
@@ -190,12 +189,11 @@ test("a retired service: its saved connection is dropped once with a notice; its
   assert.deepEqual(storedPost(read), raw, "written back as it was");
 });
 
-test("the five new apps: Telegram's two More switches, and the pre-send check asks for a channel or location", () => {
+test("the four new apps: Telegram's two More switches, and the pre-send check asks for a channel or location", () => {
   assert.deepEqual(fieldsFor("blotato", "telegram").sent.map((f) => [f.key, f.wire, f.more ?? false]), [["text", "text", false], ["silent", "disableNotification", true], ["protect", "protectContent", true]]);
-  for (const app of ["bluesky", "discord", "slack", "googlebusiness"] as PageApp[]) assert.deepEqual(fieldsFor("blotato", app).sent.map((f) => f.key), ["text"], app);
+  for (const app of ["bluesky", "discord", "googlebusiness"] as PageApp[]) assert.deepEqual(fieldsFor("blotato", app).sent.map((f) => f.key), ["text"], app);
   const p = pack(fresh("discord"));
   assert.equal(rowProblem(p, fresh("discord"), "blotato", false), "Pick a channel in Blotato");
-  assert.equal(rowProblem(p, fresh("slack"), "blotato", false), "Pick a channel in Blotato");
   assert.equal(rowProblem(p, fresh("googlebusiness"), "blotato", false), "Pick a location in Blotato");
   assert.equal(rowProblem(p, fresh("bluesky"), "blotato", false), null, "Bluesky needs no place");
   assert.equal(rowProblem(p, { ...fresh("bluesky"), text: "x".repeat(301) }, "blotato"), "Text is over 300");

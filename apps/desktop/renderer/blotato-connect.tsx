@@ -25,7 +25,6 @@ const PLACE: Partial<Record<PageApp, { what: string; required: boolean }>> = {
   pinterest: { what: "Board", required: true },
   linkedin: { what: "Page", required: false },
   discord: { what: "Channel", required: true },
-  slack: { what: "Channel", required: true },
   googlebusiness: { what: "Location", required: true },
 };
 const YOU = "";

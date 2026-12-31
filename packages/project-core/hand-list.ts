@@ -31,7 +31,6 @@ export const UPLOAD_PAGE: Record<PageApp, { label: string; url: string }> = {
   bluesky: { label: "Open Bluesky", url: "https://bsky.app/" },
   telegram: { label: "Open Telegram", url: "https://web.telegram.org/" },
   discord: { label: "Open Discord", url: "https://discord.com/channels/@me" },
-  slack: { label: "Open Slack", url: "https://app.slack.com/" },
   googlebusiness: { label: "Open Google Business", url: "https://business.google.com/" },
 };
 

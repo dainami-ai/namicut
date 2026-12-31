@@ -125,12 +125,11 @@ const BLOTATO: Record<PageApp, AppFields> = {
     hand: [],
   },
   discord: { sent: [text("Text")], hand: [] },
-  slack: { sent: [text("Text")], hand: [] },
   googlebusiness: { sent: [text("Text")], hand: [] },
 };
 
 /** Apps where Blotato needs a place picked at connect: what it is called. */
-export const PLACE: Partial<Record<PageApp, string>> = { facebook: "Page", pinterest: "Board", discord: "Channel", slack: "Channel", googlebusiness: "Location" };
+export const PLACE: Partial<Record<PageApp, string>> = { facebook: "Page", pinterest: "Board", discord: "Channel", googlebusiness: "Location" };
 
 /** Every field of a row on this route. Webhook and Your own API get the whole payload; by hand, you do everything. */
 export function fieldsFor(route: Route, app: PageApp): AppFields {

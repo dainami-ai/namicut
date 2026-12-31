@@ -18,21 +18,21 @@ export const PROVIDER_NAME: Record<ProviderKind, string> = { blotato: "Blotato" 
 /** Where each app's connection is fixed when it expires. */
 const RECONNECT: Record<ProviderKind, string> = { blotato: "Blotato → Accounts" };
 /** Apps Blotato can post a video to. */
-export const PROVIDER_APPS: PageApp[] = ["youtube", "tiktok", "instagram", "facebook", "linkedin", "x", "threads", "pinterest", "bluesky", "telegram", "discord", "slack", "googlebusiness"];
-/** Apps that need a second pick: a Facebook Page, a Pinterest board, a Discord or Slack channel, a Google location (LinkedIn Page is optional). */
+export const PROVIDER_APPS: PageApp[] = ["youtube", "tiktok", "instagram", "facebook", "linkedin", "x", "threads", "pinterest", "bluesky", "telegram", "discord", "googlebusiness"];
+/** Apps that need a second pick: a Facebook Page, a Pinterest board, a Discord channel, a Google location (LinkedIn Page is optional). */
 export const NEEDS_PAGE: Partial<Record<PageApp, { what: string; required: boolean }>> = {
   facebook: { what: "Page", required: true }, pinterest: { what: "Board", required: true }, linkedin: { what: "Page", required: false },
-  discord: { what: "Channel", required: true }, slack: { what: "Channel", required: true }, googlebusiness: { what: "Location", required: true },
+  discord: { what: "Channel", required: true }, googlebusiness: { what: "Location", required: true },
 };
 /**
- * Where an app's places are listed: Discord and Slack channels, Google locations. Only the ones already connected in
+ * Where an app's places are listed: Discord channels, Google locations. Only the ones already connected in
  * Blotato (isActive) can be posted to. Discord forum channels are left out: a post there needs a forum title.
  */
 const PLACE_LIST: Partial<Record<PageApp, string>> = {
-  discord: "/integrations/oauth2/discord/channels", slack: "/integrations/oauth2/slack/channels", googlebusiness: "/integrations/oauth2/googlebusiness/locations",
+  discord: "/integrations/oauth2/discord/channels", googlebusiness: "/integrations/oauth2/googlebusiness/locations",
 };
 /** The post.target field each app's place goes in. */
-const PLACE_WIRE: Partial<Record<PageApp, string>> = { facebook: "pageId", linkedin: "pageId", pinterest: "boardId", discord: "channelId", slack: "channelId", googlebusiness: "locationId" };
+const PLACE_WIRE: Partial<Record<PageApp, string>> = { facebook: "pageId", linkedin: "pageId", pinterest: "boardId", discord: "channelId", googlebusiness: "locationId" };
 
 /** One ticked account in a saved sender. account: Blotato account id; page: a Facebook or LinkedIn Page, or a board. */
 export type Target = { account: string; label: string; page?: string; pageLabel?: string };
