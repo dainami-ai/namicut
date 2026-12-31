@@ -52,7 +52,7 @@ export function postManager(d: ManageDeps) {
       throw new Error("The saved connection no longer matches this scheduled post.");
     }
     const key = await d.senders.key(sender.id);
-    if (!key) throw new Error(`${sender.name} has no key. Add it in Settings → Posting.`);
+    if (!key) throw new Error(`${sender.name} has no key. Add it in Settings → Integrations.`);
     return { sender, key, kind };
   }
   /** Each account's id at the service. Blotato ids are looked up in its schedule list once and saved on the record. */

@@ -1,56 +1,13 @@
 import React, { useEffect, useState } from "react";
-import { PAGE_APPS, APP_NAMES, type PageApp } from "../../../packages/project-core/page";
+import { PAGE_APPS, APP_NAMES } from "../../../packages/project-core/page";
 import type { Channel } from "../../../packages/project-core/posting";
-import { AppIcon, ServiceLogo } from "./app-logos";
+import { onApp } from "./app-events";
+import { AppIcon, LogoState, ServicePic } from "./app-logos";
 import { Pop, useMenu } from "./layer";
-import { connectBlotato, openBlotatoConnect } from "./blotato-connect";
-import { BrandGlyph, SettingsIcon } from "./settings-icons";
-import type { SettingsSubHeader } from "./settings-ui";
+import { KINDS, KIND_TITLE, connectAccounts, type Kind, type Sender } from "./connect-accounts";
+import { SettingsIcon } from "./settings-icons";
 import "./publishing-settings.css";
 import "./post-tab.css";
-
-type Kind = "blotato" | "webhook" | "custom";
-type Target = { account: string; label: string; page?: string; pageLabel?: string; profile?: string };
-
-/** A saved sender as the screen sees it: no key, only whether one is set. */
-export type SenderView = {
-  id: string;
-  kind: Kind;
-  name: string;
-  url: string;
-  authKind: "bearer" | "header" | "none";
-  headerName?: string;
-  apps: PageApp[];
-  targets?: Partial<Record<PageApp, Target[]>>;
-  lastTest?: { ok: boolean; status: number; ms: number; at: string };
-  hasKey: boolean;
-};
-
-type TestResult = {
-  ok: boolean;
-  status: number;
-  ms: number;
-  error?: string;
-  posts: { app: string; status: string }[];
-  sample: string;
-};
-
-const CUSTOM: readonly Kind[] = ["webhook", "custom"];
-
-const KIND: Record<Kind, { title: string }> = {
-  blotato: { title: "Blotato" },
-  webhook: { title: "Webhook" },
-  custom: { title: "Your own API" },
-};
-
-const ms = (n: number) => (n < 1000 ? `${n} ms` : `${(n / 1000).toFixed(1)} s`);
-const host = (url: string) => {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
-  }
-};
 
 function ServiceCardMenu({
   kind,
@@ -60,10 +17,10 @@ function ServiceCardMenu({
   onDisconnect,
 }: {
   kind: Kind;
-  items: SenderView[];
-  onEdit: (s: SenderView) => void;
+  items: Sender[];
+  onEdit: (s: Sender) => void;
   onAdd: () => void;
-  onDisconnect: (s: SenderView) => void;
+  onDisconnect: (s: Sender) => void;
 }) {
   const menu = useMenu();
   const single = items.length === 1 ? items[0] : null;
@@ -73,13 +30,13 @@ function ServiceCardMenu({
         className="sx-ghost"
         aria-haspopup="menu"
         aria-expanded={menu.open}
-        aria-label={`Options for ${KIND[kind].title}`}
+        aria-label={`Options for ${KIND_TITLE[kind]}`}
         title="Options"
         onClick={menu.toggle}
       >
         <SettingsIcon name="dots" size={18} strokeWidth={2.4} />
       </button>
-      <Pop m={menu} right className="sx-pop-menu" label={`${KIND[kind].title} options`}>
+      <Pop m={menu} right className="sx-pop-menu" label={`${KIND_TITLE[kind]} options`}>
         {single ? (
           <>
             <button
@@ -148,11 +105,14 @@ function ServiceCardMenu({
   );
 }
 
-/** Settings → Integrations: Posting service cards, Ask before posting, and Channels. */
-export function PostingSettings({ onHeader }: { onHeader?: (h: SettingsSubHeader) => void }) {
-  const [list, setList] = useState<SenderView[]>([]);
+/**
+ * Settings → Integrations. "Post with": one row per way to post (Blotato with the apps it posts to, a webhook, your
+ * own API). "Accounts": every account they reach, each with its state as a badge on its logo. Connecting, editing and
+ * reconnecting all open the Connect accounts pop-up.
+ */
+export function PostingSettings() {
+  const [list, setList] = useState<Sender[]>([]);
   const [posting, setPosting] = useState<{ askBeforePosting: boolean; channels: Channel[] } | null>(null);
-  const [editing, setEditing] = useState<Partial<SenderView> | null>(null);
   const [error, setError] = useState("");
 
   const fail = (e: unknown) =>
@@ -167,21 +127,11 @@ export function PostingSettings({ onHeader }: { onHeader?: (h: SettingsSubHeader
       })
       .catch(fail);
 
+  // Main says "posting" when a check finds a key or an account broken (or working again).
   useEffect(() => {
     void load();
+    return onApp((e: any) => { if (e.type === "posting") void load(); });
   }, []);
-
-  useEffect(() => {
-    if (!onHeader) return;
-    if (!editing) {
-      onHeader(null);
-      return;
-    }
-    const kind = (editing.kind ?? "custom") as Kind;
-    const title = editing.id ? editing.name || KIND[kind].title : KIND[kind].title;
-    onHeader({ title, onBack: () => setEditing(null) });
-    return () => onHeader(null);
-  }, [editing, onHeader]);
 
   const set = (change: { askBeforePosting?: boolean; channel?: string; on?: boolean }) =>
     void window.nami
@@ -192,15 +142,12 @@ export function PostingSettings({ onHeader }: { onHeader?: (h: SettingsSubHeader
       })
       .catch(fail);
 
-  const start = (k: Kind) => {
+  const connect = (r: { id?: string; kind?: Kind; fresh?: boolean } = {}) => {
     setError("");
-    if (k === "blotato") return void connectBlotato({ onSaved: () => void load() });
-    setEditing({ kind: k, authKind: k === "custom" ? "bearer" : "none", apps: ["youtube", "tiktok", "instagram"], name: "", url: "" });
+    void connectAccounts({ ...r, onSaved: () => void load() });
   };
-  const edit = (s: SenderView) =>
-    s.kind === "blotato" ? openBlotatoConnect({ sender: s, onSaved: () => void load() }) : setEditing(s);
 
-  async function disconnect(s: SenderView) {
+  async function disconnect(s: Sender) {
     setError("");
     try {
       await window.nami.call("publishingDelete", { id: s.id });
@@ -210,51 +157,16 @@ export function PostingSettings({ onHeader }: { onHeader?: (h: SettingsSubHeader
     }
   }
 
-  if (editing) {
-    return (
-      <SenderSetup
-        key={editing.id ?? editing.kind}
-        start={editing}
-        onClose={() => setEditing(null)}
-        onSaved={() => {
-          setEditing(null);
-          void load();
-        }}
-      />
-    );
-  }
-
   const channels = posting?.channels ?? [];
   const multiConnection = list.length > 1;
-
-  function card(k: Kind, top: React.ReactNode, wide = false) {
-    const matches = list.filter((s) => s.kind === k);
-    return (
-      <div className={`sx-app-card ${wide ? "is-wide" : ""}`} key={k} data-service={k}>
-        <div className="sx-app-card-top">
-          <span className="sx-logo">
-            {k === "blotato" ? <ServiceLogo kind="blotato" /> : <SettingsIcon name={k === "webhook" ? "bolt" : "tools"} size={20} strokeWidth={1.8} />}
-          </span>
-          {matches.length ? (
-            <span className="sx-state">
-              <i className="sx-dot ok" />
-              {matches.length > 1 ? `${matches.length} connected` : "Connected"}
-            </span>
-          ) : top}
-        </div>
-        <div className="sx-app-card-foot">
-          <b>{KIND[k].title}</b>
-          {matches.length ? (
-            <ServiceCardMenu kind={k} items={matches} onEdit={edit} onAdd={() => start(k)} onDisconnect={(s) => void disconnect(s)} />
-          ) : (
-            <button className={`sx-btn ${k === "blotato" ? "is-main" : ""}`} onClick={() => start(k)}>
-              Connect
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  }
+  const reconnect = (id: string) => (
+    <>
+      <span className="sx-state">Needs reconnect</span>
+      <button className="sx-btn" onClick={() => connect({ id })}>
+        Reconnect
+      </button>
+    </>
+  );
 
   return (
     <>
@@ -266,8 +178,43 @@ export function PostingSettings({ onHeader }: { onHeader?: (h: SettingsSubHeader
 
       <section className="sx-sec">
         <div className="sx-head">
-          <h3>Posting</h3>
-          {list.length > 0 && posting && (
+          <h3>Post with</h3>
+        </div>
+        {KINDS.map((k) => {
+          const matches = list.filter((s) => s.kind === k);
+          // A connection whose key the service refused.
+          const dead = matches.find((s) => channels.some((c) => c.connectionId === s.id && c.keyDead));
+          const logo = (
+            <span className="sx-logo">
+              <ServicePic kind={k} />
+            </span>
+          );
+          return (
+            <div className="sx-row sx-chan sx-svc" key={k} data-service={k}>
+              {matches.length ? <LogoState bad={!!dead}>{logo}</LogoState> : logo}
+              <b>{KIND_TITLE[k]}</b>
+              <span className="sx-posts-to">
+                {k === "blotato" && PAGE_APPS.map((a) => <AppIcon key={a} app={a} title={APP_NAMES[a]} />)}
+              </span>
+              <div className="sx-right">
+                {dead ? reconnect(dead.id) : matches.length > 0 && <span className="sx-state">{matches.length > 1 ? `${matches.length} connected` : "Connected"}</span>}
+                {matches.length ? (
+                  <ServiceCardMenu kind={k} items={matches} onEdit={(s) => connect({ id: s.id })} onAdd={() => connect({ kind: k, fresh: true })} onDisconnect={(s) => void disconnect(s)} />
+                ) : (
+                  <button className={`sx-btn ${k === "blotato" ? "is-main" : ""}`} onClick={() => connect({ kind: k })}>
+                    Connect
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </section>
+
+      {list.length > 0 && posting && (
+        <section className="sx-sec">
+          <div className="sx-head">
+            <h3>Accounts</h3>
             <label className="sx-ask">
               <span>Ask before posting</span>
               <button
@@ -278,347 +225,40 @@ export function PostingSettings({ onHeader }: { onHeader?: (h: SettingsSubHeader
                 onClick={() => set({ askBeforePosting: !posting.askBeforePosting })}
               />
             </label>
-          )}
-        </div>
-        <div className="sx-grid">
-          {card(
-            "blotato",
-            <span className="sx-mini" aria-hidden="true">
-              {PAGE_APPS.map((a) => (
-                <AppIcon key={a} app={a} className="sx-plat" />
-              ))}
-            </span>,
-            true,
-          )}
-        </div>
-      </section>
-
-      <section className="sx-sec">
-        <div className="sx-head">
-          <h3>Custom</h3>
-        </div>
-        <div className="sx-grid">
-          {CUSTOM.map((k) =>
-            card(
-              k,
-              k === "webhook" ? (
-                <span className="sx-mini" aria-hidden="true">
-                  <span className="sx-flow" title="n8n">
-                    <BrandGlyph name="n8n" size={14} />
-                  </span>
-                  <span className="sx-flow" title="Make">
-                    <BrandGlyph name="make" size={14} />
-                  </span>
-                </span>
-              ) : null,
-            ),
-          )}
-        </div>
-      </section>
-
-      {channels.length > 0 && (
-        <section className="sx-sec">
-          <div className="sx-head">
-            <h3>Channels</h3>
           </div>
-          {channels.map((c) => (
-            <div className="sx-row sx-chan" key={c.key}>
-              <AppIcon app={c.app} className="sx-plat" />
-              <b title={`${APP_NAMES[c.app]}${c.handle ? ` · ${c.handle}` : ""}`}>
-                {c.handle || APP_NAMES[c.app]}
-              </b>
-              {multiConnection && <span className="sx-chan-meta">{c.connectionName}</span>}
-              <div className="sx-right">
-                <button
-                  className={`nami-settings-switch ${c.on ? "on" : ""}`}
-                  role="switch"
-                  aria-checked={c.on}
-                  aria-label={`${APP_NAMES[c.app]}${c.handle ? ` · ${c.handle}` : ""} through ${c.connectionName}`}
-                  onClick={() => set({ channel: c.key, on: !c.on })}
-                />
+          {channels.map((c) => {
+            const name = `${APP_NAMES[c.app]}${c.handle ? ` · ${c.handle}` : ""}`;
+            // A refused key breaks every account at once: the service row above carries Reconnect, these show the badge.
+            const bad = !!(c.keyDead || c.gone);
+            return (
+              <div className="sx-row sx-chan" key={c.key}>
+                <LogoState bad={bad}>
+                  <AppIcon app={c.app} className="sx-plat" />
+                </LogoState>
+                <b title={name}>{c.handle || APP_NAMES[c.app]}</b>
+                {multiConnection && <span className="sx-chan-meta">{c.connectionName}</span>}
+                <div className="sx-right">
+                  {c.gone && !c.keyDead ? (
+                    reconnect(c.connectionId)
+                  ) : (
+                    <button
+                      className={`nami-settings-switch ${c.on ? "on" : ""}`}
+                      role="switch"
+                      aria-checked={c.on}
+                      aria-label={`${name} through ${c.connectionName}`}
+                      onClick={() => set({ channel: c.key, on: !c.on })}
+                    />
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
+          <button className="sx-btn sx-add-account" onClick={() => connect()}>
+            <SettingsIcon name="plus" size={14} strokeWidth={2} />
+            Add account
+          </button>
         </section>
       )}
     </>
-  );
-}
-
-/** Add or edit Webhook / Your own API inline inside the Settings pane. */
-function SenderSetup({
-  start,
-  onClose,
-  onSaved,
-}: {
-  start: Partial<SenderView>;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const [s, setS] = useState<Partial<SenderView>>(start);
-  const [key, setKey] = useState<string | undefined>(undefined);
-  const [test, setTest] = useState<TestResult | null>(null);
-  const [busy, setBusy] = useState<"" | "test" | "save" | "delete">("");
-  const [error, setError] = useState("");
-  const [preview, setPreview] = useState(false);
-  const [payload, setPayload] = useState<unknown>(null);
-
-  const kind = (s.kind ?? "custom") as "custom" | "webhook";
-  const set = (v: Partial<SenderView>) => {
-    setS((x) => ({ ...x, ...v }));
-    setTest(null);
-  };
-  const keyed = s.authKind !== "none";
-  const sameLink =
-    !!start.id &&
-    key === undefined &&
-    s.url === start.url &&
-    s.authKind === start.authKind &&
-    (s.headerName ?? "") === (start.headerName ?? "");
-
-  useEffect(() => {
-    if (preview && !payload) {
-      void window.nami
-        .call("publishingPreview", { apps: s.apps })
-        .then((p: unknown) => setPayload(p ?? "none"))
-        .catch(() => setPayload("none"));
-    }
-  }, [preview]);
-
-  const run = async (what: "test" | "save" | "delete", fn: () => Promise<void>) => {
-    setBusy(what);
-    setError("");
-    try {
-      await fn();
-    } catch (e) {
-      setError(String(e).replace(/^Error: (Error invoking remote method '[^']+': )?(Error: )?/, ""));
-    } finally {
-      setBusy("");
-    }
-  };
-
-  const example =
-    payload && payload !== "none"
-      ? payload
-      : {
-          project: "My video",
-          when: "2026-11-27T09:00:00+08:00",
-          cover: "publish-files/cover-b.jpg",
-          posts: [
-            { app: "youtube", title: "…", text: "…", privacy: "Public" },
-            { app: "tiktok", text: "…" },
-          ],
-        };
-
-  return (
-    <div className="sx-subform">
-      <div className="sx-two">
-        <label className="sx-field">
-          <b>Name</b>
-          <input
-            autoFocus
-            value={s.name ?? ""}
-            maxLength={60}
-            placeholder={kind === "webhook" ? "My n8n" : "My poster"}
-            onChange={(e) => set({ name: e.target.value })}
-          />
-        </label>
-        <label className="sx-field">
-          <b>Send to</b>
-          <input
-            className="mono"
-            value={s.url ?? ""}
-            placeholder={kind === "webhook" ? "https://n8n.example.com/webhook/namicut" : "https://example.com/api/publish"}
-            onChange={(e) => set({ url: e.target.value })}
-          />
-        </label>
-      </div>
-
-      <section className="sx-sec is-compact">
-        <div className="sx-row is-top-clean">
-          <b>Key type</b>
-          <div className="sx-right">
-            <select
-              className="sx-select"
-              aria-label="Key type"
-              value={s.authKind ?? "bearer"}
-              onChange={(e) => set({ authKind: e.target.value as SenderView["authKind"] })}
-            >
-              <option value="none">None</option>
-              <option value="bearer">Bearer token</option>
-              <option value="header">Custom header</option>
-            </select>
-          </div>
-        </div>
-        {s.authKind === "header" && (
-          <div className="sx-keyline sx-inline-fields">
-            <label className="sx-field">
-              <b>Header name</b>
-              <input
-                value={s.headerName ?? ""}
-                placeholder="X-Api-Key"
-                onChange={(e) => set({ headerName: e.target.value })}
-              />
-            </label>
-            <label className="sx-field">
-              <b>Key</b>
-              <input
-                type="password"
-                autoComplete="off"
-                value={key ?? ""}
-                placeholder={s.hasKey && key === undefined ? "Key set — type to replace" : "Paste your key"}
-                onChange={(e) => {
-                  setKey(e.target.value);
-                  setTest(null);
-                }}
-              />
-            </label>
-          </div>
-        )}
-        {s.authKind === "bearer" && (
-          <div className="sx-keyline sx-inline-fields">
-            <label className="sx-field">
-              <b>Bearer token</b>
-              <input
-                type="password"
-                autoComplete="off"
-                value={key ?? ""}
-                placeholder={s.hasKey && key === undefined ? "Key set — type to replace" : "Paste your token"}
-                onChange={(e) => {
-                  setKey(e.target.value);
-                  setTest(null);
-                }}
-              />
-            </label>
-          </div>
-        )}
-        <div className="sx-row">
-          <b>Test</b>
-          <div className="sx-right">
-            {busy === "test" ? (
-              <span className="sx-state">
-                <i className="sx-spin" />
-                Sending…
-              </span>
-            ) : (
-              test && (
-                <span className={`sx-state ${test.ok ? "" : "is-error"}`}>
-                  {test.ok ? (
-                    <>
-                      <i className="sx-tick">
-                        <SettingsIcon name="check" size={18} strokeWidth={2.2} />
-                      </i>
-                      {test.status} OK ({ms(test.ms)})
-                    </>
-                  ) : (
-                    test.error ?? "Failed"
-                  )}
-                </span>
-              )
-            )}
-            <button
-              className="sx-btn"
-              disabled={!!busy || !s.url || !s.name || !s.apps?.length || (keyed && !key && !s.hasKey)}
-              onClick={() =>
-                void run("test", async () => {
-                  setTest(
-                    await window.nami.call("publishingTest", {
-                      sender: s,
-                      ...(key !== undefined ? { key } : {}),
-                    }),
-                  );
-                })
-              }
-            >
-              Send a test
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <section className="sx-sec is-compact">
-        <div className="sx-head">
-          <h3>Post to</h3>
-        </div>
-        <div className="sx-chips">
-          {PAGE_APPS.map((a) => {
-            const on = !!s.apps?.includes(a);
-            return (
-              <button
-                key={a}
-                className={on ? "on" : ""}
-                aria-pressed={on}
-                onClick={() =>
-                  set({ apps: on ? s.apps!.filter((x) => x !== a) : [...(s.apps ?? []), a] })
-                }
-              >
-                <AppIcon app={a} className="sx-plat" />
-                {APP_NAMES[a]}
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      <button className="pub-disclosure sx-disclosure" aria-expanded={preview} onClick={() => setPreview(!preview)}>
-        <span className={`pub-caret ${preview ? "open" : ""}`} aria-hidden="true" />
-        See what NamiCut sends
-      </button>
-      {preview && (
-        <pre className="pub-preview">{`POST ${host(s.url ?? "") || "your address"}   multipart/form-data
-  payload = ${JSON.stringify(example, null, 2).replace(/\n/g, "\n  ")}
-  video   = the mp4 file
-  cover   = the cover image
-  headers: Idempotency-Key = the review id (the same on a retry)
-
-${kind === "webhook" ? "reply: any 2xx. NamiCut marks it Sent; the result stays unknown\nunless the reply uses the format below." : "reply (required):"}
-{ "posts": [ { "app": "youtube", "id": "…", "status": "scheduled" } ],
-  "statusUrl": "optional — NamiCut checks it while open" }
-status: scheduled | live (+ url) | failed (+ error) | sent`}</pre>
-      )}
-
-      {error && (
-        <p className="nami-settings-error" role="alert">
-          {error}
-        </p>
-      )}
-
-      <div className="sx-foot">
-        {start.id && (
-          <button
-            className="sx-btn is-danger"
-            disabled={!!busy}
-            onClick={() =>
-              void run("delete", async () => {
-                await window.nami.call("publishingDelete", { id: start.id });
-                onSaved();
-              })
-            }
-          >
-            Disconnect
-          </button>
-        )}
-        <span className="sx-spacer" />
-        <button className="sx-btn is-plain" disabled={!!busy} onClick={onClose}>
-          Cancel
-        </button>
-        <button
-          className="sx-btn is-main"
-          disabled={!!busy || !s.name || !s.apps?.length || !(test?.ok || sameLink)}
-          title={test?.ok || sameLink ? "" : "Send a test first"}
-          onClick={() =>
-            void run("save", async () => {
-              await window.nami.call("publishingSave", {
-                sender: s,
-                ...(key !== undefined ? { key } : {}),
-              });
-              onSaved();
-            })
-          }
-        >
-          {busy === "save" ? "Saving…" : "Save"}
-        </button>
-      </div>
-    </div>
   );
 }

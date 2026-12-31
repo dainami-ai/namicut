@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { rowProblem, routeOf, sendBox } from "../packages/project-core/post-send";
+import { goLabel, rowProblem, routeOf, sendBox } from "../packages/project-core/post-send";
 import { HAND, rowChannels, rowMissing, type Channel } from "../packages/project-core/posting";
 import { applyPackOps, startPack, type PackApp } from "../packages/project-core/publish-pack";
 import { blotatoBody, nextSlot, type ProviderSender } from "../apps/desktop/providers";
@@ -24,7 +24,7 @@ test("pre-send check: a video, a picked title, text and comment within limits, a
   assert.equal(rowProblem({ ...pack, videoExportId: null }, yt(), "manual"), "Pick a video");
 });
 
-test("send box: by hand only offers Connect to schedule; service rows get the time menu, with Post by hand beside it", () => {
+test("send box: by hand only has nothing to time; service rows get the time picker", () => {
   assert.deepEqual(sendBox([]), { kind: "connect", hand: 0 });
   assert.deepEqual(sendBox([{ route: "manual", problem: null }, { route: "manual", problem: null }]), { kind: "connect", hand: 2 });
   assert.deepEqual(sendBox([{ route: "blotato", problem: null }]), { kind: "auto", go: 1, held: 0, hand: 0 });
@@ -32,6 +32,15 @@ test("send box: by hand only offers Connect to schedule; service rows get the ti
   assert.deepEqual(sendBox([{ route: "blotato", problem: "Pick a title" }]), { kind: "auto", go: 0, held: 1, hand: 0 }, "a held row still means a connection: no Connect button");
   assert.equal(routeOf(null), "manual");
   assert.equal(routeOf({ kind: "blotato" }), "blotato");
+});
+
+test("one Post button: it names what the press does, never the apps", () => {
+  assert.equal(goLabel({ auto: 2, hand: 1, timed: false, again: false }), "Post", "account rows go, then the by-hand list opens");
+  assert.equal(goLabel({ auto: 1, hand: 0, timed: true, again: false }), "Schedule");
+  assert.equal(goLabel({ auto: 1, hand: 0, timed: false, again: true }), "Post again");
+  assert.equal(goLabel({ auto: 1, hand: 0, timed: true, again: true }), "Schedule again");
+  assert.equal(goLabel({ auto: 0, hand: 2, timed: true, again: false }), "Post by hand", "only by-hand rows on: no time");
+  assert.equal(goLabel({ auto: 0, hand: 0, timed: false, again: false }), "Post");
 });
 
 test("route: By hand on a row keeps it off its connection and never reads as missing", () => {

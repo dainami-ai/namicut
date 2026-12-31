@@ -12,7 +12,7 @@ export type PackApp = {
   text: string;
   titleId?: string;
   privacy?: string;
-  /** The account this row posts to: a channel key from Settings → Posting. None = the app's first switched-on account (or by hand). */
+  /** The account this row posts to: a channel key from Settings → Integrations. None = the app's first switched-on account (or by hand). */
   account?: string;
   aiLabel?: boolean;
   /** App-specific extras: YouTube tags, Pinterest link, and the first comment to post under the video. */

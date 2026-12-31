@@ -1521,7 +1521,7 @@ async function postsAll(s: ProjectStore) {
 }
 /**
  * Post in the Post tab: pressing Post is the approval. Each switched-on app goes through the connection its channel names
- * in Settings → Posting, or by hand when none does. Everything is checked before anything is sent.
+ * in Settings → Integrations, or by hand when none does. Everything is checked before anything is sent.
  */
 async function postFromApp(s: ProjectStore, when: string | null, again: boolean, version: number, destinations: Map<string, string | null>, slot = false) {
   if (!s.project) throw new Error("Open a project first");
@@ -1591,7 +1591,7 @@ async function replaceSchedule(s: ProjectStore, reviewId: string, when: string, 
     if (frozen.apps.length !== group.apps.length) throw new Error("Some accounts already have a post for this video. The original schedule is still in place.");
     if (sender) {
       const key = await senders.key(sender.id);
-      if (!key && sender.authKind !== "none") throw new Error(`${sender.name} has no key. Add it in Settings → Posting.`);
+      if (!key && sender.authKind !== "none") throw new Error(`${sender.name} has no key. Add it in Settings → Integrations.`);
       if (isProvider(sender.kind)) {
         const provider = { kind: sender.kind, name: sender.name, targets: sender.targets ?? {}, apps: sender.apps };
         const found = await connectProvider(sender.kind, key);
@@ -1602,7 +1602,7 @@ async function replaceSchedule(s: ProjectStore, reviewId: string, when: string, 
           if (missing) throw new Error(missing);
           const target = targetFor(provider, p)!;
           if (!found.accounts.some((a) => a.app === p.app && a.id === target.account && !a.expired &&
-            (!target.page || a.pages?.some((page) => page.id === target.page)))) throw new Error(`An account in ${sender.name} changed. Check it in Settings → Posting.`);
+            (!target.page || a.pages?.some((page) => page.id === target.page)))) throw new Error(`An account in ${sender.name} changed. Check it in Settings → Integrations.`);
         }
       }
     }
@@ -1683,7 +1683,7 @@ const senders = new SenderStore(app.getPath("userData"), {
   // Saved connections to a service NamiCut no longer posts through: removed once. Their scheduled posts still go out there.
   if (Notification.isSupported()) new Notification({ title: `${names.join(", ")} removed`, body: "NamiCut now posts through Blotato. Posts it already scheduled still go out." }).show();
 });
-/** Settings → Posting: "Ask before posting" and which connection sends each app. */
+/** Settings → Integrations: "Ask before posting" and which connection sends each app. */
 const posting = new PostingStore(app.getPath("userData"));
 /** Move, edit, unschedule and sync posts Blotato already scheduled. */
 const manager = postManager({
@@ -2567,11 +2567,11 @@ async function dispatch(
       return { projectId, version: pack.version, covers: pack.covers.length, titles: pack.titles.length, apps: pack.apps.map((x) => x.app), ...(staged ? { stage: staged } : {}) };
     }
     case "postingRead": {
-      if (agent) throw new Error("Only the user manages posting, in Settings → Posting");
+      if (agent) throw new Error("Only the user manages posting, in Settings → Integrations");
       return { askBeforePosting: (await posting.read()).askBeforePosting, channels: await channels() };
     }
     case "postingSet": {
-      if (agent) throw new Error("Only the user manages posting, in Settings → Posting");
+      if (agent) throw new Error("Only the user manages posting, in Settings → Integrations");
       if (typeof a.askBeforePosting === "boolean") await posting.write({ askBeforePosting: a.askBeforePosting });
       if (typeof a.channel === "string" && typeof a.on === "boolean") await posting.write({ channels: setChannel(await channels(), (await posting.read()).channels, a.channel, a.on) });
       return { askBeforePosting: (await posting.read()).askBeforePosting, channels: await channels() };
@@ -2616,13 +2616,13 @@ async function dispatch(
       }
     }
     case "publishingList":
-      if (agent) throw new Error("Only the user manages senders, in Settings → Posting");
+      if (agent) throw new Error("Only the user manages senders, in Settings → Integrations");
       return senders.list();
     case "publishingTest":
-      if (agent) throw new Error("Only the user manages senders, in Settings → Posting");
+      if (agent) throw new Error("Only the user manages senders, in Settings → Integrations");
       return senders.test(a.sender, a.key === undefined ? undefined : String(a.key)).finally(() => emit({ type: "posting" }));
     case "publishingSave": {
-      if (agent) throw new Error("Only the user manages senders, in Settings → Posting");
+      if (agent) throw new Error("Only the user manages senders, in Settings → Integrations");
       const before = await channels();
       const saved = await senders.save(a.sender, a.key === undefined ? undefined : String(a.key));
       await invalidateChangedDestinations(saved.id, saved);
@@ -2646,14 +2646,14 @@ async function dispatch(
       return saved;
     }
     case "publishingDelete":
-      if (agent) throw new Error("Only the user manages senders, in Settings → Posting");
+      if (agent) throw new Error("Only the user manages senders, in Settings → Integrations");
       await senders.remove(String(a.id || ""));
       await invalidateChangedDestinations(String(a.id || ""));
       emit({ type: "posting" });
       return true;
     case "publishingPreview": {
       // "See what NamiCut sends": the real payload for the open project's pack, or a sample.
-      if (agent) throw new Error("Open Settings → Posting in the app");
+      if (agent) throw new Error("Open Settings → Integrations in the app");
       if (isProvider(a.sender?.kind)) {
         // Blotato: the request it gets, for the open project's pack, or a sample.
         const ps = { kind: a.sender.kind, name: String(a.sender.name || ""), targets: a.sender.targets ?? {}, apps: (Array.isArray(a.sender.apps) ? a.sender.apps : []) as PageApp[] };
@@ -2849,12 +2849,12 @@ async function dispatch(
       if (!agent) throw new Error("Press Post in the app");
       if (!store.project) throw new Error("Open a project first");
       const at = sendWhen(a.when);
-      // sender: "agent" (you post with your own tools) or the name of a connection saved in Settings → Posting (NamiCut posts).
+      // sender: "agent" (you post with your own tools) or the name of a connection saved in Settings → Integrations (NamiCut posts).
       const name = a.sender === undefined || a.sender === "agent" ? undefined : String(a.sender);
       const all = name ? await senders.list() : [];
       if (name && !all.some(connected)) {
         // Nothing connected: the user connects Blotato in the pop-up (on this video's Post tab when it is the one on screen).
-        emit({ type: "connectBlotato", projectId: store.project.id });
+        emit({ type: "connectAccounts", projectId: store.project.id });
         throw new Error(all.some((x) => x.keyDead) ? KEY_DEAD : NOT_CONNECTED);
       }
       const saved = name ? await senders.get(name).catch(() => { throw new Error(`No connection called "${name}". Saved: ${all.map((x) => x.name).join(", ")}.`); }) : undefined;
@@ -6014,7 +6014,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
           agents.activity(session, "editing", "Editing");
         }
         const run = () => dispatch(method, args, true, ctx);
-        // Library and posting refusals reach the agent in their own plain words ("connect Blotato", a wrong field key).
+        // Library and posting refusals reach the agent in their own plain words ("connect an account", a wrong field key).
         const result = await operationScope.run({ check: verify, inputs }, () => LIBRARY_METHODS.has(method) || PLAIN_POSTING.has(method) ? plainly(run()) : run());
         verify();
         if (method === "reference" && args.saved) {

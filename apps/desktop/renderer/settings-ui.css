@@ -821,11 +821,6 @@
   color: var(--gray-28);
 }
 
-.sx-mini {
-  display: flex;
-  gap: 5px;
-  flex: none;
-}
 .sx-plat.pack-pic {
   flex: none;
   width: 24px;
@@ -835,15 +830,6 @@
 .sx-plat svg {
   width: 14px;
   height: 14px;
-}
-.sx-flow {
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  display: grid;
-  place-items: center;
-  background: var(--gray-13);
-  color: var(--gray-27);
 }
 .sx-chan {
   justify-content: flex-start;
@@ -912,42 +898,6 @@
 .sx-keyline .sx-btn,
 .sx-keyline .sx-state {
   height: 36px;
-}
-.sx-two {
-  display: grid;
-  grid-template-columns: 1fr 1.55fr;
-  gap: 12px;
-  margin-bottom: 14px;
-}
-.sx-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding-top: 4px;
-}
-.nami-settings-dialog .sx-chips button {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 34px;
-  min-height: 34px;
-  padding: 0 12px 0 6px;
-  border: 1px solid var(--white-a8);
-  border-radius: 9px;
-  background: var(--gray-8);
-  color: var(--gray-24);
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.nami-settings-dialog .sx-chips button:hover {
-  background: var(--gray-10);
-  color: var(--white);
-}
-.nami-settings-dialog .sx-chips button.on {
-  border-color: var(--border-selected);
-  background: var(--fill-selected);
-  color: var(--white);
 }
 .sx-foot {
   display: flex;
@@ -1297,8 +1247,7 @@
     display: none;
   }
   .sx-grid,
-  .sx-links,
-  .sx-two {
+  .sx-links {
     grid-template-columns: 1fr;
   }
 }

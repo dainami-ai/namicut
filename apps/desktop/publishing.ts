@@ -33,7 +33,7 @@ export type Sender = {
   /** Blotato account ids its list no longer has (unlinked at Blotato): those rows say Reconnect until a check finds them. */
   gone?: string[];
 };
-/** A saved sender as Settings → Posting's channels see it: each app's ticked accounts, by id and name. */
+/** A saved sender as Settings → Integrations's channels see it: each app's ticked accounts, by id and name. */
 export const connectionInfo = (s: Sender): ConnectionInfo => ({ id: s.id, kind: s.kind, name: s.name, apps: s.apps, ...(s.keyDead ? { keyDead: true } : {}),
   ...(s.targets ? { targets: Object.fromEntries(Object.entries(s.targets).map(([app, list]) => [app, (list ?? []).map((t) => ({ id: targetId(t), label: accountName(t), ...(s.gone?.includes(t.account) ? { gone: true } : {}) }))])) } : {}) });
 /** "@sample.creator" from "Sample Creator (@sample.creator)"; a Facebook Page or board by its own name. */
@@ -45,9 +45,9 @@ export const connected = (s: SenderView) => !isProvider(s.kind) || (s.hasKey && 
 /** Blotato's answer meaning the key itself is refused (not one account or one post). */
 export const keyRefused = (status: number) => status === 401 || status === 403;
 /** What an agent is told when it asks NamiCut to post and nothing is connected. */
-export const NOT_CONNECTED = "Nothing is connected, so NamiCut can't post or schedule this. Ask the user to connect Blotato in NamiCut: the Connect Blotato window is open there now. Or post it yourself with sender \"agent\".";
+export const NOT_CONNECTED = "Nothing is connected, so NamiCut can't post or schedule this. Ask the user to connect an account in NamiCut: the Connect accounts window is open there now. Or post it yourself with sender \"agent\".";
 /** The same, when the saved Blotato key was refused. */
-export const KEY_DEAD = "Blotato refused the saved key, so NamiCut can't post or schedule this. Ask the user to reconnect Blotato in NamiCut: the Connect Blotato window is open there now. Or post it yourself with sender \"agent\".";
+export const KEY_DEAD = "Blotato refused the saved key, so NamiCut can't post or schedule this. Ask the user to reconnect it in NamiCut: the Connect accounts window is open there now. Or post it yourself with sender \"agent\".";
 /** editor_publish_send's when: "now" (or left out), "next" (each account's next free slot) or an ISO time. */
 export function sendWhen(v: unknown): { when: string | null; slot?: true } {
   if (v === undefined || v === null || v === "" || v === "now") return { when: null };
@@ -127,7 +127,7 @@ const fingerprint = (s: Sender, key: string) => createHash("sha256").update(JSON
 
 function authHeaders(s: Sender, key: string): Record<string, string> {
   if (s.authKind === "none") return {};
-  if (!key) throw new Error("This sender needs a key. Add it in Settings → Posting.");
+  if (!key) throw new Error("This sender needs a key. Add it in Settings → Integrations.");
   return s.authKind === "bearer" ? { authorization: `Bearer ${key}` } : { [s.headerName!.toLowerCase()]: key };
 }
 /** Polling reuses the sender's credentials. A bad optional link must leave the delivery result intact. */
@@ -159,7 +159,7 @@ export function readReply(body: unknown, apps: PageApp[], sender?: Sender): { po
   return { posts, ...(statusUrl ? { statusUrl } : {}) };
 }
 const plain = (status: number, text: string) =>
-  status === 401 || status === 403 ? "The sender refused the key (sign-in failed). Check the key in Settings → Posting."
+  status === 401 || status === 403 ? "The sender refused the key (sign-in failed). Check the key in Settings → Integrations."
   : status === 404 ? "Nothing answers at that address (404). Check Send to."
   : status === 413 ? "The video is too big for that sender (413)."
   : status === 429 ? "The sender says too many requests (429). Try again in a minute."
@@ -291,7 +291,7 @@ export class SenderStore {
   async get(idOrName: string): Promise<Sender> {
     const all = await this.readAll();
     const s = all.find((x) => x.id === idOrName) ?? all.find((x) => x.name.toLowerCase() === String(idOrName).toLowerCase());
-    if (!s) throw new Error(`No sender called "${idOrName}". Add it in Settings → Posting.`);
+    if (!s) throw new Error(`No sender called "${idOrName}". Add it in Settings → Integrations.`);
     return s;
   }
   /** The key, for sending only. Never returned to the screen or agents. */

@@ -322,7 +322,7 @@ export function SettingsDialog({
               />
             )}
             {tab === "integrations" && (
-              <PostingSettings onHeader={setSubHeader} />
+              <PostingSettings />
             )}
             {tab === "cloud" && <CloudPane />}
             {tab === "about" && <AboutPane />}

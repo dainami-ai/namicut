@@ -1,5 +1,5 @@
-/* The hand list (mock-ups 3 and 5): Post by hand and Finish on <app>, one dialog. Labels, contents and buttons each on one line. */
-.hl-dialog { width: min(740px, calc(100vw - 48px)); max-height: calc(100vh - 48px); display: flex; flex-direction: column; background: var(--gray-5); border: 1px solid var(--white-a12); border-radius: 14px; box-shadow: 0 24px 80px var(--black-a53); color: var(--gray-28); font-size: 12.5px; }
+/* The hand list: Post by hand and Finish on <app>, one dialog that hugs its content. Labels, contents and buttons each on one line. */
+.hl-dialog { width: min(520px, calc(100vw - 48px)); max-height: calc(100vh - 48px); display: flex; flex-direction: column; background: var(--gray-5); border: 1px solid var(--white-a12); border-radius: 14px; box-shadow: 0 24px 80px var(--black-a53); color: var(--gray-28); font-size: 12.5px; }
 .hl-dialog button { min-height: 0; }
 .hl-dialog > header { display: flex; align-items: center; gap: 12px; height: 60px; flex: none; padding: 0 16px 0 22px; }
 .hl-dialog > header h2 { margin: 0; font-size: 15px; font-weight: 600; }
@@ -15,7 +15,7 @@ button.hl-x:hover { background: var(--white-a5); color: var(--gray-28); }
 .hl-why { margin: 0 0 10px; color: color-mix(in oklab, var(--accent) 80%, var(--white)); font-size: 12px; line-height: 16px; }
 
 .hl-kit { border: 1px solid var(--white-a8); border-radius: 10px; }
-.hl-kit > div { display: grid; grid-template-columns: 112px minmax(0, 1fr) 34px; gap: 0 14px; align-items: center; min-height: 52px; box-sizing: border-box; padding: 8px 9px 8px 14px; }
+.hl-kit > div { display: grid; grid-template-columns: 64px minmax(0, 1fr) 34px; gap: 0 12px; align-items: center; min-height: 48px; box-sizing: border-box; padding: 7px 7px 7px 14px; }
 .hl-kit > div + div { border-top: 1px solid var(--white-a6); }
 .hl-kit > div.top { align-items: start; }
 .hl-label { height: 34px; line-height: 34px; font-size: 12px; color: var(--gray-22); white-space: nowrap; }

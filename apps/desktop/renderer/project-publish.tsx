@@ -14,13 +14,13 @@ import {
 } from "../../../packages/project-core/posting";
 import { PageEditor, PageNotices, useSaved, type DocKind, type MenuItem } from "./page-blocks";
 import { useDialogFocus } from "./dialog-focus";
-import { Dialog, Pop, useMenu } from "./layer";
+import { Dialog, Opt, Pop, useMenu } from "./layer";
 import { Player } from "./post-player";
 import { usePublishing, PostResultDialog, sentBadge, whenText, type ReviewView } from "./publish-review";
 import { rowFields, valueOf, type Field, type Value } from "../../../packages/project-core/post-fields";
-import { rowProblem, routeOf, sendBox } from "../../../packages/project-core/post-send";
-import { AppIcon, ServiceLogo } from "./app-logos";
-import { connectBlotato } from "./blotato-connect";
+import { goLabel, rowProblem, routeOf } from "../../../packages/project-core/post-send";
+import { AppIcon, ServicePic } from "./app-logos";
+import { connectAccounts } from "./connect-accounts";
 import { onApp } from "./app-events";
 import { openHandList } from "./hand-list";
 import { handItems } from "../../../packages/project-core/hand-list";
@@ -45,7 +45,7 @@ export function usePack(projectId: string) {
   return { ...d, pack: d.doc };
 }
 
-/** Channels from Settings → Posting, reloaded when the window comes back into focus. */
+/** Channels from Settings → Integrations, reloaded when the window comes back into focus. */
 function useChannels() {
   const [channels, setChannels] = useState<Channel[]>([]);
   useEffect(() => {
@@ -69,7 +69,18 @@ const Chev = ({ className = "post-chev" }: { className?: string }) => (
 );
 const Plus = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>;
 const More = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg>;
-const Check = () => <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>;
+/** The small pictures in the pickers' tiles (Lucide, ISC). */
+const Pic = ({ children }: { children: React.ReactNode }) => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>
+);
+const PIC = {
+  hand: <Pic><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2" /><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2" /><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8" /><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" /></Pic>,
+  plus: <Pic><path d="M5 12h14M12 5v14" /></Pic>,
+  send: <Pic><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z" /><path d="m21.854 2.147-10.94 10.939" /></Pic>,
+  cal: <Pic><path d="M8 2v4" /><path d="M16 2v4" /><rect width="18" height="18" x="3" y="4" rx="2" /><path d="M3 10h18" /></Pic>,
+  clock: <Pic><circle cx="12" cy="12" r="9.5" /><path d="M12 6.5V12l3.5 2" /></Pic>,
+  file: <Pic><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z" /><path d="M14 2v4a2 2 0 0 0 2 2h4" /></Pic>,
+};
 const Cross = () => <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>;
 
 function Switch({ on, label, onChange }: { on: boolean; label: string; onChange: (v: boolean) => void }) {
@@ -81,11 +92,16 @@ type Edit = (ops: PackOp[] | ((p: Pack) => PackOp[]), group?: string) => boolean
 
 /* ---------- Left column: the video, the export select, the covers ---------- */
 
-function Stage({ src, width, height }: { src: string | null; width: number; height: number }) {
+/** Small window: the video is a small picture beside Video and Cover. A tall one is as tall as the two; a wide one is 224 wide. */
+const SMALL_WIDE = 224;
+function Stage({ src, width, height, fit }: { src: string | null; width: number; height: number; fit: number | null }) {
   // The stage hugs the video: its real picture size once known (an export's record can be off), else the record's.
   const [real, setReal] = useState<{ w: number; h: number } | null>(null);
   useEffect(() => setReal(null), [src]);
-  const box = stageBox(real?.w ?? width, real?.h ?? height);
+  const w = real?.w ?? width, h = real?.h ?? height;
+  const full = stageBox(w, h);
+  const small = fit === null ? null : h > w ? { width: Math.round((fit * w) / h), height: fit } : { width: SMALL_WIDE, height: Math.round((SMALL_WIDE * h) / w) };
+  const box = small ? { ...small, videoWidth: small.width, videoHeight: small.height } : full;
   return (
     <div className="post-stage" style={{ width: box.width, height: box.height }}>
       {src ? (
@@ -97,10 +113,14 @@ function Stage({ src, width, height }: { src: string | null; width: number; heig
   );
 }
 
-const choiceText = (c: ExportChoice) => c.video ? `${c.name} · ${lengthText(c.record.duration)} · ${dayText(c.record.createdAt)}` : c.name;
+/** Under an export's name: its length and day (a file with no length: its day). */
+const metaText = (c: ExportChoice) => c.record.duration > 0 ? `${lengthText(c.record.duration)} · ${dayText(c.record.createdAt)}` : dayText(c.record.createdAt);
+const choiceText = (c: ExportChoice) => c.video ? `${c.name} · ${metaText(c)}` : c.name;
 
-function ExportRow({ choices, chosen, busy, canExport, onPick, onExport, onMarkFinal, onDelete, act }: {
-  choices: ExportChoice[]; chosen: ExportChoice | undefined; busy: boolean; canExport: boolean;
+function ExportRow({ choices, chosen, busy, canExport, previewURL, onPick, onExport, onMarkFinal, onDelete, act }: {
+  choices: ExportChoice[]; chosen: ExportChoice | undefined; busy: boolean;
+  /** There is something no export has yet: the quiet New export button shows. */
+  canExport: boolean; previewURL: (r: ExportRecord) => string;
   onPick: (id: string) => void; onExport: () => void; onMarkFinal: (id: string) => Promise<void>; onDelete: (c: ExportChoice) => Promise<void>;
   act: (fn: () => Promise<unknown>) => Promise<void>;
 }) {
@@ -110,15 +130,11 @@ function ExportRow({ choices, chosen, busy, canExport, onPick, onExport, onMarkF
   const [working, setWorking] = useState(false);
   const reveal = (r: ExportRecord) => void act(() => window.nami.call("revealExport", { id: r.id }));
   const videos = choices.filter((c) => c.video), others = choices.filter((c) => !c.video);
+  // An export's own picture: a frame of the video, or a file.
+  const pic = (c: ExportChoice) => c.video ? <video src={`${previewURL(c.record)}#t=1`} muted preload="metadata" tabIndex={-1} draggable={false} /> : PIC.file;
   const row = (c: ExportChoice) => (
-    <button key={c.record.id} role="option" aria-selected={c === chosen} className="post-export-option"
-      onClick={() => { list.close(); c.video ? onPick(c.record.id) : reveal(c.record); }}>
-      <span className="post-export-check">{c === chosen && <Check />}</span>
-      <span>{c.name}</span>
-      <span className="post-muted">{sizeText(c.record.bytes)}</span>
-      <span className="post-muted">{lengthText(c.record.duration)}</span>
-      <span className="post-muted">{dayText(c.record.createdAt)}</span>
-    </button>
+    <Opt key={c.record.id} role="option" pic={pic(c)} sub={metaText(c)} {...(c.video ? { on: c === chosen } : {})}
+      onClick={() => { list.close(); c.video ? onPick(c.record.id) : reveal(c.record); }}>{c.name}</Opt>
   );
   const askDelete = (c: ExportChoice) => void act(async () => {
     more.close();
@@ -129,17 +145,17 @@ function ExportRow({ choices, chosen, busy, canExport, onPick, onExport, onMarkF
       <h3>Video</h3>
       <div className="post-export-row">
         <div className="post-menu-wrap" ref={list.anchor}>
-          <button className="post-select" aria-haspopup="listbox" aria-expanded={list.open} disabled={!choices.length} onClick={list.toggle}>
-            {chosen ? choiceText(chosen) : "No exports"}<Chev />
+          <button className={`post-select ${chosen ? "post-export-select" : ""}`} aria-haspopup="listbox" aria-expanded={list.open} disabled={!choices.length} onClick={list.toggle}>
+            {chosen ? <><span className="post-thumb">{pic(chosen)}</span><span>{chosen.name}</span><span className="post-muted">{metaText(chosen)}</span></> : "No exports"}<Chev />
           </button>
-          <Pop m={list} role="listbox" label="Exports" className="post-menu post-export-menu">
+          <Pop m={list} role="listbox" label="Exports">
             {videos.map(row)}
             {others.length > 0 && videos.length > 0 && <hr />}
             {others.map(row)}
           </Pop>
         </div>
         <div className="post-menu-wrap" ref={more.anchor}>
-          <button className="post-icon-button" aria-label="Export actions" aria-haspopup="menu" aria-expanded={more.open} disabled={!chosen} onClick={more.toggle}><More /></button>
+          <button className="post-icon-button quiet" aria-label="Export actions" aria-haspopup="menu" aria-expanded={more.open} disabled={!chosen} onClick={more.toggle}><More /></button>
           {chosen && (
             <Pop m={more}>
               <button role="menuitem" onClick={() => { more.close(); reveal(chosen.record); }}>Show file</button>
@@ -151,7 +167,7 @@ function ExportRow({ choices, chosen, busy, canExport, onPick, onExport, onMarkF
             </Pop>
           )}
         </div>
-        <button className="post-button" disabled={busy || !canExport} onClick={onExport}>New export</button>
+        {canExport && <button className="post-text-button" disabled={busy} onClick={onExport}><Plus />New export</button>}
       </div>
       {deleting && (
         <Dialog label={`Delete ${deleting.c.name}`} className="post-confirm" onClose={() => setDeleting(null)}>
@@ -326,15 +342,15 @@ const rowName = (a: PackApp, route: Route) => { const h = route.get(rowOf(a))?.h
 /** A Blotato account with a Page or board picked at connect (its channel id is account/place). */
 const placed = (ch: Channel | null | undefined) => !!ch?.account?.includes("/");
 const copy = (text: string) => void navigator.clipboard?.writeText(text);
-/** Opens Connect Blotato: the saved connection when there is one. After Save, main says "posting" and the tab reads its accounts again. */
-const connect = (id?: string) => void connectBlotato({ id });
+/** Opens Connect accounts: on that connection when one is named. After Save, main says "posting" and the tab reads its accounts again. */
+const connect = (id?: string) => void connectAccounts({ id });
 const CopyIcon = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></svg>;
 const Plug = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4" /></svg>;
 const CopyButton = ({ label, text }: { label: string; text: string }) => (
   <button className="post-icon-button" aria-label={`Copy ${label.toLowerCase()}`} disabled={!text} onClick={() => copy(text)}><CopyIcon /></button>
 );
 
-/** The route chip after the app name: the Blotato account it posts to, or By hand. Its menu changes where the row goes. */
+/** The route chip after the app name: the account the row posts to, or By hand. Its picker changes where the row goes. */
 function RouteChip({ a, ch, channels, rows, missing, edit }: { a: PackApp; ch: Channel | null; channels: Channel[]; rows: PackApp[]; missing: boolean; edit: Edit }) {
   const m = useMenu();
   const mine = channels.filter((c) => c.app === a.app);
@@ -343,27 +359,22 @@ function RouteChip({ a, ch, channels, rows, missing, edit }: { a: PackApp; ch: C
   const to = (key: string | null) => { m.close(); edit([{ op: "app.route", app: a.app, account: a.account ?? null, to: key }]); };
   const name = (c: Channel) => c.handle ?? c.connectionName;
   const dead = !!(ch?.keyDead || ch?.gone);
+  const label = APP_RULES[a.app].label;
   return (
     <div className="post-menu-wrap" ref={m.anchor} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
       {dead ? (
-        // Blotato refused the saved key, or no longer lists this account: Reconnect opens that connection's pop-up.
-        <button className="post-route bad" aria-label={`${APP_RULES[a.app].label} goes nowhere: reconnect Blotato`} onClick={() => connect(ch!.connectionId)}>
-          <ServiceLogo kind="blotato" />Reconnect
-        </button>
+        // The service refused the saved key, or no longer lists this account: Reconnect opens that connection's pop-up.
+        <button className="post-route bad" aria-label={`${label} goes nowhere: reconnect`} onClick={() => connect(ch!.connectionId)}>Reconnect</button>
       ) : (
-        <button className={`post-route ${ch ? "" : "hand"} ${missing ? "bad" : ""}`} aria-haspopup="menu" aria-expanded={m.open} aria-label={`${APP_RULES[a.app].label} goes ${missing ? "nowhere: reconnect" : ch ? `through ${name(ch)}` : "by hand"}`} onClick={m.toggle}>
-          {missing ? "Reconnect" : ch ? <>{ch.kind === "blotato" && <ServiceLogo kind="blotato" />}{name(ch)}</> : "By hand"}<Chev />
+        <button className={`post-route ${ch ? "" : "hand"} ${missing ? "bad" : ""}`} aria-haspopup="menu" aria-expanded={m.open} aria-label={`${label} goes ${missing ? "nowhere: reconnect" : ch ? `through ${name(ch)}` : "by hand"}`} onClick={m.toggle}>
+          {missing ? "Reconnect" : ch ? name(ch) : "By hand"}<Chev />
         </button>
       )}
-      <Pop m={m}>
-        {mine.map((c) => (
-          <button key={c.key} role="menuitemradio" aria-checked={ch?.key === c.key} disabled={taken(c)} onClick={() => to(c.key)}>
-            <span className="post-check">{ch?.key === c.key && <Check />}</span>{c.kind === "blotato" && <ServiceLogo kind="blotato" />}{name(c)}
-          </button>
-        ))}
-        <button role="menuitemradio" aria-checked={!ch && !missing} onClick={() => to(HAND)}><span className="post-check">{!ch && !missing && <Check />}</span>By hand</button>
+      <Pop m={m} label={`Where ${label} posts`}>
+        {mine.map((c) => <Opt key={c.key} pic={<ServicePic kind={c.kind} />} on={ch?.key === c.key} disabled={taken(c)} onClick={() => to(c.key)}>{name(c)}</Opt>)}
+        <Opt pic={PIC.hand} on={!ch && !missing} onClick={() => to(HAND)}>By hand</Opt>
         <hr />
-        <button role="menuitem" onClick={() => { m.close(); connect(ch?.connectionId); }}><span className="post-check" />{missing ? "Reconnect Blotato…" : "Connect Blotato…"}</button>
+        <Opt pic={PIC.plus} onClick={() => { m.close(); connect(ch?.connectionId); }}>Add account…</Opt>
       </Pop>
     </div>
   );
@@ -439,27 +450,27 @@ function Control({ f, a, pack, projectId, put }: { f: Field; a: PackApp; pack: P
     <div className="post-menu-wrap" ref={m.anchor}>
       <button className="post-select" aria-haspopup="listbox" aria-expanded={m.open} aria-label={f.label} onClick={m.toggle}>{now.label}<Chev /></button>
       <Pop m={m} role="listbox" label={f.label}>
-        {f.options!.map((o) => <button key={o.value} role="option" aria-selected={o === now} onClick={() => { m.close(); put(f.key, o.value); }}><span className="post-check">{o === now && <Check />}</span>{o.label}</button>)}
+        {f.options!.map((o) => <Opt key={o.value} role="option" on={o === now} onClick={() => { m.close(); put(f.key, o.value); }}>{o.label}</Opt>)}
       </Pop>
     </div>
   );
 }
 
-/** ⋯ at the end of an open row: Copy from another row, Remove. */
+/** ⋯ in an open row's head, before the chevron: Copy from another row, Remove. */
 function RowMenu({ a, pack, route, edit }: { a: PackApp; pack: Pack; route: Route; edit: Edit }) {
   const m = useMenu();
   const others = pack.apps.filter((x) => x !== a);
   return (
-    <div className="post-menu-wrap post-row-menu" ref={m.anchor}>
-      <button className="post-icon-button" aria-label={`${APP_RULES[a.app].label} actions`} aria-haspopup="menu" aria-expanded={m.open} onClick={m.toggle}><More /></button>
+    <div className="post-menu-wrap post-row-menu" ref={m.anchor} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+      <button className="post-icon-button quiet" aria-label={`${APP_RULES[a.app].label} actions`} aria-haspopup="menu" aria-expanded={m.open} onClick={m.toggle}><More /></button>
       <Pop m={m} right>
         {others.map((x) => (
-          <button key={rowOf(x)} role="menuitem" onClick={() => { m.close(); edit([{ op: "app.copy", app: a.app, account: a.account ?? null, fromApp: x.app, fromAccount: x.account ?? null }]); }}>
-            <AppIcon app={x.app} />Copy from {rowName(x, route)}
-          </button>
+          <Opt key={rowOf(x)} pic={<AppIcon app={x.app} />} onClick={() => { m.close(); edit([{ op: "app.copy", app: a.app, account: a.account ?? null, fromApp: x.app, fromAccount: x.account ?? null }]); }}>
+            Copy from {rowName(x, route)}
+          </Opt>
         ))}
         {others.length > 0 && <hr />}
-        <button role="menuitem" onClick={() => { m.close(); edit([{ op: "app.remove", app: a.app, account: a.account ?? null }]); }}>Remove</button>
+        <Opt onClick={() => { m.close(); edit([{ op: "app.remove", app: a.app, account: a.account ?? null }]); }}>Remove</Opt>
       </Pop>
     </div>
   );
@@ -499,10 +510,11 @@ function AppBody({ a, pack, route, projectId, edit, onOpenList }: { a: PackApp; 
       {post.map((f) => line(f, yours))}
       {post.length > 0 && settings.length + extra.length > 0 && <hr className="post-acc-line" />}
       {settings.map((f) => line(f, false))}
-      <div className="post-acc-more">
-        {extra.length > 0 && <button className={`post-text-button ${more ? "open" : ""}`} aria-expanded={more} onClick={() => setMore(!more)}>More<Chev className="post-more-chev" /></button>}
-        <RowMenu a={a} pack={pack} route={route} edit={edit} />
-      </div>
+      {extra.length > 0 && (
+        <div className="post-acc-more">
+          <button className={`post-text-button ${more ? "open" : ""}`} aria-expanded={more} onClick={() => setMore(!more)}>More<Chev className="post-more-chev" /></button>
+        </div>
+      )}
       {more && extra.map((f) => line(f, false))}
       {box.length > 0 && (
         <section className="post-hand" aria-label="By hand">
@@ -561,8 +573,9 @@ function Posts({ pack, channels, route, posts, pending, edit, held, onHeldSwitch
                     : <RouteChip a={a} ch={ch} channels={channels} rows={pack.apps} missing={rowMissing(a, route)} edit={edit} />}
                   <span className="post-acc-preview">{preview}</span>
                   {sentBadge(posts, pack.videoExportId, a, destination ? destination.account : ch?.key) ?? (pending.has(id) ? <span className="pack-badge warn">{whenText(pending.get(id)!)}</span>
-                    : on && !destination && problems.get(id) ? <span className="pack-badge bad">{problems.get(id)}</span>
+                    : on && !destination && problems.get(id) && !(ch?.keyDead || ch?.gone) ? <span className="pack-badge bad">{problems.get(id)}</span>
                     : on && slots?.has(id) ? <span className="post-when">{slots.get(id) ? whenText(slots.get(id)!) : "No slot"}</span> : null)}
+                  {isOpen && <RowMenu a={a} pack={pack} route={route} edit={edit} />}
                   <Chev className="post-acc-chev" />
                 </div>
                 {isOpen && <AppBody a={a} pack={pack} route={route} projectId={projectId} edit={edit} onOpenList={onOpenList(id)} />}
@@ -573,15 +586,15 @@ function Posts({ pack, channels, route, posts, pending, edit, held, onHeldSwitch
       )}
       {rest.length > 0 && (
         <div className="post-menu-wrap post-add-app" ref={add.anchor}>
-          <button className="post-button" aria-haspopup="menu" aria-expanded={add.open} onClick={add.toggle}><Plus />Add app</button>
+          <button className="post-text-button" aria-haspopup="menu" aria-expanded={add.open} onClick={add.toggle}><Plus />Add app</button>
           <Pop m={add}>
             {rest.map((x) => {
               // The app's own first account on a video without that app is its plain row, as before accounts.
               const account = x.channel && !first(x.channel) ? x.channel.key : undefined;
               return (
-                <button key={x.channel?.key ?? x.app} role="menuitem" onClick={() => { edit([{ op: "app.set", app: x.app, account: account ?? null, on: true }]); setOpen(rowOf({ app: x.app, account })); add.close(); }}>
-                  <AppIcon app={x.app} />{APP_RULES[x.app].label}{x.channel?.handle ? ` · ${x.channel.handle}` : ""}
-                </button>
+                <Opt key={x.channel?.key ?? x.app} pic={<AppIcon app={x.app} />} onClick={() => { edit([{ op: "app.set", app: x.app, account: account ?? null, on: true }]); setOpen(rowOf({ app: x.app, account })); add.close(); }}>
+                  {APP_RULES[x.app].label}{x.channel?.handle ? ` · ${x.channel.handle}` : ""}
+                </Opt>
               );
             })}
           </Pop>
@@ -691,16 +704,14 @@ function PostsMenu({ empty, waiting, others, onPick, onCopy, onCopyLast }: {
   const more = useMenu();
   return (
     <div className="post-menu-wrap" ref={more.anchor}>
-      <button className="post-icon-button" aria-label="More" aria-haspopup="menu" aria-expanded={more.open} onClick={more.toggle}><More /></button>
+      <button className="post-icon-button quiet" aria-label="More" aria-haspopup="menu" aria-expanded={more.open} onClick={more.toggle}><More /></button>
       <Pop m={more} right>
         {empty && <button role="menuitem" onClick={() => { more.close(); onCopyLast(); }}>Copy from last video</button>}
         <button role="menuitem" onClick={() => { more.close(); onCopy("copy"); }}>Copy all text</button>
         <button role="menuitem" onClick={() => { more.close(); onCopy("save"); }}>Save text file…</button>
         {waiting && others.length > 0 && <hr />}
         {waiting && others.length > 0 && [waiting, ...others].map((h) => (
-          <button key={h.id} role="menuitemradio" aria-checked={h.id === waiting.id} onClick={() => { more.close(); onPick(h.id); }}>
-            <span className="post-check">{h.id === waiting.id && <Check />}</span>{heldText(h)}
-          </button>
+          <Opt key={h.id} on={h.id === waiting.id} onClick={() => { more.close(); onPick(h.id); }}>{heldText(h)}</Opt>
         ))}
       </Pop>
     </div>
@@ -711,13 +722,16 @@ function PostsMenu({ empty, waiting, others, onPick, onCopy, onCopyLast }: {
 const SLOTS_URL = "https://help.blotato.com/start/calendar";
 
 /**
- * The send box, bottom right. Nothing goes through a service: Post by hand and Connect to schedule. Otherwise the time
- * menu (Now, Next free slot, Pick a time…) and a button that says what it does, with Post by hand beside it when
- * by-hand rows are on. While a post is held it shows that post's time with its own buttons: Skip · Approve for one
- * waiting for approval, Unschedule · Cancel · Save for a scheduled one being edited.
+ * The send box, bottom right: the time picker (Now, Next free slot, Pick a time…) and one Post button. One press sends
+ * the rows that go through an account, then opens the by-hand list for the rows set to By hand. Only by-hand rows on:
+ * no time, the button posts by hand. Nothing connected at all: Post by hand and Connect accounts. While a post is held
+ * it shows that post's time with its own buttons: Skip · Approve for one waiting for approval, Unschedule · Cancel ·
+ * Save for a scheduled one being edited.
  */
-function SendBar({ pack, project, route, posts, pending, problems, slots, setSlots, slotOn, setSlotOn, busy, held, recoveryTime, onUnschedule, onLeave, ensure, flush, onShow, onFinish, setError }: {
+function SendBar({ pack, project, route, connected, posts, pending, problems, slots, setSlots, slotOn, setSlotOn, busy, held, recoveryTime, onUnschedule, onLeave, ensure, flush, onShow, onFinish, setError }: {
   pack: Pack; project: { id: string; name?: string }; route: Route; posts: Post[]; pending: Map<string, string>; busy: boolean;
+  /** An account is connected (Settings → Integrations). */
+  connected: boolean;
   problems: Map<string, string | null>;
   /** Each row's next slot time at Blotato (null while it loads, undefined before it is read). */
   slots: Map<string, string | null> | null | undefined; setSlots: (s: Map<string, string | null> | null | undefined) => void;
@@ -729,8 +743,8 @@ function SendBar({ pack, project, route, posts, pending, problems, slots, setSlo
   /** Saves the pack (creating it from the empty layout first) before anything is sent. */
   ensure: () => Promise<void>; flush: () => Promise<void>;
   onShow: (id: string) => void; setError: (s: string) => void;
-  /** After a send through a service: the rows that went (to open Finish on <app>). */
-  onFinish: (rows: PackApp[]) => void;
+  /** After a send through a service: the rows that went (to open Finish on <app>). `after`: once the by-hand list this press opened is closed. */
+  onFinish: (rows: PackApp[], after: boolean) => void;
 }) {
   const [mine, setMine] = useState<Date | null>(null);
   useEffect(() => setMine(recoveryTime ? new Date(recoveryTime) : null), [recoveryTime]);
@@ -752,11 +766,9 @@ function SendBar({ pack, project, route, posts, pending, problems, slots, setSlo
   const again = !waiting && on.length > 0 && on.every(done);
   // What this press sends: the switched-on accounts that haven't gone out yet (all of them for "again").
   const todo = (again ? on : on.filter((a) => !done(a))).map((a) => ({ a, ch: route.get(rowOf(a)) ?? null, route: routeOf(route.get(rowOf(a))), problem: problems.get(rowOf(a)) ?? null }));
-  const box = sendBox(todo);
-  // A row that goes through a service, switched on or not: the time menu stays, Post waits for a row to be switched on.
-  const anyService = pack.apps.some((a) => routeOf(route.get(rowOf(a))) !== "manual");
   const auto = todo.filter((r) => r.route !== "manual" && !r.problem), hand = todo.filter((r) => r.route === "manual" && !r.problem);
-  const to = auto.length === 1 ? APP_RULES[auto[0].a.app].label : `${auto.length} accounts`;
+  // This press only posts by hand, which never has a time: the time picker steps aside.
+  const handOnly = !held && !auto.length && hand.length > 0;
   // Next free slot is Blotato's: offered when every row that goes through a service goes through Blotato.
   const slotsOk = todo.some((r) => r.route === "blotato") && todo.every((r) => r.route === "manual" || r.route === "blotato");
   const soonest = slots ? [...slots.values()].filter((x): x is string => !!x).sort()[0] : undefined;
@@ -780,8 +792,8 @@ function SendBar({ pack, project, route, posts, pending, problems, slots, setSlo
     if (!waiting) { setSlotOn(false); return setMine(d); }
     void run(async () => { await window.nami.call("reviewEdit", { reviewId: waiting.id, when: d?.toISOString() ?? null }); });
   };
-  /** Sends some rows: the ones that go through a service (at the picked time), or the by-hand ones (never a time). */
-  const send = (rows: typeof todo, byHand: boolean) => run(async () => {
+  /** Sends some rows: the ones that go through a service (at the picked time), or the by-hand ones (never a time). True when it opened the by-hand list. */
+  const send = async (rows: typeof todo, byHand: boolean) => {
     await ensure();
     const saved = await PACK_KIND.read(project.id);
     if (PACK_KIND.key(pack) !== PACK_KIND.key(saved)) throw new Error("The post changed. Check the Post tab and try again.");
@@ -791,7 +803,13 @@ function SendBar({ pack, project, route, posts, pending, problems, slots, setSlo
     });
     const shown = out.find((r) => r.senderKind === "manual");
     if (shown) onShow(shown.id);
-    if (!byHand) { setMine(null); setSlotOn(false); setSlots(undefined); onFinish(rows.map((r) => r.a)); }
+    return !!shown;
+  };
+  /** The one Post button: the rows that go through an account first, then the by-hand list for the rest. */
+  const go = () => run(async () => {
+    if (auto.length) { await send(auto, false); setMine(null); setSlotOn(false); setSlots(undefined); }
+    const listed = hand.length > 0 && (await send(hand, true));
+    if (auto.length) onFinish(auto.map((r) => r.a), listed);
   });
   const approve = () => run(async () => {
     await flush();
@@ -805,13 +823,14 @@ function SendBar({ pack, project, route, posts, pending, problems, slots, setSlo
     await window.nami.call("postEdit", { projectId: project.id, reviewId: scheduled!.id, when: moved?.toISOString() ?? null });
     onLeave();
   });
-  const byHandButton = <button className="post-button" disabled={busy || sending || !pack.videoExportId || !hand.length} onClick={() => void send(hand, true)}>Post by hand</button>;
-  // Nothing goes through a service: no time menu, just Post by hand and Connect to schedule.
-  if (!held && box.kind === "connect" && !anyService) return (
+  const timed = !!mine || slot;
+  const stuck = busy || sending || !pack.videoExportId;
+  // Nothing is connected: no time picker, just Post by hand and Connect accounts.
+  if (!held && !connected) return (
     <div className="post-sendbar">
       <div className="post-send-box">
-        {byHandButton}
-        <button className="post-button home-primary post-go" onClick={() => connect()}><Plug />Connect to schedule</button>
+        <button className="post-button" disabled={stuck || !hand.length} onClick={() => void go()}>Post by hand</button>
+        <button className="post-button home-primary post-go" onClick={() => connect()}><Plug />Connect accounts</button>
       </div>
     </div>
   );
@@ -820,29 +839,29 @@ function SendBar({ pack, project, route, posts, pending, problems, slots, setSlo
       <div className="post-send-box">
       {waiting && <button className="post-button" disabled={sending} onClick={() => void skip()}>Skip</button>}
       {scheduled && <button className="post-button" disabled={sending} onClick={onUnschedule}>Unschedule</button>}
-      {!held && hand.length > 0 && byHandButton}
-      <div className="post-menu-wrap" ref={whenMenu.anchor}>
-        <button className={`post-select ${late ? "warn" : ""}`} aria-haspopup="menu" aria-expanded={whenMenu.open} disabled={sending}
-          onClick={() => { if (scheduled) { whenMenu.close(); sched.setOpen(!sched.open); } else { sched.close(); whenMenu.toggle(); } }}>
-          {when ? whenText(when.toISOString()) : slot ? "Next free slot" : "Now"}<Chev />
-        </button>
-        <Pop m={whenMenu} up right>
-          <button role="menuitemradio" aria-checked={!when && !slot} onClick={() => { whenMenu.close(); setWhen(null); }}><span className="post-check">{!when && !slot && <Check />}</span>Now</button>
-          {waiting?.slot ? (
-            <button role="menuitemradio" aria-checked onClick={whenMenu.close}><span className="post-check"><Check /></span>Next free slot</button>
-          ) : !held && slotsOk && (noSlots ? (
-            <button role="menuitem" onClick={() => { whenMenu.close(); void window.nami.call("pageOpenLink", { url: SLOTS_URL }).catch(() => {}); }}><span className="post-check" />Set up slots</button>
-          ) : (
-            <button role="menuitemradio" aria-checked={slot} disabled={slots === null} onClick={() => { whenMenu.close(); setMine(null); setSlotOn(true); if (slots === undefined) readSlots(); }}>
-              <span className="post-check">{slot && <Check />}</span>Next free slot<span className="post-menu-side">{slots === null ? "…" : soonest ? whenText(soonest) : ""}</span>
-            </button>
-          ))}
-          <button role="menuitemradio" aria-checked={!!when} onClick={() => { whenMenu.close(); sched.setOpen(true); }}><span className="post-check">{when && <Check />}</span>Pick a time…</button>
-        </Pop>
-        <Pop m={sched} up right role="dialog" label="Schedule" className="post-pop">
-          <SchedulePopover start={when && !late ? when : defaultPostTime()} onSet={setWhen} onClose={sched.close} leadMs={leadMs} />
-        </Pop>
-      </div>
+      {!handOnly && (
+        <div className="post-menu-wrap" ref={whenMenu.anchor}>
+          <button className={`post-select post-when-select ${late ? "warn" : ""}`} aria-haspopup="menu" aria-expanded={whenMenu.open} disabled={sending}
+            onClick={() => { if (scheduled) { whenMenu.close(); sched.setOpen(!sched.open); } else { sched.close(); whenMenu.toggle(); } }}>
+            <span className="post-when-pic">{when ? PIC.clock : slot ? PIC.cal : PIC.send}</span>{when ? whenText(when.toISOString()) : slot ? "Next free slot" : "Now"}<Chev />
+          </button>
+          <Pop m={whenMenu} up right label="When">
+            <Opt pic={PIC.send} on={!when && !slot} onClick={() => { whenMenu.close(); setWhen(null); }}>Now</Opt>
+            {waiting?.slot ? (
+              <Opt pic={PIC.cal} on onClick={whenMenu.close}>Next free slot</Opt>
+            ) : !held && slotsOk && (noSlots ? (
+              <Opt pic={PIC.cal} onClick={() => { whenMenu.close(); void window.nami.call("pageOpenLink", { url: SLOTS_URL }).catch(() => {}); }}>Set up slots</Opt>
+            ) : (
+              <Opt pic={PIC.cal} on={slot} disabled={slots === null} {...(slots === null ? { sub: "…" } : soonest ? { sub: whenText(soonest) } : {})}
+                onClick={() => { whenMenu.close(); setMine(null); setSlotOn(true); if (slots === undefined) readSlots(); }}>Next free slot</Opt>
+            ))}
+            <Opt pic={PIC.clock} on={!!when} onClick={() => { whenMenu.close(); sched.setOpen(true); }}>Pick a time…</Opt>
+          </Pop>
+          <Pop m={sched} up right role="dialog" label="Schedule" className="post-pop">
+            <SchedulePopover start={when && !late ? when : defaultPostTime()} onSet={setWhen} onClose={sched.close} leadMs={leadMs} />
+          </Pop>
+        </div>
+      )}
       {scheduled && <button className="post-button" disabled={sending} onClick={onLeave}>Cancel</button>}
       {scheduled ? (
         <button className="post-button home-primary post-go" disabled={busy || sending || late} onClick={() => void save()}>
@@ -853,8 +872,8 @@ function SendBar({ pack, project, route, posts, pending, problems, slots, setSlo
           {sending ? "Approving…" : "Approve"}
         </button>
       ) : (
-        <button className="post-button home-primary post-go" disabled={busy || sending || !auto.length || late || (slot && (!slots || noSlots))} onClick={() => void send(auto, false)}>
-          {sending ? (mine || slot ? "Scheduling…" : "Posting…") : again ? (mine || slot ? "Schedule again" : "Post again") : !auto.length ? "Post" : mine || slot ? `Schedule for ${to}` : `Post to ${to}`}
+        <button className="post-button home-primary post-go" disabled={stuck || !(auto.length || hand.length) || (auto.length > 0 && (late || (slot && (!slots || noSlots))))} onClick={() => void go()}>
+          {sending ? (!auto.length ? "Posting…" : timed ? "Scheduling…" : "Posting…") : goLabel({ auto: auto.length, hand: hand.length, timed, again })}
         </button>
       )}
       </div>
@@ -866,7 +885,7 @@ function SendBar({ pack, project, route, posts, pending, problems, slots, setSlo
 
 export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewURL, onExport, onMarkFinal }: {
   doc: PackDoc;
-  project: { id: string; name?: string; canvas: { width: number; height: number }; clips: unknown[] };
+  project: { id: string; name?: string; revision?: number; canvas: { width: number; height: number }; clips: unknown[] };
   delivery: DeliveryManifest;
   madeFor: PageApp[];
   busy: boolean;
@@ -886,7 +905,7 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
   const video = chosen?.record;
   const shape = video ? { width: video.width, height: video.height } : project.canvas;
   const channels = useChannels();
-  // No pack yet: the normal layout with empty fields (one Title A, the apps switched on in Settings → Posting).
+  // No pack yet: the normal layout with empty fields (one Title A, the apps switched on in Settings → Integrations).
   // It becomes the pack on the first edit, or on Post.
   const firstRows = startRows(channels, madeFor);
   const blank = useMemo(() => startPack(chosen?.record.id ?? null, firstRows),
@@ -894,7 +913,7 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
   const pack = !saved ? null : empty ? blank : saved;
   const route = useMemo(() => rowChannels(pack?.apps ?? [], channels), [pack?.apps, channels]);
   // The pre-send check, once per row: the row shows it, and Post leaves that row behind.
-  const problems = new Map((pack?.apps ?? []).map((a) => { const ch = route.get(rowOf(a)); return [rowOf(a), ch?.keyDead || ch?.gone ? "Reconnect Blotato" : rowProblem(pack!, a, routeOf(ch), placed(ch))]; }));
+  const problems = new Map((pack?.apps ?? []).map((a) => { const ch = route.get(rowOf(a)); return [rowOf(a), ch?.keyDead || ch?.gone ? "Needs reconnect" : rowProblem(pack!, a, routeOf(ch), placed(ch))]; }));
   // Next free slot: each Blotato row's next slot time, read when the time menu opens.
   const [slots, setSlots] = useState<Map<string, string | null> | null | undefined>(undefined);
   const [slotOn, setSlotOn] = useState(false);
@@ -918,7 +937,28 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
     if (pack && a) openHandList({ projectId: project.id, pack, row: a, route: routeOf(route.get(row)), vertical: shape.height > shape.width, onError: doc.setError });
   };
   // After a send through a service: Finish on <app>, for the first row that still has something by hand.
-  const finish = (rows: PackApp[]) => { const a = pack && rows.find((x) => handItems(routeOf(route.get(rowOf(x))), pack, x).length > 0); if (a) openList(rowOf(a))(); };
+  const finishNow = (rows: PackApp[]) => { const a = pack && rows.find((x) => handItems(routeOf(route.get(rowOf(x))), pack, x).length > 0); if (a) openList(rowOf(a))(); };
+  // The same press also opened the by-hand list: Finish waits until that one is closed.
+  const [finishAfter, setFinishAfter] = useState<PackApp[] | null>(null);
+  const finish = (rows: PackApp[], after: boolean) => (after ? setFinishAfter(rows) : finishNow(rows));
+  // Small window: the video is a small picture beside Video and Cover, as tall as the two (see post-tab.css).
+  const left = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = left.current;
+    if (!el) return;
+    const measure = () => {
+      const secs = [...el.querySelectorAll<HTMLElement>(":scope > .post-sec")];
+      const beside = getComputedStyle(el).display === "grid" && secs.length > 0;
+      const h = beside ? secs.reduce((n, x) => n + x.offsetHeight, 0) + parseFloat(getComputedStyle(el).rowGap || "0") * (secs.length - 1) : null;
+      setFit((was) => (h === null || was === null ? h : Math.abs(was - h) < 1 ? was : h));
+    };
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    for (const x of el.querySelectorAll(":scope > .post-sec")) watch.observe(x);
+    measure();
+    return () => watch.disconnect();
+  }, [!!saved, saved?.covers.length]);
   const pending = pendingApps(publishing.reviews, project.id, pack?.videoExportId ?? null, publishing.posts);
   // An agent's post for this video waiting for approval puts the send bar in waiting mode: the one that goes first,
   // the others one click away in ⋯. Edit on a scheduled post (Posts) puts it in scheduled mode instead.
@@ -1025,9 +1065,10 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
     <section className="post-tab">
       <PageNotices doc={doc} />
       <div className="post-grid">
-        <div className="post-left">
-          <Stage src={video ? previewURL(video) : null} width={shape.width} height={shape.height} />
-          <ExportRow choices={choices} chosen={chosen} busy={busy} canExport={project.clips.length > 0}
+        <div className="post-left" ref={left}>
+          <Stage src={video ? previewURL(video) : null} width={shape.width} height={shape.height} fit={fit} />
+          <ExportRow choices={choices} chosen={chosen} busy={busy} previewURL={previewURL}
+            canExport={project.clips.length > 0 && !choices.some((c) => c.video && c.record.revision === project.revision)}
             onPick={(id) => (scheduled && id !== saved?.videoExportId ? setRedo({ apps: scheduled.apps, video: id }) : empty ? setLooking(id) : doc.edit([{ op: "video", exportId: id }]))}
             onExport={onExport} onMarkFinal={onMarkFinal} onDelete={deleteExport} act={act} />
           {pack && (
@@ -1048,7 +1089,7 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
           )}
         </div>
         {pack && (
-          <SendBar pack={pack} project={project} route={route} posts={publishing.posts} pending={pending} busy={busy} held={held} recoveryTime={recoveryTime}
+          <SendBar pack={pack} project={project} route={route} connected={channels.length > 0} posts={publishing.posts} pending={pending} busy={busy} held={held} recoveryTime={recoveryTime}
             problems={problems} slots={slots} setSlots={setSlots} slotOn={slotOn} setSlotOn={setSlotOn}
             onUnschedule={() => setUnscheduling(true)} onLeave={() => setSchedId(null)}
             ensure={ensure} flush={doc.flush} onShow={setShowing} onFinish={finish} setError={doc.setError} />
@@ -1062,7 +1103,8 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
         <UnscheduleDialog service={scheduled.service} apps={scheduled.apps} onClose={() => setUnscheduling(false)}
           onConfirm={() => act(async () => { await window.nami.call("postCancel", { projectId: project.id, reviewId: scheduled.id }); setUnscheduling(false); setSchedId(null); })} />
       )}
-      {shown && <PostResultDialog review={shown} posts={publishing.posts} vertical={vertical} setError={doc.setError} onClose={() => setShowing(null)} />}
+      {shown && <PostResultDialog review={shown} posts={publishing.posts} vertical={vertical} setError={doc.setError}
+        onClose={() => { setShowing(null); if (finishAfter) { finishNow(finishAfter); setFinishAfter(null); } }} />}
     </section>
   );
 }

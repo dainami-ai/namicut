@@ -103,7 +103,7 @@ export function plainError(kind: ProviderKind, app: PageApp | null, raw: string,
   if (code === "account_reauth_required" || code === "account_permission_denied" || !upload && /invalid_grant|reconnect|re-?auth|expired|revoked|unauthori[sz]ed|not authorized|access token|session has expired/i.test(raw))
     return `${who}'s connection in ${p} has expired or was removed. Reconnect it in ${RECONNECT[kind]}, then press Retry.`;
   if (/account \S+ not found/i.test(raw))
-    return `${p} doesn't know that ${who} account any more (its id changes when it's reconnected). Pick it again in Settings → Posting → ${p}.`;
+    return `${p} doesn't know that ${who} account any more (its id changes when it's reconnected). Pick it again in Settings → Integrations → ${p}.`;
   if (code === "monthly_limit_reached" || /monthly limit/i.test(raw)) return `${p} says you've used this month's uploads. Nothing was posted to ${who}.`;
   if (code === "daily_cap_reached" || code === "instagram_publishing_limit_reached" || /daily limit/i.test(raw)) return `${p} says ${who} hit its daily posting limit. Try again tomorrow or schedule it.`;
   return `${p}: ${raw || "it failed but gave no reason"}`;
@@ -111,7 +111,7 @@ export function plainError(kind: ProviderKind, app: PageApp | null, raw: string,
 export function httpError(kind: ProviderKind, status: number, body: any, text: string): string {
   const p = PROVIDER_NAME[kind];
   const msg = said(body, text);
-  if (status === 401) return `${p} refused the key. Paste a working one in Connect Blotato.`;
+  if (status === 401) return `${p} refused the key. Paste a working one in Connect accounts.`;
   if (status === 403) return `${p} said no (403)${msg ? `: ${msg}` : ""}. API access needs a paid ${p} plan.`;
   if (status === 429) return msg && /limit/i.test(msg) && !/rate/i.test(msg) ? plainError(kind, null, msg, body?.error_code) : `${p} says too many requests. Try again in a minute.`;
   if (status >= 500) return /not found/i.test(msg) ? plainError(kind, null, msg) : `${p} had an error (${status})${msg ? `: ${msg}` : ""}.`;
@@ -164,7 +164,7 @@ export const postsComment = (_kind: ProviderKind, app: PageApp) => sends("blotat
 /** Checks each app has what its provider requires. Returns the reason an app can't be sent, or null. */
 export function missing(s: ProviderSender, p: PayloadPost): string | null {
   const t = targetFor(s, p);
-  const where = `Settings → Posting → ${s.name}`;
+  const where = `Settings → Integrations → ${s.name}`;
   if (!t) return p.account && s.targets[p.app]?.length ? `That ${APP_NAMES[p.app]} account isn't ticked in ${s.name} any more. Tick it in ${where}.` : `${APP_NAMES[p.app]} isn't set up in ${s.name}. Add it in ${where}.`;
   if (NEEDS_PAGE[p.app]?.required && !t.page) return `${APP_NAMES[p.app]} needs a ${NEEDS_PAGE[p.app]!.what}. Pick one in ${where}.`;
   if (p.app === "youtube" && !p.title?.trim()) return "YouTube needs a title.";
@@ -250,7 +250,7 @@ const contentType = (file: string) => (/\.png$/i.test(file) ? "image/png" : /\.j
  * Returns one result per app: scheduled, sending (NamiCut keeps asking), live, failed (nothing posted) or unknown (it may have posted).
  */
 export async function deliverProvider(s: ProviderSender, key: string, payload: ReviewPayload, files: Files, opts: Opts = {}): Promise<ProviderSend> {
-  if (!key) throw new Error(`${s.name} has no key. Add it in Settings → Posting.`);
+  if (!key) throw new Error(`${s.name} has no key. Add it in Settings → Integrations.`);
   if (!files.video) throw new Error("The video file is missing");
   const base = opts.base ?? providerBase(s.kind);
   const started = Date.now();

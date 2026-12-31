@@ -63,7 +63,7 @@ import "./post-fields.test";
 import "./post-send.test";
 import "./hand-list.test";
 import "./publish-agent.test";
-import "./blotato-connect.test";
+import "./connect-accounts.test";
 import "./post-reconnect.test";
 import "./lane-order.test";
 import "./shortcuts.test";

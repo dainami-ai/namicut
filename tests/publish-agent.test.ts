@@ -81,5 +81,5 @@ test("send times: now, the next free slot, or an ISO time; nothing connected say
   assert.equal(connected(sender("blotato", false)), false);
   assert.equal(connected(sender("blotato", true)), true);
   assert.equal(connected(sender("webhook", false)), true);
-  assert.match(NOT_CONNECTED, /Ask the user to connect Blotato in NamiCut/);
+  assert.match(NOT_CONNECTED, /Ask the user to connect an account in NamiCut/);
 });

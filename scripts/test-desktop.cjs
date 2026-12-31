@@ -476,11 +476,11 @@ async function checkPermissions(call, project, evaluate) {
     console.log("Browser import, actions, scoped focus, stale refusal, role changes and cross-client retry verified");
 
     // Posting through an agent: every field of a row, one set by its key and read back. With nothing connected a
-    // NamiCut send gets the plain connect answer and NamiCut opens Connect Blotato.
+    // NamiCut send gets the plain connect answer and NamiCut opens Connect accounts.
     await run(manual, "editor_open", { id: demo.id });
     const unpacked = await run(manual, "editor_publish_read");
     assert.equal(unpacked.canPost, false);
-    assert.match(unpacked.connect, /Ask the user to connect Blotato in NamiCut/);
+    assert.match(unpacked.connect, /Ask the user to connect an account in NamiCut/);
     await run(manual, "editor_publish_write", { version: unpacked.version, ops: [{ op: "title.set", text: "Agent title" },
       { op: "app.set", app: "youtube", text: "Agent description", set: { notify: false, privacy: "Unlisted" } }] });
     const wrongKey = await manual.callTool({ name: "editor_publish_write", arguments: { version: unpacked.version + 1, ops: [{ op: "app.set", app: "youtube", set: { playlist: "x" } }] } });
@@ -496,12 +496,12 @@ async function checkPermissions(call, project, evaluate) {
     assert.ok(!/hasKey|apiKey|secret/i.test(JSON.stringify(packed)));
     const noConnection = await manual.callTool({ name: "editor_publish_send", arguments: { sender: "Blotato", when: "next" } });
     assert.ok(noConnection.isError);
-    assert.match(noConnection.content[0].text, /Nothing is connected.*Ask the user to connect Blotato in NamiCut/);
+    assert.match(noConnection.content[0].text, /Nothing is connected.*Ask the user to connect an account in NamiCut/);
     let popUp = false;
     for (let i = 0; i < 50 && !popUp; i++) popUp = await evaluate("!!document.querySelector('.bc-dialog')") || (await new Promise(r => setTimeout(r, 100)), false);
-    assert.ok(popUp, "Connect Blotato opens when an agent asks to post with nothing connected");
+    assert.ok(popUp, "Connect accounts opens when an agent asks to post with nothing connected");
     await evaluate("document.querySelector('.bc-dialog .bc-x').click()");
-    console.log("Agent posting: fields read, set by key and read back; nothing connected answered plainly with Connect Blotato open");
+    console.log("Agent posting: fields read, set by key and read back; nothing connected answered plainly with Connect accounts open");
 
     const film = (await run(manual, "editor_create", { name: "Production" })).project;
     await permit(manualSlot, [film.id], { folder: sourceDir });

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server.edge";
-import { Accounts, Steps, placesOf, rowsOf, targetsOf, type FoundAccount } from "../apps/desktop/renderer/blotato-connect";
+import { Accounts, Steps, placesOf, rowsOf, targetsOf, type FoundAccount } from "../apps/desktop/renderer/connect-accounts";
 
 const found: FoundAccount[] = [
   { app: "x", id: "9", label: "Calvin (@calvinhia_ai)", handle: "@calvinhia_ai" },
@@ -12,10 +12,10 @@ const found: FoundAccount[] = [
   { app: "pinterest", id: "6", label: "calvinhia", pages: [] },
 ];
 
-test("Connect Blotato: four steps, the only two notes, and Check key waits for a key", () => {
+test("Connect accounts, Blotato: four steps, the only two notes, and Check key waits for a key", () => {
   const html = renderToStaticMarkup(React.createElement(Steps, { value: "", busy: false, hasKey: false, onChange: () => {}, onCheck: () => {} }));
   for (const t of ["Get Blotato", "Link your channels", "Copy your API key", "Paste your API key", "Check key", "Sign up"]) assert.ok(html.includes(t), t);
-  assert.ok(html.includes("Keeps NamiCut free: we earn a commission, you pay the same."));
+  assert.ok(html.includes("Affiliate link: we earn a commission, you pay the same."));
   assert.ok(html.includes("Needs a paid Blotato plan."));
   assert.equal((html.match(/<small>/g) ?? []).length, 2, "no other explanation lines");
   assert.equal((html.match(/home-primary/g) ?? []).length, 1, "one coral button");
@@ -25,7 +25,7 @@ test("Connect Blotato: four steps, the only two notes, and Check key waits for a
   assert.match(typed, /<button class="post-button">Check key<\/button>/);
 });
 
-test("Connect Blotato: one row per account in app order; places where the app needs one", () => {
+test("Connect accounts, Blotato: one row per account in app order; places where the app needs one", () => {
   const rows = rowsOf(found, undefined);
   assert.deepEqual(rows.map((r) => r.app), ["youtube", "facebook", "linkedin", "x", "pinterest"]);
   assert.deepEqual(placesOf(found[2]).map((p) => p.label), ["You", "Dainami AI"], "LinkedIn: you or a page");
@@ -38,7 +38,7 @@ test("Connect Blotato: one row per account in app order; places where the app ne
   assert.ok(html.includes("@calvinhia_ai") && html.includes("Dainami AI") && html.includes("No boards"));
 });
 
-test("Connect Blotato: saved accounts keep their switch and place; Save stores what is on", () => {
+test("Connect accounts, Blotato: saved accounts keep their switch and place; Save stores what is on", () => {
   const saved = { facebook: [{ account: "5", label: "Calvin Hia", page: "f2", pageLabel: "Other" }], youtube: [{ account: "1", label: "Calvin Hia AI" }] };
   let rows = rowsOf(found, saved);
   assert.deepEqual(rows.filter((r) => r.on).map((r) => `${r.app}:${r.place}`), ["youtube:", "facebook:f2"]);
@@ -54,7 +54,18 @@ test("Connect Blotato: saved accounts keep their switch and place; Save stores w
   assert.equal(again.find((r) => r.app === "tiktok")!.on, true, "a newly linked account starts on");
 });
 
-test("Connect Blotato: Discord gets a channel menu, Google Business a location menu; none of them can be on without one", () => {
+test("Connect accounts, Blotato: a saved account the list no longer has stays as a row that needs reconnecting", () => {
+  const saved = { youtube: [{ account: "1", label: "One" }], facebook: [{ account: "99", label: "Old", page: "f9", pageLabel: "Old page" }] };
+  assert.equal(rowsOf(found, saved).some((r) => r.account.id === "99"), false, "a freshly typed key lists only what it has");
+  const rows = rowsOf(found, saved, [], true);
+  const lost = rows.find((r) => r.account.id === "99")!;
+  assert.ok(lost.account.expired && lost.on && lost.account.label === "Old page");
+  assert.deepEqual(targetsOf(rows).facebook, saved.facebook, "saved again as it was");
+  const html = renderToStaticMarkup(React.createElement(Accounts, { rows: [lost], onSwitch: () => {}, onPlace: () => {} }));
+  assert.ok(html.includes("Needs reconnect") && html.includes("Reconnect") && !html.includes('role="switch"'));
+});
+
+test("Connect accounts, Blotato: Discord gets a channel menu, Google Business a location menu; none of them can be on without one", () => {
   const more: FoundAccount[] = [
     { app: "googlebusiness", id: "11", label: "Dainami Cafe", pages: [{ id: "accounts/1/locations/2", label: "Dainami Cafe" }] },
     { app: "discord", id: "9", label: "Dainami server", pages: [{ id: "d1", label: "#launches" }] },

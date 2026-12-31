@@ -5,7 +5,7 @@
 import { PAGE_APPS, type PageApp } from "./page";
 import type { DeliveryManifest, ExportRecord } from "./delivery";
 
-/** A saved sender as Settings → Posting sees it: a connection with the apps it can post to, and each app's ticked accounts. */
+/** A saved sender as Settings → Integrations sees it: a connection with the apps it can post to, and each app's ticked accounts. */
 export type ConnectionInfo = { id: string; kind: string; name: string; apps: PageApp[]; keyDead?: boolean; targets?: Partial<Record<PageApp, { id: string; label: string; gone?: boolean }[]>> };
 /**
  * One account on one app through one connection. `account` is the connection's id for it (none for a webhook or your

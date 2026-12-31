@@ -2,7 +2,9 @@
  * App and service logos. App marks: Simple Icons (CC0), Remix Icon (LinkedIn, Apache-2.0) and BoxIcons (Telegram's plane, MIT), white on each brand's colour.
  * Blotato: its own site icon, 64 px, shown where you connect to it.
  */
+import React from "react";
 import type { PageApp } from "../../../packages/project-core/page";
+import { SettingsIcon } from "./settings-icons";
 
 const PATH: Record<PageApp, string> = {
   youtube: "M23.498 6.186a3.02 3.02 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.02 3.02 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.02 3.02 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.02 3.02 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814M9.545 15.568V8.432L15.818 12z",
@@ -37,3 +39,19 @@ const SERVICE: Record<"blotato", string> = {
 };
 /** Blotato's own icon. */
 export const ServiceLogo = ({ kind }: { kind: "blotato" }) => <img className="pub-logo" src={SERVICE[kind]} alt="" aria-hidden="true" draggable={false} />;
+/** A posting service's picture: its own logo, or the bolt (Webhook) and code (Your own API) icons. */
+export const ServicePic = ({ kind, size = 14 }: { kind: string; size?: number }) =>
+  kind === "blotato" ? <ServiceLogo kind="blotato" /> : <SettingsIcon name={kind === "webhook" ? "bolt" : "tools"} size={size} strokeWidth={1.8} />;
+/** A logo with its state as a small badge on its corner: a green check (it works) or a coral "!" (it needs reconnecting). */
+export function LogoState({ bad = false, children }: { bad?: boolean; children: React.ReactNode }) {
+  return (
+    <span className="logo-state">
+      {children}
+      <i className={bad ? "bad" : ""} aria-hidden="true">
+        <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round">
+          <path d={bad ? "M12 6v7M12 18h.01" : "M5 12.5l4.5 4.5L19 7.5"} />
+        </svg>
+      </i>
+    </span>
+  );
+}

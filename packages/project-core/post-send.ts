@@ -25,7 +25,7 @@ export function rowProblem(pack: Pick<Pack, "videoExportId" | "titles">, row: Pa
   return null;
 }
 
-/** The send box. `connect`: no row goes through a service, so it offers Post by hand and Connect to schedule. */
+/** The send box. `connect`: no row goes through a service, so there is nothing to time: it only posts by hand. */
 export type SendBox = { kind: "connect"; hand: number } | { kind: "auto"; go: number; held: number; hand: number };
 /** rows: the switched-on rows still to send, each with its route and whether a problem holds it back. */
 export function sendBox(rows: { route: Route; problem: string | null }[]): SendBox {
@@ -34,4 +34,13 @@ export function sendBox(rows: { route: Route; problem: string | null }[]): SendB
   if (!auto.length) return { kind: "connect", hand };
   const go = auto.filter((r) => !r.problem).length;
   return { kind: "auto", go, held: auto.length - go, hand };
+}
+
+/**
+ * What the one Post button says. One press sends the rows that go through an account (`auto`), then opens the by-hand
+ * list for the rest (`hand`). `timed`: a time or the next free slot is picked. `again`: every row already went out.
+ */
+export function goLabel(o: { auto: number; hand: number; timed: boolean; again: boolean }): string {
+  if (!o.auto) return o.hand ? "Post by hand" : "Post";
+  return `${o.timed ? "Schedule" : "Post"}${o.again ? " again" : ""}`;
 }
