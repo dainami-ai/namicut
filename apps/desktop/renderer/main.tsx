@@ -49,7 +49,7 @@ import {
   canvasFade,
 } from "../../../packages/project-core/layouts";
 import { layoutStateAt, snapBubble, glideStarts, bubbleSpots, kindLabel, isPortrait } from "../../../packages/project-core/layout-kinds";
-import { SettingsDialog, UsageNotice, UpdateDot, type SettingsTab } from "./settings-ui";
+import { SettingsDialog, UpdateDot, type SettingsTab } from "./settings-ui";
 import { LibraryBrowser, type LibraryOpen } from "./library-browser";
 import { StyleChip, StyleNext, undoStyle } from "./library-use";
 import { Toast, toast } from "./toast";
@@ -2185,8 +2185,6 @@ function App() {
         onUsed={libraryUsed} onClose={()=>setShowLibrary(null)} onState={accept} />}</LiveTime>}
       {!home && p && styleNext === p.id && !showLibrary && !settingsTab && !record && !state.capturing &&
         <StyleNext key={"next-" + p.id} project={p} agentOn={state.mcpEnabled} busy={busy} send={send} onRecord={() => openRecord()} onConnect={() => openSettings("agents")} done={() => setStyleNext("")} />}
-      {loaded && state.workspace && home && !settingsTab && !showLibrary && !sharing && !record && !state.capturing &&
-        <UsageNotice />}
       <Toast />
       {loaded && !state.workspace && <WorkspaceStep send={send} />}
       {settingsTab && (

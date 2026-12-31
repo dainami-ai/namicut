@@ -6446,9 +6446,6 @@ app.whenReady().then(async () => {
       event.senderFrame !== win.webContents.mainFrame
     )
       throw new Error("Invalid sender");
-    if (method === "usageNotice") {
-      return args?.shown === true ? usage.noticeShown() : usage.needsNotice;
-    }
     if (method === "usageReporting") {
       if (args?.enabled === undefined) return usage.enabled;
       if (typeof args.enabled !== "boolean") throw new Error("Invalid analytics preference");
@@ -6511,7 +6508,7 @@ app.whenReady().then(async () => {
   } catch {}
   await win.loadFile(path.join(__dirname, "index.html"));
   const activity = () => { void usage.active(); };
-  activity();
+  void usage.start();
   win.on("focus", () => { if (usage.enabled) activity(); });
   win.webContents.on("before-input-event", (_, input) => { if (input.type === "keyDown") activity(); });
   win.webContents.on("before-mouse-event", (_, mouse) => { if (mouse.type === "mouseDown") activity(); });
