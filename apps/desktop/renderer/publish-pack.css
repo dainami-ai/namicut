@@ -58,6 +58,10 @@
 .pack-pic.x { background: #000; border: 1px solid #444; }
 .pack-pic.th { background: #1c1c1c; border: 1px solid #444; }
 .pack-pic.pi { background: #e60023; }
+.pack-pic.bs { background: #0a7aff; }
+.pack-pic.tg { background: #26a5e4; }
+.pack-pic.dc { background: #5865f2; }
+.pack-pic.gb { background: #4285f4; }
 
 button.pack-switch {
   width: 30px;
@@ -146,149 +150,6 @@ button.pack-switch.on::after {
 .pack-badge.warn { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 33%, transparent); background: color-mix(in srgb, var(--warning) 7%, transparent); }
 .pack-badge.bad { color: color-mix(in oklab, var(--accent) 80%, var(--white)); border-color: color-mix(in srgb, color-mix(in oklab, var(--accent) 80%, var(--white)) 33%, transparent); background: color-mix(in srgb, color-mix(in oklab, var(--accent) 80%, var(--white)) 7%, transparent); }
 
-/* After Post (by hand, or each app's result): same build as the Export dialog */
-.pack-review-backdrop {
-  z-index: 60;
-}
-.pack-review {
-  width: min(660px, calc(100vw - 48px));
-  max-height: calc(100vh - 48px);
-  display: flex;
-  flex-direction: column;
-  background: var(--gray-5);
-  border: 1px solid var(--white-a12);
-  border-radius: 14px;
-  box-shadow: 0 24px 80px var(--black-a53);
-  overflow: hidden;
-}
-.pack-review header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-  padding: 20px 22px 16px;
-  border-bottom: 1px solid var(--white-a5);
-}
-.pack-review header h2 {
-  margin: 0 0 5px;
-  font-size: 15px;
-  font-weight: 600;
-}
-.pack-review header p {
-  margin: 0;
-  color: var(--gray-20);
-  font-size: 11px;
-}
-button.pack-review-x {
-  width: 26px;
-  height: 26px;
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--gray-21);
-  font-size: 18px;
-}
-button.pack-review-x:hover {
-  color: var(--white);
-}
-.pack-review-body {
-  overflow: auto;
-  padding: 6px 22px 14px;
-}
-.pack-review-row {
-  display: grid;
-  grid-template-columns: 22px 130px minmax(0, 1fr) auto;
-  gap: 12px;
-  align-items: start;
-  padding: 13px 0;
-  border-bottom: 1px solid var(--white-a4);
-}
-.pack-review-row > .pack-pic {
-  margin-top: 1px;
-}
-.pack-review-row.off .pack-review-app b,
-.pack-review-row.off .pack-review-text {
-  color: var(--gray-18);
-}
-.pack-review-app,
-.pack-review-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.pack-review-app b,
-.pack-review-text b {
-  font-weight: 550;
-  font-size: 12px;
-}
-.pack-review-app small,
-.pack-review-text small {
-  color: var(--gray-20);
-  font-size: 10.5px;
-}
-.pack-review-text span {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--gray-26);
-  white-space: pre-line;
-}
-.pack-review-text small {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.pack-review-side {
-  display: flex;
-  justify-content: flex-end;
-}
-.pack-review-copy {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-}
-button.pack-mark {
-  min-height: 0;
-  height: 26px;
-  padding: 0 10px;
-  font-size: 11px;
-}
-.pack-review-note {
-  margin: 14px 0 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--white-a8);
-  background: var(--white-a2);
-  color: var(--gray-24);
-  font-size: 11.5px;
-  line-height: 1.55;
-}
-.pack-review-note.warn {
-  border-color: color-mix(in srgb, var(--warning) 33%, transparent);
-  background: color-mix(in srgb, var(--warning) 7%, transparent);
-  color: color-mix(in oklab, var(--warning) 80%, var(--gray-28));
-}
-.pack-review footer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 14px 22px;
-  border-top: 1px solid var(--white-a5);
-}
-.pack-review footer .home-muted {
-  margin-right: auto;
-  font-size: 11.5px;
-}
-.pack-review footer b {
-  color: var(--gray-27);
-  font-weight: 600;
-}
 /* Projects home: Scheduled/Posted badges and the apps a video went to */
 .home-pub-apps {
   display: flex;
@@ -312,26 +173,7 @@ button.pack-mark {
   background: #3ca96a;
   border: 1.5px solid #262626;
 }
-@media (max-width: 1200px) {
-  .pack-review-row {
-    grid-template-columns: 22px minmax(0, 1fr) auto;
-  }
-  .pack-review-text {
-    grid-column: 2 / 4;
-  }
-}
 /* polish */
-.pack-review header p {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 4px;
-  min-width: 0;
-}
-.pack-review-copy {
-  flex-direction: row;
-  align-items: center;
-  gap: 6px;
-}
 
 .home-pub-apps {
   margin: 2px 0 6px;
@@ -347,7 +189,3 @@ button.pack-inline-link {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-.pack-review-text small.pack-review-why {
-  color: color-mix(in oklab, var(--accent) 80%, var(--white));
-}
-.pack-review-text small em.pack-review-yours { font-style: normal; color: #f7b842; }

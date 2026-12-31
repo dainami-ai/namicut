@@ -16,15 +16,11 @@ import { channelList } from "../packages/project-core/posting";
 const user = { by: "user" as const };
 const IG1 = "b1:instagram:1001", IG2 = "b1:instagram:1002";
 
-test("a sender saved before accounts reads as a list of one (Upload-Post's profile moves onto it)", () => {
-  const s = cleanSender({ id: "u1", kind: "upload-post", name: "Upload-Post", profile: "sam", apps: ["instagram"], targets: { instagram: { account: "sample.creator", label: "@sample.creator" } } });
-  assert.deepEqual(s.targets, { instagram: [{ account: "sample.creator", label: "@sample.creator", profile: "sam" }] });
-  assert.equal("profile" in s, false);
+test("a sender saved before accounts reads as a list of one", () => {
+  const s = cleanSender({ id: "b9", kind: "blotato", name: "Blotato", apps: ["instagram"], targets: { instagram: { account: "1001", label: "@sample.creator" } } });
+  assert.deepEqual(s.targets, { instagram: [{ account: "1001", label: "@sample.creator" }] });
   const b = cleanSender({ id: "b1", kind: "blotato", name: "Blotato", targets: { instagram: [{ account: "1001", label: "Sample (@sample.creator)" }, { account: "1002", label: "Example Studio (@example.studio)" }, { account: "1001", label: "dupe" }] } });
   assert.equal(b.targets!.instagram!.length, 2, "the same account is ticked once");
-  // Upload-Post: one account per app in each profile; accounts across profiles are fine.
-  const u = cleanSender({ kind: "upload-post", name: "U", targets: { instagram: [{ account: "a", label: "@a", profile: "p1" }, { account: "b", label: "@b", profile: "p1" }, { account: "c", label: "@c", profile: "p2" }] } });
-  assert.deepEqual(u.targets!.instagram!.map((t) => t.account), ["a", "c"]);
   // Channels show the handle; keys name the account.
   const list = channelList([connectionInfo(b)]);
   assert.deepEqual(list.map((c) => [c.key, c.handle, c.on]), [[IG1, "@sample.creator", true], [IG2, "@example.studio", false]]);
@@ -88,7 +84,7 @@ test("locks are per account; an old record (no account) locks the row without on
 
 test("Posts shows one row per press with Instagram ×2", () => {
   const post = (o: Partial<Post>): Post => ({ id: Math.random().toString(36).slice(2), app: "instagram", reviewId: "r1", packVersion: 1, exportId: "e1", senderKind: "blotato", senderName: "Blotato", senderId: "b1", by: "user", status: "scheduled", scheduledAt: "2099-01-01T09:00:00.000Z", batch: "B", createdAt: "2026-12-21T00:00:00.000Z", updatedAt: "2026-12-21T00:00:00.000Z", ...o });
-  const items = postItems([{ id: "P", name: "Video", posts: [post({ account: IG1 }), post({ account: IG2 }), post({ app: "tiktok", reviewId: "r2", senderKind: "upload-post", senderId: "u1" })] }], [], Date.parse("2026-12-21T00:00:00Z"));
+  const items = postItems([{ id: "P", name: "Video", posts: [post({ account: IG1 }), post({ account: IG2 }), post({ app: "tiktok", reviewId: "r2", senderId: "b2" })] }], [], Date.parse("2026-12-21T00:00:00Z"));
   assert.equal(items.length, 1, "one press, one row");
   assert.deepEqual(items[0].apps, ["tiktok", "instagram"]);
   assert.deepEqual(items[0].counts, { instagram: 2 });
@@ -96,7 +92,7 @@ test("Posts shows one row per press with Instagram ×2", () => {
   assert.equal(single[0].counts, undefined, "one account per app: as before");
 });
 
-/* ---------- Sends: Blotato once per account, Upload-Post once per profile ---------- */
+/* ---------- Sends: Blotato once per account ---------- */
 
 async function api(t: any, route: (url: string, method: string, body: any, form: FormData | null) => { status?: number; body?: unknown }) {
   const seen: { url: string; method: string; json: any; form: FormData | null }[] = [];
@@ -119,7 +115,7 @@ async function api(t: any, route: (url: string, method: string, body: any, form:
   return { base, seen, url: () => base };
 }
 
-test("one press to two Instagrams: Blotato gets one post per account with its own caption; Upload-Post one upload per profile", async (t) => {
+test("one press to two Instagrams: Blotato gets one post per account with its own caption", async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nami-acc-send-"));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const video = path.join(dir, "v.mp4");
@@ -130,9 +126,6 @@ test("one press to two Instagrams: Blotato gets one post per account with its ow
     if (url === "/media/uploads") { n++; return { status: 201, body: { presignedUrl: `${m.url()}/put/${n}`, publicUrl: `https://database.blotato.io/${n}.mp4` } }; }
     if (url.startsWith("/put/")) return {};
     if (url === "/posts" && method === "POST") return { status: 201, body: { postSubmissionId: `sub-${json.post.accountId}` } };
-    if (url === "/uploadposts/users/p1") return { body: { profile: { social_accounts: { instagram: { username: "sample.creator" } } } } };
-    if (url === "/uploadposts/users/p2") return { body: { profile: { social_accounts: { instagram: { username: "demovideo" } } } } };
-    if (url === "/upload") return { body: { success: true, request_id: "req" } };
     return { status: 404 };
   });
   const bl: ProviderSender = { kind: "blotato", name: "Blotato", apps: ["instagram"], targets: { instagram: [{ account: "1001", label: "@sample.creator" }, { account: "1002", label: "@example.studio" }] } };
@@ -142,17 +135,6 @@ test("one press to two Instagrams: Blotato gets one post per account with its ow
   assert.deepEqual(posts.map((x) => [x.json.post.accountId, x.json.post.content.text]), [["1001", "For Sample"], ["1002", "For Example Studio"]]);
   assert.equal(m.seen.filter((x) => x.url === "/media/uploads").length, 1, "the video uploads once");
   assert.deepEqual(r.posts.map((p) => [p.account, p.status, p.id]), [[IG1, "sending", "sub-1001"], [IG2, "sending", "sub-1002"]]);
-  // Upload-Post: accounts from two profiles → one upload each, each with its own profile and caption.
-  const up: ProviderSender = { kind: "upload-post", name: "Upload-Post", apps: ["instagram"], targets: { instagram: [{ account: "sample.creator", label: "@sample.creator", profile: "p1" }, { account: "demovideo", label: "@example.video", profile: "p2" }] } };
-  const u = await deliverProvider(up, "k", payload([{ app: "instagram", account: "u1:instagram:p1/sample.creator", text: "One" }, { app: "instagram", account: "u1:instagram:p2/demovideo", text: "Two" }]), { video }, { base: m.base });
-  const uploads = m.seen.filter((x) => x.url === "/upload");
-  assert.deepEqual(uploads.map((x) => [x.form!.get("user"), x.form!.get("instagram_title"), x.form!.get("request_id")]), [["p1", "One", "rev1"], ["p2", "Two", "rev1-p2"]]);
-  assert.deepEqual(u.posts.map((p) => [p.account, p.status]), [["u1:instagram:p1/sample.creator", "sending"], ["u1:instagram:p2/demovideo", "sending"]]);
-  const previousAccount: ProviderSender = { ...up, targets: { instagram: [{ account: "old-account", label: "@old-account", profile: "p1" }] } };
-  const changed = await deliverProvider(previousAccount, "k", payload([{ app: "instagram", text: "Private draft" }]), { video }, { base: m.base });
-  assert.equal(changed.posts[0].status, "failed");
-  assert.match(changed.posts[0].error!, /couldn't be matched/);
-  assert.equal(m.seen.filter((x) => x.url === "/upload").length, uploads.length, "an account mismatch prevents upload");
   // An account that's no longer ticked fails alone; the other still goes.
   const gone = await deliverProvider(bl, "k", payload([{ app: "instagram", account: "b1:instagram:9", text: "x" }, { app: "instagram", account: IG2, text: "y" }]), { video }, { base: m.base });
   assert.match(gone.posts[0].error!, /isn't ticked in Blotato/);

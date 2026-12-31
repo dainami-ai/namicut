@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 /**
- * Dialogs and menus of the Post tab, Posts page and Settings → Posting are drawn on <body>, so nothing on the page
+ * Dialogs and menus of the Post tab, Posts page and Settings → Integrations are drawn on <body>, so nothing on the page
  * (the stuck send bar, a sticky column, a container that traps `position: fixed`) can sit over them or clip them.
  */
 export function Layer({ children }: { children: React.ReactNode }) {
@@ -65,6 +65,8 @@ export function Pop({ m, up = false, right = false, className = "post-menu", rol
       const toRight = right ? a.right - w >= 8 : a.left + w > vw - 8;
       setAt({
         minWidth: a.width,
+        // It grows out of its button (the corner it hangs from), not from its own middle.
+        transformOrigin: `${toRight ? "right" : "left"} ${goUp ? "bottom" : "top"}`,
         ...(goUp ? { top: "auto", bottom: vh - a.top + 6 } : { top: a.bottom + 6, bottom: "auto" }),
         ...(toRight ? { left: "auto", right: vw - a.right } : { left: Math.max(8, a.left), right: "auto" }),
       });
@@ -79,5 +81,23 @@ export function Pop({ m, up = false, right = false, className = "post-menu", rol
     <Layer>
       <div ref={m.pop} className={`${className} layer-pop`} role={role} aria-label={label} style={at}>{children}</div>
     </Layer>
+  );
+}
+
+/**
+ * One line of a picker menu: a picture tile (when it has one), its words, a value under them (when it has one) and the
+ * round pick mark at the right. `on` left out: an action line, no pick mark.
+ */
+export function Opt({ pic, sub, on, role, children, ...rest }: {
+  pic?: React.ReactNode; sub?: React.ReactNode; on?: boolean; role?: "menuitemradio" | "option";
+} & Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, "role">) {
+  const as = role ?? (on === undefined ? "menuitem" : "menuitemradio");
+  const state = on === undefined ? {} : as === "option" ? { "aria-selected": on } : { "aria-checked": on };
+  return (
+    <button role={as} {...state} {...rest}>
+      {pic !== undefined && <span className="post-tile">{pic}</span>}
+      {sub !== undefined ? <span className="post-two"><span>{children}</span><small>{sub}</small></span> : <span>{children}</span>}
+      {on !== undefined && <i className="post-radio" />}
+    </button>
   );
 }

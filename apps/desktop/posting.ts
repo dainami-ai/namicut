@@ -1,5 +1,5 @@
 /**
- * Settings → Posting that aren't a sender: "Ask before posting" and the channel switches.
+ * Settings → Integrations that aren't a sender: "Ask before posting" and the channel switches.
  * Kept in posting.json next to publishing.json, so saved senders and their keys stay exactly as they were.
  */
 import { moveFile } from "../../packages/project-core/files";

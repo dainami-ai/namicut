@@ -19,6 +19,8 @@ export type Review = {
   delivery?: { state: "sending" | "done" | "failed"; status?: number; ms?: number; error?: string };
   /** The send's rows: an app, or app|account (a channel key) for one account of it. */
   apps: string[]; skipped: { app: PageApp; reason: string }[]; when: string | null; again: boolean;
+  /** At each account's next free slot (when is then null). */
+  slot?: true;
   packVersion: number; exportId: string; payload: ReviewPayload; videoPath: string; coverPath: string | null;
   /** waiting → approved, or skipped (nothing posted). stale = it can't go out as it is (its video or apps changed). */
   status: "waiting" | "approved" | "skipped" | "stale"; createdAt: string; approvedAt?: string;
@@ -63,7 +65,11 @@ export class PostQueue {
       const list = JSON.parse(await fs.readFile(this.file(), "utf8"))?.reviews;
       if (Array.isArray(list))
         for (const r of list)
-          if (r && typeof r.id === "string" && typeof r.projectId === "string" && ["waiting", "approved", "skipped", "stale"].includes(r.status)) this.reviews.set(r.id, r);
+          if (r && typeof r.id === "string" && typeof r.projectId === "string" && ["waiting", "approved", "skipped", "stale"].includes(r.status)) {
+            // By hand never has a time any more: a saved one with a date becomes a plain by-hand post.
+            if (r.senderKind === "manual" && r.when) { r.when = null; if (r.payload) r.payload = { ...r.payload, when: null }; }
+            this.reviews.set(r.id, r);
+          }
     } catch (e: any) { if (e.code !== "ENOENT") console.error("post queue", e); }
   }
   waiting() { return [...this.reviews.values()].filter((r) => r.status === "waiting" || r.status === "stale"); }

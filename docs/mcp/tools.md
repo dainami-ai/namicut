@@ -779,7 +779,7 @@ Read the approved project's Page text and tables without attachments.
 
 **Editor** · page
 
-Edit the project's Page with block edits, all-or-nothing. Needs the version from editor_page_read; a stale version is refused ("This page changed"): read again and retry. ops: add {block, after?: blockId | null (null = top, omitted = end)} · update {id, patch} (patch.type turns text-like blocks into another text-like type) · move {id, after} · remove {id} · madeFor {apps: youtube|tiktok|instagram|facebook|linkedin|x|threads|pinterest}. The user sees your blocks marked with your name. Table blocks may carry rowIds (one id per data row, header excluded): keep them when you edit a scene board's rows so its scenes stay linked; rows you add without ids get new ones. Doesn't touch the timeline.
+Edit the project's Page with block edits, all-or-nothing. Needs the version from editor_page_read; a stale version is refused ("This page changed"): read again and retry. ops: add {block, after?: blockId | null (null = top, omitted = end)} · update {id, patch} (patch.type turns text-like blocks into another text-like type) · move {id, after} · remove {id} · madeFor {apps: youtube|tiktok|instagram|facebook|linkedin|x|threads|pinterest|bluesky|telegram|discord|googlebusiness}. The user sees your blocks marked with your name. Table blocks may carry rowIds (one id per data row, header excluded): keep them when you edit a scene board's rows so its scenes stay linked; rows you add without ids get new ones. Doesn't touch the timeline.
 
 ```json
 {

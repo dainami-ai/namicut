@@ -1,19 +1,22 @@
 import React, { useEffect, useState } from "react";
 import type { PageApp } from "../../../packages/project-core/page";
 import { APP_RULES, appName } from "../../../packages/project-core/publish-pack";
-import { type Post, type ReviewPayload } from "../../../packages/project-core/posts";
+import type { Pack } from "../../../packages/project-core/publish-pack";
+import { type PayloadPost, type Post, type ReviewPayload } from "../../../packages/project-core/posts";
+import type { Route } from "../../../packages/project-core/post-fields";
+import { handItems, rowFromPost } from "../../../packages/project-core/hand-list";
 import type { Change } from "../../../packages/project-core/post-queue";
 import { AppIcon } from "./app-logos";
-import { Layer } from "./layer";
+import { HandListDialog, UploadButton, type HandSection } from "./hand-list";
 import { onApp } from "./app-events";
 
 /* What the main process tells the screen about a review (no file paths). */
 export type ReviewView = {
   id: string; projectId: string; projectName: string;
-  senderKind: "agent" | "manual" | "custom" | "webhook" | "upload-post" | "blotato"; senderId?: string; senderName?: string; agent?: string; requestedBy: "user" | "agent";
+  senderKind: "agent" | "manual" | "custom" | "webhook" | "blotato"; senderId?: string; senderName?: string; agent?: string; requestedBy: "user" | "agent";
   delivery?: { state: "sending" | "done" | "failed"; status?: number; ms?: number; error?: string };
   /** The send's rows: an app, or app|account for one account of it. */
-  apps: string[]; skipped: { app: PageApp; reason: string }[]; when: string | null; again: boolean;
+  apps: string[]; skipped: { app: PageApp; reason: string }[]; when: string | null; /** At each account's next free slot (when is then null). */ slot?: true; again: boolean;
   packVersion: number; approvalKey: string; exportId: string; payload: ReviewPayload;
   status: "waiting" | "approved" | "skipped" | "stale"; createdAt: string; approvedAt?: string;
   change?: Change; batch?: string;
@@ -46,7 +49,6 @@ export const whenText = (iso: string) => {
   const d = new Date(iso);
   return `${d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }).replace(",", "")} · ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
-const copy = (text: string) => void navigator.clipboard?.writeText(text);
 const openLink = (url: string) => void window.nami.call("pageOpenLink", { url }).catch(() => {});
 
 /** A send's record for one of its posts: the same account, or (from before accounts) the app's only one. */
@@ -70,93 +72,67 @@ export function sentBadge(posts: Post[], exportId: string | null, row: { app: Pa
   return <span className="pack-badge">{p.status === "sending" ? "Sending…" : "Sent"}</span>;
 }
 
-/** Built-in senders post the first comment only on some apps (see providers.ts); there, and by hand, you post it. */
-const COMMENT_APPS: Record<string, PageApp[]> = { "upload-post": ["youtube", "tiktok", "instagram", "facebook", "linkedin", "x", "threads"], blotato: ["instagram", "facebook"] };
-const commentByHand = (kind: string, app: PageApp) => kind === "manual" ? false : COMMENT_APPS[kind] ? !COMMENT_APPS[kind].includes(app) : false;
+/* ---------- After Post: how each app went, and the hand list ---------- */
 
-/* ---------- After Post: how each app went, or the by-hand steps ---------- */
+const STATUS: Record<string, [string, string]> = {
+  live: ["Live", "ok"], scheduled: ["Scheduled", "warn"], failed: ["Failed", "bad"], unknown: ["Unknown", ""], sending: ["Sending…", ""], cancelled: ["Unscheduled", ""],
+};
+const statusBadge = (rec: Post | undefined) => {
+  if (!rec) return undefined;
+  const [text, tone] = STATUS[rec.status] ?? ["Sent", ""];
+  return <span className={`pack-badge ${tone}`}>{text}</span>;
+};
 
-/** Opens after pressing Post when an app goes by hand, and shows each app's result. Approving agents' posts lives on the Posts page. */
+/**
+ * Opens after pressing Post. By hand: the hand list with every file and text, and Mark posted. Through a service:
+ * each app's result, with what is left for you to add once it is live. Approving agents' posts lives on the Posts page.
+ */
 export function PostResultDialog({ review, posts, vertical, onClose, setError }: {
   review: ReviewView; posts: Post[]; vertical: boolean; onClose: () => void; setError: (s: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const p = review.payload;
-  const runs = review.senderKind !== "agent" && review.senderKind !== "manual";
-  const act = async (fn: () => Promise<unknown>) => {
-    setBusy(true);
-    try { await fn(); } catch (e) { setError(String(e).replace(/^Error: /, "")); } finally { setBusy(false); }
-  };
+  const [pack, setPack] = useState<Pack | null>(null);
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, []);
-  const allPrivate = p.posts.length > 0 && p.posts.every((x) => /private|only me/i.test(x.privacy ?? ""));
-  const goes = allPrivate ? "Posts as private" : "Goes public";
-  const recorded = { get: (x: { app: PageApp; account?: string }) => recordOf(posts, review.id, x) };
-  const title = review.senderKind === "manual" ? "Post by hand" : runs
-    ? (review.delivery?.state === "sending" || !review.delivery ? "Sending…" : review.delivery.state === "done" ? "Sent" : p.posts.some((x) => recorded.get(x)?.status === "failed") ? "Send failed" : "Not sure it sent")
+    let live = true;
+    void window.nami.call("pack", { projectId: review.projectId }).then((r: { pack: Pack }) => live && setPack(r.pack)).catch(() => {});
+    return () => { live = false; };
+  }, [review.projectId]);
+  const p = review.payload;
+  const manual = review.senderKind === "manual";
+  const route: Route | null = review.senderKind === "agent" ? null : review.senderKind;
+  const mark = (x: PayloadPost) => {
+    setBusy(true);
+    void window.nami.call("postManual", { reviewId: review.id, app: x.app, ...(x.account ? { account: x.account } : {}) })
+      .catch((e) => setError(String(e).replace(/^Error: /, ""))).finally(() => setBusy(false));
+  };
+  // The list shows what really went out: the sent post, with the pack's titles and covers around it.
+  const base: Pack = { ...(pack ?? { version: 0, updatedAt: "", covers: [], titles: [], apps: [], blocks: [], for: {} }), videoExportId: p.video.exportId };
+  const sections: HandSection[] = p.posts.map((x) => {
+    const rec = recordOf(posts, review.id, x);
+    const items = route && pack ? handItems(route, base, rowFromPost(base, x)) : [];
+    const markButton = !rec && <button className="post-button" disabled={busy} onClick={() => mark(x)}>Mark posted</button>;
+    return {
+      key: `${x.app}|${x.account ?? ""}`, app: x.app, accountName: x.accountName, items,
+      badge: manual ? (rec ? <span className="pack-badge ok">Posted</span> : undefined) : statusBadge(rec),
+      error: rec?.error && (rec.status === "failed" || rec.status === "unknown") ? rec.error : undefined,
+      actions: p.posts.length > 1 && (manual || items.length > 0) ? <><UploadButton app={x.app} />{manual && markButton}</> : undefined,
+    };
+  });
+  const one = p.posts.length === 1 ? p.posts[0] : null;
+  const oneRec = one ? recordOf(posts, review.id, one) : undefined;
+  const finish = !manual && !!route && !!one && sections[0].items.length > 0;
+  const title = manual ? "Post by hand" : finish ? `Finish on ${appName(one!.app, vertical)}` : route
+    ? (review.delivery?.state === "sending" || !review.delivery ? "Sending…" : review.delivery.state === "done" ? "Sent" : p.posts.some((x) => recordOf(posts, review.id, x)?.status === "failed") ? "Send failed" : "Not sure it sent")
     : "Approved";
+  const done = <button className="post-button home-primary" onClick={onClose}>Done</button>;
+  const footer = one && (manual || finish) ? (
+    <><UploadButton app={one.app} /><span className="hl-sp" />
+      {manual && !oneRec ? <button className="post-button home-primary" disabled={busy} onClick={() => mark(one)}>Mark posted</button> : done}</>
+  ) : <><span className="hl-sp" />{done}</>;
   return (
-    <Layer>
-    <div className="modal-backdrop layer-scrim pack-review-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="pack-review" role="dialog" aria-modal="true" aria-label={title}>
-        <header>
-          <div><h2>{title}</h2></div>
-          <button className="pack-review-x" aria-label="Close" onClick={onClose}>×</button>
-        </header>
-        <div className="pack-review-body">
-          {p.posts.map((x) => {
-            const rec = recorded.get(x);
-            return (
-              <div className="pack-review-row" key={`${x.app}|${x.account ?? ""}`}>
-                <AppIcon app={x.app} />
-                <span className="pack-review-app">
-                  <b>{appName(x.app, vertical)}</b>
-                  {x.accountName && <small>{x.accountName}</small>}
-                  {review.senderKind === "manual" && x.privacy && <small>{x.privacy}</small>}
-                  {x.aiLabel && <small>Made with AI</small>}
-                </span>
-                <span className="pack-review-text">
-                  {x.title && <b>{x.title}</b>}
-                  <span>{x.text || <i>No text</i>}</span>
-                  {x.tags && <small>Tags: {x.tags}</small>}
-                  {x.comment && <small>First comment: {x.comment}{commentByHand(review.senderKind, x.app) ? <em className="pack-review-yours"> · post it yourself once it's live</em> : null}</small>}
-                  {x.notes?.map((note, i) => <small key={i}>Note: {note}</small>)}
-                  {rec?.error && (rec.status === "failed" || rec.status === "unknown") && <small className="pack-review-why">{rec.error}</small>}
-                </span>
-                <span className="pack-review-side">
-                  {review.senderKind === "manual" ? (
-                    rec ? <span className="pack-badge ok">Posted ✓</span> : (
-                      <span className="pack-review-copy">
-                        {x.title && <button className="page-mini" onClick={() => copy(x.title!)}>Copy title</button>}
-                        <button className="page-mini" onClick={() => copy([x.text, ...(x.notes ?? [])].join("\n\n"))}>Copy text</button>
-                        {x.comment && <button className="page-mini" onClick={() => copy(x.comment!)}>Copy comment</button>}
-                        <button className="pack-mark" disabled={busy} onClick={() => void act(() => window.nami.call("postManual", { reviewId: review.id, app: x.app, ...(x.account ? { account: x.account } : {}) }))}>Mark posted</button>
-                      </span>
-                    )
-                  ) : rec ? (
-                    <span className={`pack-badge ${rec.status === "live" ? "ok" : rec.status === "failed" ? "bad" : rec.status === "scheduled" ? "warn" : ""}`}>{rec.status === "live" ? "Live" : rec.status === "scheduled" ? "Scheduled" : rec.status === "failed" ? "Failed" : rec.status === "unknown" ? "Unknown" : rec.status === "sending" ? "Sending…" : rec.status === "cancelled" ? "Unscheduled" : "Sent"}</span>
-                  ) : null}
-                </span>
-              </div>
-            );
-          })}
-          {runs && review.delivery?.error && <p className="pack-review-note warn">{review.delivery.error}</p>}
-          {review.senderKind === "manual" && (
-            <p className="pack-review-note">
-              <button className="page-mini" onClick={() => void window.nami.call("revealExport", { id: review.exportId })}>Show video file ↗</button>
-            </p>
-          )}
-        </div>
-        <footer>
-          <span className="home-muted">{review.when ? `${goes} ${whenText(review.when)}.` : `${goes} as soon as it's posted.`}</span>
-          <button onClick={onClose}>Done</button>
-        </footer>
-      </div>
-    </div>
-    </Layer>
+    <HandListDialog projectId={review.projectId} title={title} vertical={vertical} sections={sections} footer={footer} setError={setError} onClose={onClose}
+      badge={finish ? statusBadge(oneRec) : manual && one && oneRec ? <span className="pack-badge ok">Posted</span> : undefined}
+      note={route && !manual ? review.delivery?.error : undefined} />
   );
 }
 

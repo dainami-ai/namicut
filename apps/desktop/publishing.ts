@@ -25,17 +25,40 @@ export type Sender = {
   authKind: AuthKind;
   headerName?: string;
   apps: PageApp[];
-  /** Upload-Post and Blotato: the ticked accounts of each app (account, plus a Facebook Page or Pinterest board; Upload-Post: its profile). */
+  /** Blotato: the ticked accounts of each app (account, plus a Facebook or LinkedIn Page or a Pinterest board). */
   targets?: Partial<Record<PageApp, Target[]>>;
   lastTest?: { ok: boolean; status: number; ms: number; at: string };
+  /** Blotato said 401/403 to the saved key: it needs its key again (Reconnect). A good check clears it. */
+  keyDead?: true;
+  /** Blotato account ids its list no longer has (unlinked at Blotato): those rows say Reconnect until a check finds them. */
+  gone?: string[];
 };
-/** A saved sender as Settings → Posting's channels see it: each app's ticked accounts, by id and name. */
-export const connectionInfo = (s: Sender): ConnectionInfo => ({ id: s.id, kind: s.kind, name: s.name, apps: s.apps,
-  ...(s.targets ? { targets: Object.fromEntries(Object.entries(s.targets).map(([app, list]) => [app, (list ?? []).map((t) => ({ id: targetId(t), label: accountName(t) }))])) } : {}) });
+/** A saved sender as Settings → Integrations's channels see it: each app's ticked accounts, by id and name. */
+export const connectionInfo = (s: Sender): ConnectionInfo => ({ id: s.id, kind: s.kind, name: s.name, apps: s.apps, ...(s.keyDead ? { keyDead: true } : {}),
+  ...(s.targets ? { targets: Object.fromEntries(Object.entries(s.targets).map(([app, list]) => [app, (list ?? []).map((t) => ({ id: targetId(t), label: accountName(t), ...(s.gone?.includes(t.account) ? { gone: true } : {}) }))])) } : {}) });
 /** "@sample.creator" from "Sample Creator (@sample.creator)"; a Facebook Page or board by its own name. */
 export const accountName = (t: Target) => t.pageLabel ?? /\(?(@[^\s()]+)\)?$/.exec(t.label)?.[1] ?? t.label;
 /** What the screen and agents may see: never the key. */
 export type SenderView = Sender & { hasKey: boolean };
+/** Can NamiCut post with it by itself? Blotato needs a key that works; Webhook and Your own API only their address. */
+export const connected = (s: SenderView) => !isProvider(s.kind) || (s.hasKey && !s.keyDead);
+/** Blotato's answer meaning the key itself is refused (not one account or one post). */
+export const keyRefused = (status: number) => status === 401 || status === 403;
+/** What an agent is told when it asks NamiCut to post and nothing is connected. */
+export const NOT_CONNECTED = "Nothing is connected, so NamiCut can't post or schedule this. Ask the user to connect an account in NamiCut: the Connect accounts window is open there now. Or post it yourself with sender \"agent\".";
+/** The same, when the saved Blotato key was refused. */
+export const KEY_DEAD = "Blotato refused the saved key, so NamiCut can't post or schedule this. Ask the user to reconnect it in NamiCut: the Connect accounts window is open there now. Or post it yourself with sender \"agent\".";
+/** editor_publish_send's when: "now" (or left out), "next" (each account's next free slot) or an ISO time. */
+export function sendWhen(v: unknown): { when: string | null; slot?: true } {
+  if (v === undefined || v === null || v === "" || v === "now") return { when: null };
+  if (v === "next") return { when: null, slot: true };
+  if (typeof v !== "string" || !Number.isFinite(Date.parse(v))) throw new Error('when must be "now", "next" (the next free slot) or an ISO time');
+  return { when: new Date(v).toISOString() };
+}
+/** "next" only works where the service has posting slots: anywhere else the null time would post right away. */
+export function needSlots(at: { slot?: true }, saved?: { kind: string; name: string }) {
+  if (at.slot && saved?.kind !== "blotato") throw new Error(`${saved ? saved.name : "Your own tools"} has no posting slots. Use "now" or an ISO time.`);
+}
 /** Encrypts keys with the OS keychain (Electron safeStorage in the app; a stand-in in tests). */
 export type Vault = { available(): boolean; encrypt(text: string): Buffer; decrypt(data: Buffer): string };
 export type AppResult = { app: PageApp; account?: string; status: PostStatus; id?: string; url?: string; error?: string; scheduledAt?: string };
@@ -58,8 +81,8 @@ export function checkUrl(raw: string) {
 }
 const TEXT_ID = /^[^\u0000-\u001f]{1,200}$/;
 /**
- * Upload-Post / Blotato: a name, the key (stored apart) and the ticked accounts of each app. Their addresses are fixed.
- * A sender saved before accounts had one account per app (and one Upload-Post profile): it reads as a list of one.
+ * Blotato: a name, the key (stored apart) and the ticked accounts of each app. Its address is fixed.
+ * A sender saved before accounts had one account per app: it reads as a list of one.
  */
 function cleanProvider(s: any, name: string): Sender {
   const kind = s.kind as ProviderKind;
@@ -72,11 +95,8 @@ function cleanProvider(s: any, name: string): Sender {
       const page = t.page ? String(t.page) : undefined;
       if (page && !TEXT_ID.test(page)) throw new Error(`Invalid ${APP_NAMES[app]} ${NEEDS_PAGE[app]?.what ?? "page"}`);
       if (!page && NEEDS_PAGE[app]?.required && (s.apps ?? Object.keys(s.targets)).includes(app)) throw new Error(`Pick the ${APP_NAMES[app]} ${NEEDS_PAGE[app]!.what}`);
-      const profile = kind === "upload-post" ? String(t.profile ?? s.profile ?? "") : undefined;
-      if (kind === "upload-post" && !TEXT_ID.test(profile!)) throw new Error("Pick the Upload-Post profile");
-      const target: Target = { account: String(t.account), label: String(t.label ?? t.account).slice(0, 120), ...(page ? { page, pageLabel: String(t.pageLabel ?? page).slice(0, 120) } : {}), ...(profile ? { profile } : {}) };
-      // Upload-Post holds one account per app in each profile.
-      if (list.some((x) => targetId(x) === targetId(target) || (kind === "upload-post" && x.profile === target.profile))) continue;
+      const target: Target = { account: String(t.account), label: String(t.label ?? t.account).slice(0, 120), ...(page ? { page, pageLabel: String(t.pageLabel ?? page).slice(0, 120) } : {}) };
+      if (list.some((x) => targetId(x) === targetId(target))) continue;
       list.push(target);
     }
     if (list.length) targets[app] = list;
@@ -91,7 +111,7 @@ function cleanProvider(s: any, name: string): Sender {
 }
 export function cleanSender(s: any): Sender {
   if (!s || typeof s !== "object") throw new Error("Invalid sender");
-  if (!["custom", "webhook", ...PROVIDERS].includes(s.kind)) throw new Error("Sender type must be Your own API, Webhook, Upload-Post or Blotato");
+  if (!["custom", "webhook", ...PROVIDERS].includes(s.kind)) throw new Error("Sender type must be Your own API, Webhook or Blotato");
   const name = String(s.name ?? "").trim();
   if (!name || name.length > 60) throw new Error("Give the sender a name (up to 60 characters)");
   if (isProvider(s.kind)) return cleanProvider(s, name);
@@ -111,7 +131,7 @@ const fingerprint = (s: Sender, key: string) => createHash("sha256").update(JSON
 
 function authHeaders(s: Sender, key: string): Record<string, string> {
   if (s.authKind === "none") return {};
-  if (!key) throw new Error("This sender needs a key. Add it in Settings → Posting.");
+  if (!key) throw new Error("This sender needs a key. Add it in Settings → Integrations.");
   return s.authKind === "bearer" ? { authorization: `Bearer ${key}` } : { [s.headerName!.toLowerCase()]: key };
 }
 /** Polling reuses the sender's credentials. A bad optional link must leave the delivery result intact. */
@@ -143,7 +163,7 @@ export function readReply(body: unknown, apps: PageApp[], sender?: Sender): { po
   return { posts, ...(statusUrl ? { statusUrl } : {}) };
 }
 const plain = (status: number, text: string) =>
-  status === 401 || status === 403 ? "The sender refused the key (sign-in failed). Check the key in Settings → Posting."
+  status === 401 || status === 403 ? "The sender refused the key (sign-in failed). Check the key in Settings → Integrations."
   : status === 404 ? "Nothing answers at that address (404). Check Send to."
   : status === 413 ? "The video is too big for that sender (413)."
   : status === 429 ? "The sender says too many requests (429). Try again in a minute."
@@ -235,12 +255,28 @@ export function testPayload(s: Sender): ReviewPayload {
 export class SenderStore {
   /** Passing tests, by fingerprint (address, sign-in, key): a new sender has no id until it is saved. */
   private passed = new Map<string, { at: number; status: number; ms: number }>();
-  constructor(private dir: string, private vault: Vault, private send: typeof deliver = deliver, private connectProvider: typeof connect = connect) {}
+  /** retired: told the names of saved connections to services NamiCut no longer posts through, once, as they are removed. */
+  constructor(private dir: string, private vault: Vault, private send: typeof deliver = deliver, private connectProvider: typeof connect = connect,
+    private retired: (names: string[]) => void = () => {}) {}
   private file = () => path.join(this.dir, "publishing.json");
   private secretsFile = () => path.join(this.dir, "publishing-secrets.bin");
   private async readAll(): Promise<Sender[]> {
-    try { return (JSON.parse(await fs.readFile(this.file(), "utf8")).senders ?? []).map(cleanSender); }
+    let raw: any[];
+    try { raw = JSON.parse(await fs.readFile(this.file(), "utf8")).senders ?? []; }
     catch (e: any) { if (e.code === "ENOENT") return []; throw e; }
+    // A connection to a service NamiCut no longer posts through is removed with its key, once, with one notice.
+    const gone = raw.filter((s) => s && typeof s === "object" && !["custom", "webhook", ...PROVIDERS].includes(s.kind));
+    // keyDead is NamiCut's own note, never taken from the screen: it is kept here and set by markKey.
+    const all = raw.filter((s) => !gone.includes(s)).map((s) => ({ ...cleanSender(s), ...(s.keyDead === true && isProvider(s.kind) ? { keyDead: true as const } : {}),
+      ...(Array.isArray(s.gone) && s.gone.length && isProvider(s.kind) ? { gone: s.gone.map(String) } : {}) }));
+    if (gone.length) {
+      const secrets = await this.readSecrets();
+      for (const s of gone) delete secrets[s.id];
+      await this.write(this.secretsFile(), secrets);
+      await this.write(this.file(), { schemaVersion: 1, senders: all });
+      this.retired(gone.map((s) => String(s.name || s.kind)));
+    }
+    return all;
   }
   private async readSecrets(): Promise<Record<string, string>> {
     try { return JSON.parse(await fs.readFile(this.secretsFile(), "utf8")); }
@@ -259,7 +295,7 @@ export class SenderStore {
   async get(idOrName: string): Promise<Sender> {
     const all = await this.readAll();
     const s = all.find((x) => x.id === idOrName) ?? all.find((x) => x.name.toLowerCase() === String(idOrName).toLowerCase());
-    if (!s) throw new Error(`No sender called "${idOrName}". Add it in Settings → Posting.`);
+    if (!s) throw new Error(`No sender called "${idOrName}". Add it in Settings → Integrations.`);
     return s;
   }
   /** The key, for sending only. Never returned to the screen or agents. */
@@ -272,6 +308,24 @@ export class SenderStore {
     if (!this.vault.available()) throw new Error(`The ${words.keys} isn't available, so the key can't be read.`);
     return this.vault.decrypt(Buffer.from(enc, "base64"));
   }
+  /** Remembers that Blotato refused this connection's saved key (dead) or took it (not dead). */
+  async markKey(id: string, dead: boolean) {
+    const all = await this.readAll();
+    const s = all.find((x) => x.id === id);
+    if (!s || !isProvider(s.kind) || !!s.keyDead === dead) return false;
+    await this.write(this.file(), { schemaVersion: 1, senders: all.map((x) => { if (x !== s) return x; const { keyDead: _d, ...rest } = x; return dead ? { ...rest, keyDead: true } : rest; }) });
+    return true;
+  }
+  /** Notes which ticked accounts Blotato's live list (ids) no longer has, and clears the ones it has again. */
+  async markAccounts(id: string, live: string[]) {
+    const all = await this.readAll();
+    const s = all.find((x) => x.id === id);
+    if (!s || !isProvider(s.kind)) return false;
+    const gone = [...new Set(Object.values(s.targets ?? {}).flat().map((t) => t!.account).filter((a) => !live.includes(a)))];
+    if (JSON.stringify(gone) === JSON.stringify(s.gone ?? [])) return false;
+    await this.write(this.file(), { schemaVersion: 1, senders: all.map((x) => { if (x !== s) return x; const { gone: _g, ...rest } = x; return gone.length ? { ...rest, gone } : rest; }) });
+    return true;
+  }
   /** Bind a custom destination to the saved endpoint and credentials without putting either in the queue. */
   async destination(sender: Sender) {
     const encrypted = sender.authKind === "none" ? "" : (await this.readSecrets())[sender.id] ?? "";
@@ -280,13 +334,16 @@ export class SenderStore {
   /** Sends the dry run. A pass is remembered for 10 minutes for exactly this address, sign-in and key. */
   async test(raw: unknown, newKey?: string): Promise<SendResult & { sample: string; found?: Found }> {
     if (isProvider((raw as any)?.kind)) {
-      // Upload-Post / Blotato: check the key and load the accounts. Read only: nothing is posted.
+      // Blotato: check the key and load the accounts. Read only: nothing is posted.
       const r = raw as any;
-      const key = newKey ?? (ID.test(String(r.id ?? "")) ? await this.key(r.id).catch(() => "") : "");
+      const saved = newKey === undefined && ID.test(String(r.id ?? ""));
+      const key = newKey ?? (saved ? await this.key(r.id).catch(() => "") : "");
       if (!key) throw new Error("Paste the key first.");
       const c = await this.connectProvider(r.kind, key);
+      if (saved && (c.ok || keyRefused(c.status))) await this.markKey(r.id, !c.ok);
+      if (saved && c.ok) await this.markAccounts(r.id, c.accounts.map((a) => a.id));
       if (c.ok) this.passed.set(fingerprint({ kind: r.kind } as Sender, key), { at: Date.now(), status: c.status, ms: c.ms });
-      return { ok: c.ok, status: c.status, ms: c.ms, posts: [], ...(c.error ? { error: c.error } : {}), sample: "", found: { ...(c.profiles ? { profiles: c.profiles } : {}), accounts: c.accounts } };
+      return { ok: c.ok, status: c.status, ms: c.ms, posts: [], ...(c.error ? { error: c.error } : {}), sample: "", found: { accounts: c.accounts } };
     }
     const s = cleanSender(raw);
     const key = newKey ?? (await this.key(s.id).catch(() => ""));
@@ -315,7 +372,8 @@ export class SenderStore {
       secrets[s.id] = this.vault.encrypt(newKey).toString("base64");
     }
     if (s.authKind === "none") delete secrets[s.id];
-    const next = { ...s, ...(pass ? { lastTest: { ok: true, status: pass.status, ms: pass.ms, at: new Date(pass.at).toISOString() } } : before?.lastTest ? { lastTest: before.lastTest } : {}) };
+    // A new key that passed its check is alive; without one, a dead key stays dead.
+    const next = { ...s, ...(newKey === undefined && before?.keyDead ? { keyDead: true as const } : {}), ...(before?.gone && newKey === undefined ? { gone: before.gone } : {}), ...(pass ? { lastTest: { ok: true, status: pass.status, ms: pass.ms, at: new Date(pass.at).toISOString() } } : before?.lastTest ? { lastTest: before.lastTest } : {}) };
     await this.write(this.secretsFile(), secrets);
     // An edited sender keeps its place: the first connection for an app is the one that posts it.
     await this.write(this.file(), { schemaVersion: 1, senders: before ? all.map((x) => (x.id === s.id ? next : x)) : [...all, next] });

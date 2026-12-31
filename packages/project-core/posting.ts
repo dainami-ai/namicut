@@ -5,13 +5,15 @@
 import { PAGE_APPS, type PageApp } from "./page";
 import type { DeliveryManifest, ExportRecord } from "./delivery";
 
-/** A saved sender as Settings → Posting sees it: a connection with the apps it can post to, and each app's ticked accounts. */
-export type ConnectionInfo = { id: string; kind: string; name: string; apps: PageApp[]; targets?: Partial<Record<PageApp, { id: string; label: string }[]>> };
+/** A saved sender as Settings → Integrations sees it: a connection with the apps it can post to, and each app's ticked accounts. */
+export type ConnectionInfo = { id: string; kind: string; name: string; apps: PageApp[]; keyDead?: boolean; targets?: Partial<Record<PageApp, { id: string; label: string; gone?: boolean }[]>> };
 /**
  * One account on one app through one connection. `account` is the connection's id for it (none for a webhook or your
  * own API, which post wherever they post); `handle` is its name when the connection knows it.
  */
-export type Channel = { key: string; app: PageApp; connectionId: string; connectionName: string; kind: string; account?: string; handle?: string; on: boolean };
+export type Channel = { key: string; app: PageApp; connectionId: string; connectionName: string; kind: string; account?: string; handle?: string; on: boolean;
+  /** Its connection's key was refused, or Blotato no longer lists the account: the chip says Reconnect. */
+  keyDead?: true; gone?: true };
 /** Stored switches, by channel key. A missing key means "not set by hand". */
 export type ChannelSwitches = Record<string, boolean>;
 
@@ -36,7 +38,7 @@ export function channelList(connections: ConnectionInfo[], switches: ChannelSwit
       targets.forEach((t, i) => {
         const key = channelKey(c.id, app, t?.id);
         const sw = switches[key] ?? (i === 0 && t ? switches[channelKey(c.id, app)] : undefined);
-        list.push({ ch: { key, app, connectionId: c.id, connectionName: c.name, kind: c.kind, ...(t ? { account: t.id } : {}), ...(t?.label ? { handle: t.label } : {}), on: false }, sw });
+        list.push({ ch: { key, app, connectionId: c.id, connectionName: c.name, kind: c.kind, ...(c.keyDead ? { keyDead: true as const } : {}), ...(t?.gone ? { gone: true as const } : {}), ...(t ? { account: t.id } : {}), ...(t?.label ? { handle: t.label } : {}), on: false }, sw });
       });
     }
     const fallback = list.some((x) => x.sw === true) ? undefined : list.find((x) => x.sw === undefined);
@@ -59,6 +61,8 @@ export function setChannel(channels: Channel[], switches: ChannelSwitches, key: 
   return next;
 }
 
+/** A row's account when the person picked By hand: it never goes through a connection. */
+export const HAND = "hand";
 /** A Post-tab row as the routing sees it. */
 type RowLike = { app: PageApp; account?: string };
 const idOf = (r: RowLike) => (r.account ? `${r.app}|${r.account}` : r.app);
@@ -70,14 +74,14 @@ export function rowChannels(rows: RowLike[], channels: Channel[]): Map<string, C
   const out = new Map<string, Channel | null>();
   const taken = rows.flatMap((r) => (r.account ? channels.filter((c) => c.key === r.account) : []));
   for (const r of rows) {
-    if (r.account) { out.set(idOf(r), channels.find((c) => c.key === r.account) ?? null); continue; }
+    if (r.account) { out.set(idOf(r), r.account === HAND ? null : channels.find((c) => c.key === r.account) ?? null); continue; }
     const ch = channels.find((c) => c.app === r.app && c.on && !taken.some((t) => t.key === c.key || sameAccount(t, c))) ?? null;
     out.set(idOf(r), ch);
   }
   return out;
 }
 /** Whether a row with an account lost it: the account was unticked or its connection removed. */
-export const rowMissing = (r: RowLike, to: Map<string, Channel | null>) => !!r.account && !to.get(idOf(r));
+export const rowMissing = (r: RowLike, to: Map<string, Channel | null>) => !!r.account && r.account !== HAND && !to.get(idOf(r));
 
 /** The rows to post, grouped by who sends them (connection id, or null for by hand), in pack order. `to` from rowChannels of every row. */
 export function sendGroups(rows: RowLike[], to: Map<string, Channel | null>): { connectionId: string | null; apps: string[] }[] {

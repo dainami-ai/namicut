@@ -97,6 +97,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncEx
 import "./sound-pane.css";
 import { denoisePercent } from "../../../packages/project-core/sound";
 import { SoundPane, Speaker, NoiseIcon, useSoundJob } from "./sound-pane";
+import { ConnectHost, connectAccounts } from "./connect-accounts";
 import { createRoot } from "react-dom/client";
 import {
   captionGaps, captionSize,
@@ -1592,6 +1593,12 @@ function App() {
       // An export was deleted (Post tab).
       if (e.type === "delivery" && e.projectId === stateRef.current.project?.id) void window.nami.call("delivery").then(setDelivery).catch(() => {});
       // The notification's Review (or an Approve that couldn't go): the post opens on the Posts page.
+      // An agent asked NamiCut to post with nothing connected: the Connect accounts pop-up, on that video's Post tab
+      // when it is the video on screen (another open video is left as it is).
+      if (e.type === "connectAccounts") {
+        if (e.projectId === stateRef.current.project?.id) { setShowLibrary(null); setSettingsTab(null); setHome(false); showTab("publish", e.projectId); }
+        void connectAccounts();
+      }
       if (e.type === "showPost") { setHome(true); setPostsPage(true); setPostShown(e.reviewId); setPlaying(false); }
       // A recorded Material: back to its Record window, the clip listed there (nothing on the timeline).
       // Only this window's own clips: one from an earlier window is saved and placed, but not adopted here.
@@ -2075,13 +2082,14 @@ function App() {
     if (shown) { setPlaying(false); setHome(true); }
     await send("projects");
   }
-  // Keep Home shortcuts available under the same conditions as the sidebar buttons.
+  // Keep Home shortcuts available under the same conditions as the sidebar buttons. Inside a video only the sidebar one.
   useEffect(() => {
-    if (!home) return;
+    if (!home && tight) return;
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || !shortcuts.primary(e) || document.querySelector(".modal-backdrop")) return;
       const k = e.key.toLowerCase();
       if (k === "\\") { e.preventDefault(); toggleSidebar(); }
+      else if (!home) return;
       else if (k === "k" && state.workspace) { e.preventDefault(); showSidebar(); setSidebarSearch(true); }
       else if (k === "n" && state.workspace && !busy) { e.preventDefault(); showSidebar(); setNewMenu(true); }
     };
@@ -2186,6 +2194,7 @@ function App() {
       {!home && p && styleNext === p.id && !showLibrary && !settingsTab && !record && !state.capturing &&
         <StyleNext key={"next-" + p.id} project={p} agentOn={state.mcpEnabled} busy={busy} send={send} onRecord={() => openRecord()} onConnect={() => openSettings("agents")} done={() => setStyleNext("")} />}
       <Toast />
+      <ConnectHost />
       {loaded && !state.workspace && <WorkspaceStep send={send} />}
       {settingsTab && (
         <SettingsDialog
@@ -2214,10 +2223,19 @@ function App() {
                   <PillIcon name="sidebar" />
                 </button>
               ) : (
-                <button className="pill-button" aria-label="All projects" data-tip="All projects" disabled={busy}
-                  onClick={() => { setHome(true); setPlaying(false); }}>
-                  <PillIcon name="back" />
-                </button>
+                <>
+                  {/* Inside a video the sidebar hides and shows the same way (a tight window has no sidebar there). */}
+                  {!tight && (
+                    <button className="pill-button" aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+                      data-tip={sidebarOpen ? "Hide sidebar" : "Show sidebar"} data-keys={shortcuts.label("\\")} onClick={toggleSidebar}>
+                      <PillIcon name="sidebar" />
+                    </button>
+                  )}
+                  <button className="pill-button" aria-label="All projects" data-tip="All projects" disabled={busy}
+                    onClick={() => { setHome(true); setPlaying(false); }}>
+                    <PillIcon name="back" />
+                  </button>
+                </>
               )}
             </WindowPill>
           )}

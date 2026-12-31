@@ -1,0 +1,35 @@
+/* The hand list: Post by hand and Finish on <app>, one dialog that hugs its content. Labels, contents and buttons each on one line. */
+.hl-dialog { width: min(520px, calc(100vw - 48px)); max-height: calc(100vh - 48px); display: flex; flex-direction: column; background: var(--gray-5); border: 1px solid var(--white-a12); border-radius: 14px; box-shadow: 0 24px 80px var(--black-a53); color: var(--gray-28); font-size: 12.5px; }
+.hl-dialog button { min-height: 0; }
+.hl-dialog > header { display: flex; align-items: center; gap: 12px; height: 60px; flex: none; padding: 0 16px 0 22px; }
+.hl-dialog > header h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.hl-dialog > footer { display: flex; align-items: center; gap: 8px; flex: none; padding: 14px 22px 18px; }
+.hl-sp { flex: 1; }
+button.hl-x { width: 28px; height: 28px; padding: 0; border: 0; background: transparent; color: var(--gray-21); }
+button.hl-x:hover { background: var(--white-a5); color: var(--gray-28); }
+.hl-body { min-height: 0; overflow: auto; padding: 0 22px; }
+.hl-section + .hl-section { margin-top: 18px; }
+.hl-app { display: flex; align-items: center; gap: 10px; min-height: 34px; padding-bottom: 10px; font-size: 12.5px; }
+.hl-app b { font-weight: 550; }
+.hl-app small { color: var(--gray-21); font-size: 12px; }
+.hl-why { margin: 0 0 10px; color: color-mix(in oklab, var(--accent) 80%, var(--white)); font-size: 12px; line-height: 16px; }
+
+.hl-kit { border: 1px solid var(--white-a8); border-radius: 10px; }
+.hl-kit > div { display: grid; grid-template-columns: 64px minmax(0, 1fr) 34px; gap: 0 12px; align-items: center; min-height: 48px; box-sizing: border-box; padding: 7px 7px 7px 14px; }
+.hl-kit > div + div { border-top: 1px solid var(--white-a6); }
+.hl-kit > div.top { align-items: start; }
+.hl-label { height: 34px; line-height: 34px; font-size: 12px; color: var(--gray-22); white-space: nowrap; }
+.hl-text { font-size: 12.5px; line-height: 18px; color: var(--gray-27); min-width: 0; white-space: pre-line; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.hl-file { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.hl-file b { font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hl-file small { font-size: 11.5px; color: var(--gray-20); white-space: nowrap; }
+.hl-mini { width: 64px; height: 36px; border-radius: 5px; object-fit: cover; display: block; flex: none; background: var(--gray-8); }
+.hl-thumbs { display: flex; align-items: center; gap: 8px; }
+.hl-thumb { position: relative; flex: none; border-radius: 5px; }
+.hl-thumb img { width: 64px; height: 36px; border-radius: 5px; object-fit: cover; display: block; }
+.hl-thumb .post-letter { position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; font-size: 10px; background: var(--black-a60); pointer-events: none; }
+.hl-thumb.on .post-letter { background: var(--accent); color: var(--gray-2); }
+.hl-thumb.on::after { content: ""; position: absolute; inset: 0; border: 2px solid var(--accent); border-radius: 5px; pointer-events: none; }
+.hl-vars { grid-column: 2 / -1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.hl-var { display: flex; align-items: center; gap: 10px; height: 34px; min-width: 0; }
+.hl-t { flex: 1; min-width: 0; font-size: 12.5px; color: var(--gray-27); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

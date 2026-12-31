@@ -1,4 +1,4 @@
-/* Settings → Posting: the Add and Edit connection sheets (a window over the app). Rows are in post-tab.css. */
+/* Settings → Integrations: the Add and Edit connection sheets (a window over the app). Rows are in post-tab.css. */
 .pub-icon { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; font-size: 10px; font-weight: 800; color: var(--gray-2); flex: none; font-style: normal; }
 .pub-icon.custom { background: color-mix(in oklab, var(--warning) 70%, var(--gray-24)); }
 .pub-icon.webhook { background: #f08a5d; }
@@ -34,7 +34,7 @@ button.pub-disclosure { display: inline-flex; align-items: center; gap: 8px; ali
 .pub-test.bad { color: color-mix(in oklab, var(--accent) 80%, var(--white)); }
 button.pub-delete { color: color-mix(in oklab, var(--accent) 80%, var(--white)); background: transparent; border-color: transparent; }
 .pub-test.warn { color: #f7b842; }
-/* Upload-Post / Blotato: a list of accounts. Logo, app and account, an on/off switch; a Page or board under it when needed. */
+/* Blotato: a list of accounts. Logo, app and account, an on/off switch; a Page or board under it when needed. */
 .pub-logo { width: 22px; height: 22px; border-radius: 6px; flex: none; display: block; object-fit: cover; background: var(--white); }
 
 h3.pub-title { display: flex; align-items: center; gap: 10px; }
@@ -60,10 +60,19 @@ h3.pub-title { display: flex; align-items: center; gap: 10px; }
 .pub-steps li > span { min-width: 0; }
 .pub-steps small { color: var(--ag-muted); font-size: 11px; }
 
-/* Inline sub-view helpers inside Settings → Integrations */
+/* Settings → Integrations: "Post with" rows (a service, the apps it posts to, its state) and "Accounts". */
+.sx-row.sx-svc > b { flex: none; }
+.sx-svc .sx-logo { width: 24px; height: 24px; border-radius: 7px; }
+.sx-svc .sx-logo .pub-logo { width: 24px; height: 24px; border-radius: 7px; }
+/* One line of whole logos: the ones that do not fit wrap out of sight, none is cut in half. */
+.sx-posts-to { display: inline-flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; height: 18px; margin-left: 4px; overflow: hidden; }
+.sx-posts-to .pack-pic { flex: none; width: 18px; height: 18px; border-radius: 5px; }
+.sx-chan .sx-right { gap: 14px; }
+.sx-svc .sx-right { gap: 10px; }
+.sx-chan .sx-state { color: var(--gray-22); }
+.nami-settings-dialog .sx-add-account { margin-top: 14px; gap: 7px; }
+
+/* Inline sub-view helpers inside Settings */
 .sx-subform { display: flex; flex-direction: column; }
 .sx-inline-fields { margin: 8px 0 12px; }
 .sx-note-line { margin: 0 0 10px; font-size: 12px; line-height: 1.45; color: var(--gray-21); }
-.sx-disclosure { margin-top: 14px; height: 28px; min-height: 28px; padding: 0; }
-.sx-missing-channels { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid var(--white-a8); }
-.sx-plat.is-dim { opacity: 0.45; }

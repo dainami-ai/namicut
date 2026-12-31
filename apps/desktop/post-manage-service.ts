@@ -1,5 +1,5 @@
 /**
- * Managing posts a service already scheduled (Blotato, Upload-Post): move, edit, unschedule, and sync with what the
+ * Managing posts a service already scheduled (Blotato): move, edit, unschedule, and sync with what the
  * service says. A person's action runs at once; an agent's waits in the Posts queue as a "change" when Ask before
  * posting is on. What each connection can do comes from provider-manage.ts (the contract), never from its kind here.
  */
@@ -32,9 +32,6 @@ const asProvider = (s: Sender): ProviderSender => ({ kind: s.kind as ProviderKin
 /** A record's account at Blotato: the one its channel key names, or (from before accounts) the app's first. */
 const accountId = (s: Sender, p: Post) => targetFor(asProvider(s), p)?.account ?? "";
 const acct = (p: Post) => (p.account ? { account: p.account } : {});
-/** Upload-Post profiles a connection posts through. */
-export const profilesOf = (s: Sender) => [...new Set(Object.values(s.targets ?? {}).flatMap((l) => (l ?? []).flatMap((t) => (t.profile ? [t.profile] : []))))];
-const jobOf = (p: Post) => (p.externalId?.startsWith("job:") ? p.externalId.slice(4) : null);
 /** A post still waiting at its service. Within the last 2 minutes it may be publishing, so it is left alone. */
 const upcoming = (p: Post, now = Date.now()) => p.status === "scheduled" && !!p.scheduledAt && Date.parse(p.scheduledAt) > now + SCHEDULE_CHANGE_LEAD_MS;
 
@@ -55,16 +52,11 @@ export function postManager(d: ManageDeps) {
       throw new Error("The saved connection no longer matches this scheduled post.");
     }
     const key = await d.senders.key(sender.id);
-    if (!key) throw new Error(`${sender.name} has no key. Add it in Settings → Posting.`);
+    if (!key) throw new Error(`${sender.name} has no key. Add it in Settings → Integrations.`);
     return { sender, key, kind };
   }
   /** Each account's id at the service. Blotato ids are looked up in its schedule list once and saved on the record. */
   async function ids(kind: ProviderKind, sender: Sender, key: string, directory: string, posts: Post[]) {
-    if (kind === "upload-post") {
-      const out = posts.map((p) => ({ post: p, app: p.app, ...acct(p), id: jobOf(p) }));
-      if (out.some((x) => !x.id)) throw new Error("Upload-Post didn't give this post a job id, so NamiCut can't change it.");
-      return out as Item[];
-    }
     const missing = posts.filter((p) => !p.scheduleId);
     if (missing.length) {
       const found = matchBlotato(await listScheduled(kind, key), missing.map((p) => ({ app: p.app, accountId: accountId(sender, p), at: p.scheduledAt!, text: d.sentText(p.reviewId, p.app, p.account) })));
@@ -147,7 +139,7 @@ export function postManager(d: ManageDeps) {
         if (s.id !== id || !managed(s.kind) || !used.some((p) => p.senderId === id && p.senderKind === s.kind)) continue;
         const key = await d.senders.key(s.id);
         if (!key) continue;
-        connections.set(id, { sender: s, kind: s.kind, key, list: await listScheduled(s.kind, key, profilesOf(s)) });
+        connections.set(id, { sender: s, kind: s.kind, key, list: await listScheduled(s.kind, key) });
       } catch (e: any) {
         const said = e instanceof Error ? e.message : String(e);
         errors.push(e?.name === "AbortError" ? `${name} didn't answer in time.` : /fetch failed/i.test(said) ? `Couldn't reach ${name}. Check your internet connection.` : said);
@@ -161,12 +153,7 @@ export function postManager(d: ManageDeps) {
         const taken = new Set(p.posts.map((x) => x.scheduleId).filter(Boolean) as string[]);
         for (const x of mine) {
           let hit: Scheduled | undefined, adopt: Partial<Post> = {};
-          if (kind === "upload-post") {
-            const job = jobOf(x);
-            hit = job ? list.find((y) => y.id === job) : list.find((y) => y.externalId === x.reviewId);
-            if (hit && !job) adopt = { externalId: `job:${hit.id}` };
-            if (!hit && !job) continue;
-          } else if (x.scheduleId) hit = list.find((y) => y.id === x.scheduleId);
+          if (x.scheduleId) hit = list.find((y) => y.id === x.scheduleId);
           else {
             const [id] = matchBlotato(list, [{ app: x.app, accountId: accountId(sender, x), at: x.scheduledAt!, text: d.sentText(x.reviewId, x.app, x.account) }], taken);
             if (!id) continue; // not found yet: never cancel a post NamiCut can't tell apart
@@ -175,12 +162,12 @@ export function postManager(d: ManageDeps) {
           }
           if (!hit) {
             // Missing from the list is not proof: only the service saying "no such post" for this id unschedules it here.
-            const id = kind === "upload-post" ? jobOf(x) : x.scheduleId;
+            const id = x.scheduleId;
             if (!id || !(await goneScheduled(kind, key, id).catch(() => false))) continue;
             await recordPost(p.directory, ref(x), { app: x.app, ...acct(x), status: "cancelled", error: `Removed at ${PROVIDER_NAME[kind]}.` });
             touched = true;
-          } else if (Date.parse(hit.at) !== Date.parse(x.scheduledAt!) || adopt.externalId || adopt.scheduleId) {
-            await recordPost(p.directory, ref(x), { app: x.app, ...acct(x), status: "scheduled", scheduledAt: hit.at, ...(adopt.externalId ? { externalId: adopt.externalId } : {}), ...(adopt.scheduleId ? { scheduleId: adopt.scheduleId } : {}) });
+          } else if (Date.parse(hit.at) !== Date.parse(x.scheduledAt!) || adopt.scheduleId) {
+            await recordPost(p.directory, ref(x), { app: x.app, ...acct(x), status: "scheduled", scheduledAt: hit.at, ...(adopt.scheduleId ? { scheduleId: adopt.scheduleId } : {}) });
             if (Date.parse(hit.at) !== Date.parse(x.scheduledAt!)) d.updated(x.reviewId, { when: hit.at });
             touched = true;
           }

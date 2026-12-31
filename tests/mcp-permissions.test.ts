@@ -125,6 +125,7 @@ test("file checks, preferences, transfer and posting are independent grants", ()
   denied(() => call(all, "editor_replace_media", { dryRun: "false" }));
   const publishing: AgentGrant = { ...editor, extras: ["publish"] };
   call(publishing, "editor_publish_write", { ops: [{ op: "title.set", text: "One" }] });
+  call(publishing, "editor_publish_write", { ops: [{ op: "app.route", app: "youtube", to: "hand" }] });
   denied(() => call(publishing, "editor_publish_write", { ops: [{ op: "cover.add", source: "file" }] }));
   for (const name of ["editor_publish_send", "editor_publish_review_status", "editor_post_manage"]) {
     const args = describeTool(name).example;

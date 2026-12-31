@@ -1,10 +1,10 @@
 /**
  * The page may ask Chromium for permissions (camera, notifications, …). NamiCut asks for its devices itself, so the
- * page gets none of them, except full screen: the Publish, Library and Page videos' own ⤢ buttons and the editor's
- * full screen video use it.
+ * page gets none of them, except full screen (the videos' own ⤢ buttons) and writing text to the clipboard (every
+ * Copy button: the hand list, the Post tab, the Page). Reading the clipboard stays refused.
  */
 export function allowPagePermission(permission: string) {
-  return permission === "fullscreen";
+  return permission === "fullscreen" || permission === "clipboard-sanitized-write";
 }
 
 export type MenuItem = { role?: string; label?: string; accelerator?: string; registerAccelerator?: boolean; type?: "separator"; submenu?: MenuItem[]; click?: () => void };

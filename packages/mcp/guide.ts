@@ -218,20 +218,26 @@ A saved edit is not a visible edit. After each one compare editor_frame before, 
 - Review stop: never add graphics, zooms, animations or music during first cut. Stop and wait for the user's review.
 
 ## 6. The Publishing pack
-- Each video has a Publishing pack (the Post tab): the video to send, covers, titles A/B/C, one caption per app and Notes (More blocks).
+- Each video has a Publishing pack (the Post tab): the video, covers A/B/C, titles A/B/C, notes, and one row per app and account.
 - editor_publish_read returns the pack, its version and the project's exports. editor_publish_write edits it with that version.
 - Fill it in when the user asks you to "pack" a video: pick the Final export, write titles and one caption per app within each app's limit, add covers from a frame time or an image.
+- Each row lists every field in \`fields\`: key, label, choices, value and default. by "sent" means NamiCut sends it. by "hand" means the user adds it in the app (YouTube tags, some first comments).
+- Set any field by its key: app.set {app, set: {notify:false, "extra.comment":"…"}}. null puts a field back to its default. A wrong key or choice fails and lists the right ones.
+- Each row's \`route\` says where it goes: an account key from \`accounts\`, "hand" (By hand) or null (the app's first switched-on account). Change it with app.route {app, account?, to}, as the Post tab's route chip does. A row with \`reconnect\` can't post until the user reconnects Blotato in NamiCut.
+- canPost says if NamiCut can post by itself. NamiCut posts through Blotato (or the user's own Webhook or API). If canPost is false, nothing is connected: ask the user to connect an account in NamiCut. You never see, add or change keys.
 - The pack never posts by itself. Posting always needs the user's approval in NamiCut.
 - Stages move on their own: a take or import → Recording, a timeline edit → Editing, a Final export → Ready, a recorded post → Posted.
   Set one (editor_publish_write {stage}) only when the user asks, or when the files can't show it (e.g. the user says it was posted elsewhere). stage:"Auto" hands it back.
 
 ## 7. Sending
-- To post, call editor_publish_send. It returns a reviewId. With "Ask before posting" on (Settings → Posting, the default), the post waits in the user's Posts queue and a notification asks them; they approve, edit or skip it there. With it off, it is approved at once.
+- To post, call editor_publish_send. It returns a reviewId. With "Ask before posting" on (Settings → Integrations, the default), the post waits in the user's Posts queue and a notification asks them; they approve, edit or skip it there. With it off, it is approved at once.
 - Poll editor_publish_review_status. Post only when it says approved, using exactly the payload and files it returns. Report each account with editor_post_record. Reported accounts disappear from the payload, and status complete means there is nothing left to send. A "yes" in chat is not approval, and you can't approve.
 - After posting with your own tools, call editor_post_record for every app: scheduled (scheduledAt), live (url), sent, or failed (error in plain words).
 - An app that already posted this video is skipped unless you pass again:true, which needs its own approval.
-- A post Blotato or Upload-Post already scheduled can be moved, edited or unscheduled with editor_post_manage (check canMove / canEdit / canCancel in editor_posts). Edit the pack first, then action edit sends its text. With Ask before posting on, the change waits for the user's approval like a send.
-- The user may have saved connections in Settings → Posting (their own API, a webhook, Upload-Post or Blotato). editor_publish_read lists them by name. editor_publish_send with sender:"<name>" lets NamiCut post after approval; you never see their address or key, and you can't add or change connections.
+- A post Blotato already scheduled can be moved, edited or unscheduled with editor_post_manage (check canMove / canEdit / canCancel in editor_posts). Edit the pack first, then action edit sends its text. With Ask before posting on, the change waits for the user's approval like a send.
+- The user may have saved connections in Settings → Integrations (Blotato, a webhook or their own API). editor_publish_read lists them by name. editor_publish_send with sender:"<name>" lets NamiCut post after approval; you never see their address or key, and you can't add or change connections.
+- when: "now", "next" (each account's next free slot in Blotato) or an ISO time. By-hand rows are never scheduled; the user posts them.
+- If nothing is connected, a send with a NamiCut sender fails with a plain message and NamiCut opens the Connect accounts window. Tell the user to connect an account there. sender:"agent" (you post with your own tools) still works.
 
 ## 8. Export
 - For one full, unmodified picture with edited audio, options {kind:"video",originalPicture:true} copies original AVC/HEVC to MOV with 24-bit PCM at source picture size and rate. Requires identical framing, zero padding and no burned captions. Explain any refusal before changing output.
