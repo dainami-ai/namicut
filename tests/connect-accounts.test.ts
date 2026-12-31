@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server.edge";
-import { Accounts, Steps, placesOf, rowsOf, targetsOf, type FoundAccount } from "../apps/desktop/renderer/connect-accounts";
+import { Accounts, Steps, placesOf, rowKey, rowsOf, targetsOf, type FoundAccount } from "../apps/desktop/renderer/connect-accounts";
 
 const found: FoundAccount[] = [
   { app: "x", id: "9", label: "Calvin (@calvinhia_ai)", handle: "@calvinhia_ai" },
@@ -119,4 +119,19 @@ test("saving a connection preserves distinct places, including changes during a 
     const next = rowsOf([{ ...account, pages: [...places].reverse() }], saved, rows, true);
     assert.deepEqual(targetsOf(next)[app]?.map(t => t.page), ["a"]);
   }
+});
+
+test("an off page that disappears cannot take a sibling’s place or its switch", () => {
+  const account = found[3];
+  const saved = { facebook: account.pages!.map(p => ({ account: account.id, label: account.label, page: p.id, pageLabel: p.label })) };
+  const before = rowsOf([account], saved, [], true);
+  before[0].on = false;
+  const remaining = { ...account, pages: account.pages!.slice(1) };
+  const after = rowsOf([remaining], saved, before, true);
+  const again = rowsOf([remaining], saved, after, true);
+  assert.equal(new Set(again.map(rowKey)).size, 2);
+  assert.deepEqual(again.map(r => [r.place, r.on]), [["f1", false], ["f2", true]]);
+  assert.deepEqual(targetsOf(again), { facebook: [saved.facebook[1]] });
+  const html = renderToStaticMarkup(React.createElement(Accounts, { rows: again, onSwitch: () => {}, onPlace: () => {} }));
+  assert.match(html, /aria-checked="true" aria-label="Post to Facebook/);
 });

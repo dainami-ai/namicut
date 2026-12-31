@@ -42,7 +42,9 @@ export function postManager(d: ManageDeps) {
 
   /** Resolve an ID-only submission or an old preview. Never use a preview for a destructive action. */
   async function confirm(directory: string, p: Post, key: string) {
-    if (p.scheduleId || (p.confirmedTime === true && p.scheduledAt)) return true;
+    // A stored time is for display only. After an ambiguous lookup, the intended
+    // post can move and leave a different post alone at the old time.
+    if (p.scheduleId) return true;
     if (!p.externalId) return false;
     const [status] = await pollProvider("blotato", key, [{ app: p.app, ...acct(p), id: p.externalId }]);
     if (status?.status === "live" || status?.status === "failed") {
@@ -51,6 +53,7 @@ export function postManager(d: ManageDeps) {
       return false;
     }
     if (status?.status !== "scheduled" || !status.scheduledAt) return false;
+    if (p.confirmedTime && status.scheduledAt === p.scheduledAt) return true;
     const saved = await recordPost(directory, ref(p), { app: p.app, ...acct(p), status: "scheduled", scheduledAt: status.scheduledAt, confirmedTime: true }, p);
     Object.assign(p, saved);
     return true;

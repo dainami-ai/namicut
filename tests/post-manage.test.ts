@@ -344,11 +344,12 @@ test("an ID-only slot survives restart and only the confirmed schedule can be ca
   const preview = "2099-01-02T10:00:00.000Z", actual = "2099-01-02T11:00:00.000Z";
   const draft = { accountId: "yt1", content: { platform: "youtube", text: "My video" } };
   let pending = true, ambiguous = true;
+  const moved = "2099-01-02T12:00:00.000Z";
   const { base, seen } = await api(t, (method, u) => {
-    if (u === "/posts/sub") return { body: { status: "scheduled", ...(pending ? {} : { scheduledTime: actual }) } };
+    if (u === "/posts/sub") return { body: { status: "scheduled", ...(pending ? {} : { scheduledTime: ambiguous ? actual : moved }) } };
     if (u.startsWith("/schedules?")) return { body: { items: [
-      { id: "old", scheduledAt: preview, draft }, { id: "correct", scheduledAt: actual, draft },
-      ...(ambiguous ? [{ id: "similar", scheduledAt: actual, draft }] : []),
+      { id: "old", scheduledAt: preview, draft }, { id: "correct", scheduledAt: ambiguous ? actual : moved, draft },
+      { id: "similar", scheduledAt: actual, draft },
     ] } };
     return { status: method === "DELETE" && u === "/schedules/correct" ? 204 : 404 };
   });
@@ -369,7 +370,15 @@ test("an ID-only slot survives restart and only the confirmed schedule can be ca
   assert.equal(unresolved.scheduleId, undefined);
   await assert.rejects(manager().cancel(dir, "P", "r1"), /may still publish/);
   assert.equal(seen.filter(x => x.method === "DELETE").length, 0);
+  // The intended post moves away. The lookalike is now alone at the old time.
   ambiguous = false;
+  pending = true;
+  await manager().sync([{ id: "P", directory: dir }]);
+  assert.equal((await readPosts(dir)).posts[0].scheduleId, undefined, "no cached time when status is incomplete");
+  pending = false;
+  await assert.rejects(manager().cancel(dir, "P", "r1"), /schedule changed/);
+  assert.equal(seen.filter(x => x.method === "DELETE").length, 0);
+  assert.equal((await readPosts(dir)).posts[0].scheduledAt, moved);
   await manager().learnIds(dir, "r1");
   assert.equal((await readPosts(dir)).posts[0].scheduleId, "correct");
   await manager().cancel(dir, "P", "r1");

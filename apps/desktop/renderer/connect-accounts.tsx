@@ -69,7 +69,7 @@ export function ConnectHost() {
 
 /* ---------- One row per saved destination, including unavailable ones ---------- */
 
-export type Row = { app: PageApp; account: FoundAccount; on: boolean; place: string; kept?: Target; unavailable?: Target; removed?: boolean };
+export type Row = { app: PageApp; account: FoundAccount; on: boolean; place: string; kept?: Target; missingPlace?: Target; removed?: boolean };
 export const rowKey = (r: Row) => JSON.stringify([r.app, r.account.id, r.place]);
 
 /** The place menu's choices for an account: its pages or boards, with "You" first where the app allows it. */
@@ -82,7 +82,7 @@ export function placesOf(a: FoundAccount): { id: string; label: string }[] {
 
 function choice(r: Row): Target {
   const page = placesOf(r.account).find(p => p.id === r.place);
-  return r.unavailable ?? r.kept ?? { account: r.account.id, label: r.account.label, ...(page?.id ? { page: page.id, pageLabel: page.label } : {}) };
+  return r.missingPlace ?? r.kept ?? { account: r.account.id, label: r.account.label, ...(page?.id ? { page: page.id, pageLabel: page.label } : {}) };
 }
 
 /** A refresh reconciles the current edits, even when one login owns several pages. */
@@ -109,8 +109,10 @@ export function rowsOf(accounts: FoundAccount[], saved: Partial<Record<PageApp, 
         const place = t.page ?? YOU, on = edits[i]?.on ?? !t.unavailable;
         if (!a || a.expired) {
           rows.push({ app, account: a ?? { app, id, label: t.pageLabel ?? t.label, expired: true }, on, place, kept: t });
-        } else if (place && !places.some(p => p.id === place) && (on || t.unavailable || edits[i]?.unavailable)) {
-          rows.push({ app, account: a, place, on: false, unavailable: t });
+        } else if (place && !places.some(p => p.id === place)) {
+          // Preserve the row identity even when switched off. Never borrow a sibling’s place.
+          const unavailable = on ? { ...t, unavailable: true } : t;
+          rows.push({ app, account: a, place, on: false, missingPlace: unavailable });
         } else {
           const available = places.some(p => p.id === place) ? place : places[0]?.id ?? YOU;
           rows.push({ app, account: a, place: available, on: on && (!PLACE[app]?.required || !!available) });
@@ -125,8 +127,8 @@ export function rowsOf(accounts: FoundAccount[], saved: Partial<Record<PageApp, 
 export function targetsOf(rows: Row[]): Partial<Record<PageApp, Target[]>> {
   const out: Partial<Record<PageApp, Target[]>> = {};
   for (const r of rows) {
-    if (r.removed || (!r.on && !r.unavailable)) continue;
-    (out[r.app] ??= []).push(r.unavailable ? { ...r.unavailable, unavailable: true } : choice(r));
+    if (r.removed || (!r.on && !r.missingPlace?.unavailable)) continue;
+    (out[r.app] ??= []).push(choice(r));
   }
   return out;
 }
@@ -228,7 +230,7 @@ function BlotatoPane({ start, onClose, onSaved }: { start?: Sender } & Pane) {
   return (
     <>
       {rows ? (
-        <Accounts rows={rows} onSwitch={(k, on) => set(k, { on })} onPlace={(k, place) => set(k, { place, unavailable: undefined })} onRemove={k => set(k, { removed: true })} />
+        <Accounts rows={rows} onSwitch={(k, on) => set(k, { on })} onPlace={(k, place) => set(k, { place, missingPlace: undefined })} onRemove={k => set(k, { removed: true })} />
       ) : (
         <Steps value={key} busy={busy === "check"} hasKey={!!start?.hasKey} onChange={(v) => { setKey(v); setError(""); }} onCheck={() => void check(key)} />
       )}
@@ -237,7 +239,7 @@ function BlotatoPane({ start, onClose, onSaved }: { start?: Sender } & Pane) {
         {rows && <button className="post-button" onClick={() => openLink(BLOTATO.accounts)}>Link more<Out /></button>}
         <span className="bc-sp" />
         <button className="post-button" disabled={busy === "save"} onClick={onClose}>Cancel</button>
-        <button className={`post-button ${rows ? "home-primary" : ""}`} disabled={!rows || !!busy || !rows.some((r) => !r.removed && (r.on || r.unavailable))} onClick={() => void save()}>
+        <button className={`post-button ${rows ? "home-primary" : ""}`} disabled={!rows || !!busy || !rows.some((r) => !r.removed && (r.on || r.missingPlace?.unavailable))} onClick={() => void save()}>
           {busy === "save" ? "Saving…" : "Save"}
         </button>
       </footer>
@@ -294,7 +296,7 @@ export function Accounts({ rows, onSwitch, onPlace, onRemove }: { rows: Row[]; o
           <div key={k} className={r.on ? "" : "off"} role="listitem" data-row={k}>
             <LogoState bad={r.account.expired}><AppIcon app={r.app} /></LogoState>
             <b>{name}</b>
-            <span className="bc-h" title={r.account.label}>{r.unavailable ? "Unavailable" : who}</span>
+            <span className="bc-h" title={r.account.label}>{r.missingPlace ? "Unavailable" : who}</span>
             <span className="bc-sp" />
             {r.account.expired ? (
               <>
@@ -305,9 +307,9 @@ export function Accounts({ rows, onSwitch, onPlace, onRemove }: { rows: Row[]; o
               </>
             ) : (
               <>
-                {PLACE[r.app] && <PlaceMenu what={PLACE[r.app]!.what} app={name} places={places} unavailable={r.unavailable?.pageLabel ?? r.unavailable?.page} value={r.place} onPick={(p) => onPlace(k, p)} />}
-                {r.unavailable && <button className="post-button" onClick={() => onRemove?.(k)}>Remove</button>}
-                <button className={`post-switch ${r.on ? "on" : ""}`} role="switch" aria-checked={r.on} disabled={!usable || !!r.unavailable}
+                {PLACE[r.app] && <PlaceMenu what={PLACE[r.app]!.what} app={name} places={places} unavailable={r.missingPlace?.pageLabel ?? r.missingPlace?.page} value={r.place} onPick={(p) => onPlace(k, p)} />}
+                {r.missingPlace && <button className="post-button" onClick={() => onRemove?.(k)}>Remove</button>}
+                <button className={`post-switch ${r.on ? "on" : ""}`} role="switch" aria-checked={r.on} disabled={!usable || !!r.missingPlace}
                   aria-label={`Post to ${name} · ${who}`} onClick={() => onSwitch(k, !r.on)} />
               </>
             )}
