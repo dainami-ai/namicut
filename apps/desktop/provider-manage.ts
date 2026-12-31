@@ -22,7 +22,7 @@ export const manageOf = (kind: SenderKindAll | undefined): Manage => ({ move: ca
 export const managed = (kind: SenderKindAll | undefined): kind is ProviderKind => can(kind, "list");
 
 /** One post scheduled at the service (one schedule per app). */
-export type Scheduled = { id: string; at: string; app?: PageApp; accountId?: string; text?: string };
+export type Scheduled = { id: string; at: string; app?: PageApp; accountId?: string; place?: string; text?: string };
 /** One change at the service: which schedule ids went through, and the first refusal in plain words. */
 export type ManageResult = { done: string[]; error?: string; status?: number };
 type Opts = { base?: string };
@@ -53,7 +53,7 @@ export async function listScheduled(kind: ProviderKind, key: string, opts: Opts 
     if (!r.res.ok) throw new Error(httpError(kind, r.res.status, r.body, r.text));
     if (!Array.isArray(r.body?.items)) throw new Error("Blotato sent a list NamiCut doesn't understand.");
     for (const x of r.body.items) if (x?.id && x.scheduledAt)
-      out.push({ id: String(x.id), at: new Date(x.scheduledAt).toISOString(), app: appOf(x.draft?.content?.platform ?? x.draft?.target?.targetType),
+      out.push({ id: String(x.id), place: String(x.draft?.target?.pageId ?? x.draft?.target?.boardId ?? x.draft?.target?.channelId ?? x.draft?.target?.locationId ?? ""), at: new Date(x.scheduledAt).toISOString(), app: appOf(x.draft?.content?.platform ?? x.draft?.target?.targetType),
         accountId: x.draft?.accountId != null ? String(x.draft.accountId) : x.account?.id != null ? String(x.account.id) : undefined, text: typeof x.draft?.content?.text === "string" ? x.draft.content.text : undefined });
     cursor = typeof r.body.cursor === "string" ? r.body.cursor : "";
     if (!cursor) return out;
@@ -65,10 +65,11 @@ export async function listScheduled(kind: ProviderKind, key: string, opts: Opts 
  * Blotato: finds each post's schedule id in the list (same account, platform and time; same text when known), in the
  * order asked. Only a single match counts: two look-alike posts stay unresolved rather than risk changing the wrong one.
  */
-export function matchBlotato(list: Scheduled[], want: { app: PageApp; accountId: string; at: string; text?: string }[], taken = new Set<string>()): (string | undefined)[] {
+export function matchBlotato(list: Scheduled[], want: { app: PageApp; accountId: string; at: string; place?: string; text?: string }[], taken = new Set<string>()): (string | undefined)[] {
   return want.map((w) => {
-    const hits = list.filter((x) => !taken.has(x.id) && x.app === w.app && x.accountId === w.accountId && Date.parse(x.at) === Date.parse(w.at) && (w.text === undefined || x.text === undefined || x.text === w.text));
-    if (hits.length !== 1) return undefined;
+    const hits = list.filter((x) => x.app === w.app && !!w.accountId && x.accountId === w.accountId &&
+      (x.place ?? "") === (w.place ?? "") && Date.parse(x.at) === Date.parse(w.at) && (w.text === undefined || x.text === w.text));
+    if (hits.length !== 1 || taken.has(hits[0].id)) return undefined;
     taken.add(hits[0].id);
     return hits[0].id;
   });

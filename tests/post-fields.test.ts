@@ -74,6 +74,9 @@ test("acceptance 7: every field of every app, changed, arrives in the request th
     let body: unknown = {};
     if (req.method === "PUT") puts.set(`https://database.blotato.io${u}`, raw);
     else if (u === "/users/me/accounts") body = { items: PAGE_APPS.map((app) => ({ id: ACCOUNT[app], platform: app === "x" ? "twitter" : app })) };
+    else if (u.endsWith("/subaccounts")) body = { items: [{ id: PLACED.facebook }] };
+    else if (u.startsWith("/social/pinterest/boards?")) body = { items: [{ id: PLACED.pinterest }] };
+    else if (u.startsWith("/integrations/oauth2/")) body = { items: [{ id: u.includes("/discord/") ? PLACED.discord : PLACED.googlebusiness, isActive: true }] };
     else if (u === "/media/uploads") { n++; body = { presignedUrl: `${base}/f/${n}`, publicUrl: `https://database.blotato.io/f/${n}` }; }
     else if (u === "/posts") { posts.push(JSON.parse(raw)); body = { postSubmissionId: `s${posts.length}` }; }
     res.writeHead(u === "/posts" || u === "/media/uploads" ? 201 : 200, { "content-type": "application/json" });

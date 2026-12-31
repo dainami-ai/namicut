@@ -266,3 +266,40 @@ test("Blotato connect: the four new apps; Discord channels and Google locations,
     "/integrations/oauth2/discord/channels?accountId=9", "/integrations/oauth2/googlebusiness/locations?accountId=11"]);
   assert.ok(m.seen.every((r) => r.method === "GET"), "connecting never posts");
 });
+
+test("a rejected thumbnail stops YouTube only, without submitting the affected row", async t => {
+  const normal = blotatoRoute();
+  const m = await api(t, (r, base) => r.method === "PUT" && r.headers["content-type"]?.startsWith("image/") ? { status: 503 } : normal(r, base));
+  const r = await deliverProvider(bl, "good-key", payload(null), await files(t), { base: m.base });
+  assert.equal(r.posts[0].status, "failed");
+  assert.match(r.posts[0].error!, /cover|thumbnail/i);
+  assert.deepEqual(m.seen.filter(x => x.url === "/posts").map(x => x.json.post.accountId), ["1002", "1003"]);
+});
+
+test("a slot preview is never saved as an assigned time", async t => {
+  const normal = blotatoRoute();
+  const m = await api(t, (r, base) => r.url.includes("next-available") ? { body: { slot: { slotTime: WHEN } } } : normal(r, base));
+  const r = await deliverProvider(bl, "good-key", { ...payload(null), slot: true }, await files(t), { base: m.base });
+  assert.ok(r.posts.every(p => p.status === "scheduled" && p.id && !p.scheduledAt));
+});
+
+test("a missing Facebook page stops delivery even when the account still exists", async t => {
+  const normal = blotatoRoute();
+  const m = await api(t, (r, base) => r.url.endsWith("/subaccounts") ? { body: { items: [{ id: "other" }] } } : normal(r, base));
+  const v = payload(null);
+  const r = await deliverProvider(bl, "good-key", { ...v, posts: [v.posts[2]] }, await files(t), { base: m.base });
+  assert.equal(r.posts[0].status, "failed");
+  assert.equal(m.seen.filter(x => x.method === "POST").length, 0);
+});
+
+test("unreadable and missing covers block only the posts that require them", async t => {
+  const f = await files(t);
+  const m = await api(t, blotatoRoute());
+  const v = payload(null);
+  const r = await deliverProvider(bl, "good-key", v, { ...f, cover: null }, { base: m.base });
+  assert.equal(r.posts[0].status, "failed");
+  assert.equal(r.posts[1].status, "sending");
+  const retry = await deliverProvider(bl, "good-key", { ...v, posts: [v.posts[0]] }, f, { base: m.base });
+  assert.equal(retry.posts[0].status, "sending");
+  assert.deepEqual(m.seen.filter(x => x.url === "/posts").map(x => x.json.post.accountId), ["1002", "1003", "1001"]);
+});

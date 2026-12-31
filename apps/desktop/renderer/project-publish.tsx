@@ -743,8 +743,7 @@ function SendBar({ pack, project, route, connected, posts, pending, problems, sl
   /** Saves the pack (creating it from the empty layout first) before anything is sent. */
   ensure: () => Promise<void>; flush: () => Promise<void>;
   onShow: (id: string) => void; setError: (s: string) => void;
-  /** After a send through a service: the rows that went (to open Finish on <app>). `after`: once the by-hand list this press opened is closed. */
-  onFinish: (rows: PackApp[], after: boolean) => void;
+  onFinish: (rows: PackApp[], ids: string[]) => void;
 }) {
   const [mine, setMine] = useState<Date | null>(null);
   useEffect(() => setMine(recoveryTime ? new Date(recoveryTime) : null), [recoveryTime]);
@@ -792,7 +791,7 @@ function SendBar({ pack, project, route, connected, posts, pending, problems, sl
     if (!waiting) { setSlotOn(false); return setMine(d); }
     void run(async () => { await window.nami.call("reviewEdit", { reviewId: waiting.id, when: d?.toISOString() ?? null }); });
   };
-  /** Sends some rows: the ones that go through a service (at the picked time), or the by-hand ones (never a time). True when it opened the by-hand list. */
+  /** Sends some rows: the ones that go through a service (at the picked time), or the by-hand ones (never a time). */
   const send = async (rows: typeof todo, byHand: boolean) => {
     await ensure();
     const saved = await PACK_KIND.read(project.id);
@@ -803,13 +802,18 @@ function SendBar({ pack, project, route, connected, posts, pending, problems, sl
     });
     const shown = out.find((r) => r.senderKind === "manual");
     if (shown) onShow(shown.id);
-    return !!shown;
+    return out;
   };
   /** The one Post button: the rows that go through an account first, then the by-hand list for the rest. */
   const go = () => run(async () => {
-    if (auto.length) { await send(auto, false); setMine(null); setSlotOn(false); setSlots(undefined); }
-    const listed = hand.length > 0 && (await send(hand, true));
-    if (auto.length) onFinish(auto.map((r) => r.a), listed);
+    setError("");
+    const sent = auto.length ? await send(auto, false) : [];
+    if (sent.length) { setMine(null); setSlotOn(false); setSlots(undefined); }
+    try {
+      if (hand.length) await send(hand, true);
+    } finally {
+      if (sent.length) onFinish(auto.map(r => r.a), sent.map(r => r.id));
+    }
   });
   const approve = () => run(async () => {
     await flush();
@@ -938,9 +942,21 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
   };
   // After a send through a service: Finish on <app>, for the first row that still has something by hand.
   const finishNow = (rows: PackApp[]) => { const a = pack && rows.find((x) => handItems(routeOf(route.get(rowOf(x))), pack, x).length > 0); if (a) openList(rowOf(a))(); };
-  // The same press also opened the by-hand list: Finish waits until that one is closed.
-  const [finishAfter, setFinishAfter] = useState<PackApp[] | null>(null);
-  const finish = (rows: PackApp[], after: boolean) => (after ? setFinishAfter(rows) : finishNow(rows));
+  // Wait for the actual submission results and any open by-hand list before suggesting next steps.
+  const [finishing, setFinishing] = useState<{ rows: PackApp[]; ids: string[] } | null>(null);
+  useEffect(() => { setFinishing(null); setShowing(null); }, [project.id]);
+  useEffect(() => {
+    if (!finishing || showing) return;
+    const results = finishing.ids.map(id => publishing.reviews.find(r => r.id === id));
+    if (results.some(r => !r?.delivery || r.delivery.state === "sending")) return;
+    const failed = results.find(r => r?.delivery?.state === "failed");
+    setFinishing(null);
+    if (failed) {
+      setShowing(failed.id);
+      return;
+    }
+    finishNow(finishing.rows);
+  }, [finishing, showing, publishing.reviews]);
   // Small window: the video is a small picture beside Video and Cover, as tall as the two (see post-tab.css).
   const left = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState<number | null>(null);
@@ -1089,10 +1105,10 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
           )}
         </div>
         {pack && (
-          <SendBar pack={pack} project={project} route={route} connected={channels.length > 0} posts={publishing.posts} pending={pending} busy={busy} held={held} recoveryTime={recoveryTime}
+          <SendBar pack={pack} project={project} route={route} connected={channels.length > 0} posts={publishing.posts} pending={pending} busy={busy || !!finishing} held={held} recoveryTime={recoveryTime}
             problems={problems} slots={slots} setSlots={setSlots} slotOn={slotOn} setSlotOn={setSlotOn}
             onUnschedule={() => setUnscheduling(true)} onLeave={() => setSchedId(null)}
-            ensure={ensure} flush={doc.flush} onShow={setShowing} onFinish={finish} setError={doc.setError} />
+            ensure={ensure} flush={doc.flush} onShow={setShowing} onFinish={(rows, ids) => setFinishing({ rows, ids })} setError={doc.setError} />
         )}
       </div>
       {redo && scheduled && (
@@ -1104,7 +1120,7 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
           onConfirm={() => act(async () => { await window.nami.call("postCancel", { projectId: project.id, reviewId: scheduled.id }); setUnscheduling(false); setSchedId(null); })} />
       )}
       {shown && <PostResultDialog review={shown} posts={publishing.posts} vertical={vertical} setError={doc.setError}
-        onClose={() => { setShowing(null); if (finishAfter) { finishNow(finishAfter); setFinishAfter(null); } }} />}
+        onClose={() => setShowing(null)} />}
     </section>
   );
 }

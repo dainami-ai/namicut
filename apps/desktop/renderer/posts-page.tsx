@@ -335,6 +335,14 @@ export function PostsPage({ busy: appBusy, shown, setShown, edit }: {
         </div>
       </div>
       {error && <div role="alert" className="home-error">{error}<button onClick={() => setError("")}>Dismiss</button></div>}
+      {items.some(x => x.needsScheduleCheck) && <div role="status" className="home-error">
+        A Blotato schedule is unconfirmed. It may still publish. Check Blotato before posting again.
+        <button disabled={busy} onClick={() => void act(async () => {
+          const result = await window.nami.call("postsSync");
+          if (result?.error) setError(result.error);
+          setItems(await window.nami.call("postsAll"));
+        })}>Refresh</button>
+      </div>}
       {view !== "list" && (
         <div className="posts-cal-head">
           <button className="posts-icon-button" aria-label="Previous" onClick={() => step(-1)}><Chev left /></button>

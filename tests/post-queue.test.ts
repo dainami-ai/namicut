@@ -112,3 +112,14 @@ test("the queue is kept on disk: waiting posts survive a restart, old decided on
     assert.deepEqual(outstandingAgentPosts(agentSend, [recorded, { ...recorded, account: "second", status: "failed" }]), []);
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
+
+test("a slot without a verified time never uses the creation or preview time in Posts", () => {
+  for (const scheduledAt of [undefined, "2099-01-02T10:00:00Z"]) {
+    const record = post({ status: "scheduled", externalId: "sub", scheduledAt });
+    const [item] = postItems([{ id: "P", name: "Test", posts: [record] }], []);
+    assert.equal(item.state, "unconfirmed");
+    assert.equal(item.when, null);
+    assert.equal(item.manage, undefined);
+    assert.equal(item.needsScheduleCheck, true);
+  }
+});

@@ -15,7 +15,7 @@ export const KINDS: readonly Kind[] = ["blotato", "webhook", "custom"];
 export const KIND_TITLE: Record<Kind, string> = { blotato: "Blotato", webhook: "Webhook", custom: "Your own API" };
 
 /** One ticked account in a saved Blotato connection (the same shape main keeps). */
-export type Target = { account: string; label: string; page?: string; pageLabel?: string; profile?: string };
+export type Target = { account: string; label: string; page?: string; pageLabel?: string; profile?: string; unavailable?: boolean };
 export type FoundAccount = { app: PageApp; id: string; label: string; handle?: string; expired?: boolean; pages?: { id: string; label: string }[] };
 /** A saved connection as the renderer sees it: never the key, only whether one is set. */
 export type Sender = {
@@ -67,10 +67,10 @@ export function ConnectHost() {
   return <ConnectAccounts key={`${r.kind}/${r.id ?? ""}`} senders={r.senders} kind={r.kind} id={r.id} onClose={() => show(null)} onSaved={() => { show(null); r.onSaved?.(); }} />;
 }
 
-/* ---------- Rows: one per account, from the live list and what is saved ---------- */
+/* ---------- One row per saved destination, including unavailable ones ---------- */
 
-export type Row = { app: PageApp; account: FoundAccount; on: boolean; place: string; kept?: Target };
-export const rowKey = (r: { app: PageApp; account: { id: string } }) => `${r.app}/${r.account.id}`;
+export type Row = { app: PageApp; account: FoundAccount; on: boolean; place: string; kept?: Target; unavailable?: Target; removed?: boolean };
+export const rowKey = (r: Row) => JSON.stringify([r.app, r.account.id, r.place]);
 
 /** The place menu's choices for an account: its pages or boards, with "You" first where the app allows it. */
 export function placesOf(a: FoundAccount): { id: string; label: string }[] {
@@ -80,41 +80,53 @@ export function placesOf(a: FoundAccount): { id: string; label: string }[] {
   return need.required ? pages : [{ id: YOU, label: "You" }, ...pages];
 }
 
-/**
- * The account rows in app order. Saved accounts keep their switch and place. A new connection starts with every
- * account on, and so does an account that shows up when the list reads again (after "Link more"). An app that needs a
- * place it doesn't have can't be on. With keep, a saved account the list no longer has stays as a row that needs
- * reconnecting (it was unlinked at the service), and is saved again as it was.
- */
+function choice(r: Row): Target {
+  const page = placesOf(r.account).find(p => p.id === r.place);
+  return r.unavailable ?? r.kept ?? { account: r.account.id, label: r.account.label, ...(page?.id ? { page: page.id, pageLabel: page.label } : {}) };
+}
+
+/** A refresh reconciles the current edits, even when one login owns several pages. */
 export function rowsOf(accounts: FoundAccount[], saved: Partial<Record<PageApp, Target[]>> | undefined, prev: Row[] = [], keep = false): Row[] {
   const rows: Row[] = [];
   for (const app of PAGE_APPS) {
-    if (keep)
-      for (const t of (saved?.[app] ?? []).filter((x) => !accounts.some((a) => a.app === app && a.id === x.account)))
-        rows.push({ app, account: { app, id: t.account, label: t.pageLabel ?? t.label, expired: true }, on: prev.find((r) => r.app === app && r.account.id === t.account)?.on ?? true, place: t.page ?? YOU, kept: t });
-    for (const a of accounts.filter((x) => x.app === app)) {
-      const places = placesOf(a);
-      const had = prev.find((r) => rowKey(r) === rowKey({ app, account: a }));
-      const t = (saved?.[app] ?? []).find((x) => x.account === a.id);
-      const pick = had?.place ?? t?.page ?? YOU;
-      const place = !PLACE[app] ? YOU : places.some((p) => p.id === pick) ? pick : places[0]?.id ?? YOU;
-      const usable = !PLACE[app]?.required || places.length > 0;
-      // The saved page or board is gone: the row starts off, so Save never moves its posts to another place unasked.
-      const lost = !had && !!PLACE[app] && !!t?.page && !places.some((p) => p.id === t.page);
-      const on = usable && !lost && (had ? had.on : prev.length || !saved ? true : !!t);
-      rows.push({ app, account: a, on, place });
+    const live = accounts.filter(a => a.app === app);
+    const before = prev.filter(r => r.app === app);
+    const selected = saved?.[app] ?? [];
+    const ids = new Set(live.map(a => a.id));
+    if (keep) for (const t of selected) ids.add(t.account);
+    for (const r of before) ids.add(r.account.id);
+    for (const id of ids) {
+      const a = live.find(x => x.id === id);
+      const edits = before.filter(r => r.account.id === id);
+      const targets = edits.length ? edits.map(choice) : selected.filter(t => t.account === id);
+      const places = a ? placesOf(a) : [];
+      if (!targets.length && a) {
+        const on = !saved && !prev.length && (!PLACE[app]?.required || !!places.length);
+        rows.push({ app, account: a, place: places[0]?.id ?? YOU, on });
+      }
+      targets.forEach((t, i) => {
+        if (edits[i]?.removed) { rows.push(edits[i]); return; }
+        const place = t.page ?? YOU, on = edits[i]?.on ?? !t.unavailable;
+        if (!a || a.expired) {
+          rows.push({ app, account: a ?? { app, id, label: t.pageLabel ?? t.label, expired: true }, on, place, kept: t });
+        } else if (place && !places.some(p => p.id === place) && (on || t.unavailable || edits[i]?.unavailable)) {
+          rows.push({ app, account: a, place, on: false, unavailable: t });
+        } else {
+          const available = places.some(p => p.id === place) ? place : places[0]?.id ?? YOU;
+          rows.push({ app, account: a, place: available, on: on && (!PLACE[app]?.required || !!available) });
+        }
+      });
     }
   }
   return rows;
 }
 
-/** What Save stores: the switched-on accounts per app, each with its place. */
+/** An unavailable selection stays saved but cannot route a post. */
 export function targetsOf(rows: Row[]): Partial<Record<PageApp, Target[]>> {
   const out: Partial<Record<PageApp, Target[]>> = {};
-  for (const r of rows.filter((x) => x.on)) {
-    if (r.kept) { (out[r.app] ??= []).push(r.kept); continue; }
-    const page = r.place ? placesOf(r.account).find((p) => p.id === r.place) : undefined;
-    (out[r.app] ??= []).push({ account: r.account.id, label: r.account.label, ...(page ? { page: page.id, pageLabel: page.label } : {}) });
+  for (const r of rows) {
+    if (r.removed || (!r.on && !r.unavailable)) continue;
+    (out[r.app] ??= []).push(r.unavailable ? { ...r.unavailable, unavailable: true } : choice(r));
   }
   return out;
 }
@@ -159,18 +171,22 @@ function BlotatoPane({ start, onClose, onSaved }: { start?: Sender } & Pane) {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [busy, setBusy] = useState<"" | "check" | "save">("");
   const [error, setError] = useState("");
+  // Slow focus refreshes must not replace a newer discovery or a saved choice.
+  const latest = useRef(0);
   const typed = useRef<string | undefined>(undefined);
 
   /** Reads the accounts live. No key: the saved one (main keeps it). */
   const check = async (k?: string, quiet = false) => {
+    const request = ++latest.current;
     if (!quiet) { setBusy("check"); setError(""); }
     try {
       const r: Check = await window.nami.call("publishingTest", { sender: { id: start?.id, kind: "blotato", name: start?.name ?? "Blotato" }, ...(k !== undefined ? { key: k } : {}) });
+      if (request !== latest.current) return;
       if (!r.ok || !r.found) { if (!quiet) setError(r.error ? plain(r.error) : "Key check failed."); return; }
       typed.current = k;
       setRows((prev) => rowsOf(r.found!.accounts, start?.targets, prev ?? [], k === undefined));
     } catch (e) {
-      if (!quiet) setError(plain(e));
+      if (!quiet && request === latest.current) setError(plain(e));
     } finally {
       if (!quiet) setBusy("");
     }
@@ -180,14 +196,15 @@ function BlotatoPane({ start, onClose, onSaved }: { start?: Sender } & Pane) {
 
   // "Link more" sends people to Blotato; the list reads again when they come back.
   useEffect(() => {
-    if (!rows) return;
+    if (!rows || busy) return;
     const back = () => void check(typed.current, true);
     window.addEventListener("focus", back);
     return () => window.removeEventListener("focus", back);
-  }, [!!rows]);
+  }, [!!rows, busy]);
 
   const save = async () => {
     if (!rows) return;
+    ++latest.current;
     const targets = targetsOf(rows);
     const apps = PAGE_APPS.filter((a) => targets[a]?.length);
     setBusy("save");
@@ -205,12 +222,13 @@ function BlotatoPane({ start, onClose, onSaved }: { start?: Sender } & Pane) {
     }
   };
 
-  const set = (k: string, change: Partial<Row>) => setRows((rs) => rs && rs.map((r) => (rowKey(r) === k ? { ...r, ...change } : r)));
+  const set = (k: string, change: Partial<Row>) => setRows(rs => rs && rs.map(r =>
+    !r.removed && rowKey(r) === k ? { ...r, ...change } : r));
 
   return (
     <>
       {rows ? (
-        <Accounts rows={rows} onSwitch={(k, on) => set(k, { on })} onPlace={(k, place) => set(k, { place })} />
+        <Accounts rows={rows} onSwitch={(k, on) => set(k, { on })} onPlace={(k, place) => set(k, { place, unavailable: undefined })} onRemove={k => set(k, { removed: true })} />
       ) : (
         <Steps value={key} busy={busy === "check"} hasKey={!!start?.hasKey} onChange={(v) => { setKey(v); setError(""); }} onCheck={() => void check(key)} />
       )}
@@ -219,7 +237,7 @@ function BlotatoPane({ start, onClose, onSaved }: { start?: Sender } & Pane) {
         {rows && <button className="post-button" onClick={() => openLink(BLOTATO.accounts)}>Link more<Out /></button>}
         <span className="bc-sp" />
         <button className="post-button" disabled={busy === "save"} onClick={onClose}>Cancel</button>
-        <button className={`post-button ${rows ? "home-primary" : ""}`} disabled={!rows || !!busy || !rows.some((r) => r.on)} onClick={() => void save()}>
+        <button className={`post-button ${rows ? "home-primary" : ""}`} disabled={!rows || !!busy || !rows.some((r) => !r.removed && (r.on || r.unavailable))} onClick={() => void save()}>
           {busy === "save" ? "Saving…" : "Save"}
         </button>
       </footer>
@@ -263,19 +281,20 @@ export function Steps({ value, busy, hasKey, onChange, onCheck }: { value: strin
 }
 
 /** After the key works: one row per account. Its state is the small badge on its logo; words and Reconnect only when it needs relinking. */
-export function Accounts({ rows, onSwitch, onPlace }: { rows: Row[]; onSwitch: (key: string, on: boolean) => void; onPlace: (key: string, place: string) => void }) {
+export function Accounts({ rows, onSwitch, onPlace, onRemove }: { rows: Row[]; onRemove?: (key: string) => void; onSwitch: (key: string, on: boolean) => void; onPlace: (key: string, place: string) => void }) {
   return (
     <div className="bc-accts" role="list">
       {rows.length === 0 && <div className="bc-empty" role="listitem">No accounts</div>}
-      {rows.map((r) => {
+      {rows.filter(r => !r.removed).map((r) => {
         const k = rowKey(r), name = APP_NAMES[r.app], who = r.account.handle ?? r.account.label;
-        const places = placesOf(r.account);
+        const places = placesOf(r.account).filter(p => !rows.some(other => other !== r && !other.removed &&
+          other.app === r.app && other.account.id === r.account.id && other.place === p.id));
         const usable = !PLACE[r.app]?.required || places.length > 0;
         return (
           <div key={k} className={r.on ? "" : "off"} role="listitem" data-row={k}>
             <LogoState bad={r.account.expired}><AppIcon app={r.app} /></LogoState>
             <b>{name}</b>
-            <span className="bc-h" title={r.account.label}>{who}</span>
+            <span className="bc-h" title={r.account.label}>{r.unavailable ? "Unavailable" : who}</span>
             <span className="bc-sp" />
             {r.account.expired ? (
               <>
@@ -286,8 +305,9 @@ export function Accounts({ rows, onSwitch, onPlace }: { rows: Row[]; onSwitch: (
               </>
             ) : (
               <>
-                {PLACE[r.app] && <PlaceMenu what={PLACE[r.app]!.what} app={name} places={places} value={r.place} onPick={(p) => onPlace(k, p)} />}
-                <button className={`post-switch ${r.on ? "on" : ""}`} role="switch" aria-checked={r.on} disabled={!usable}
+                {PLACE[r.app] && <PlaceMenu what={PLACE[r.app]!.what} app={name} places={places} unavailable={r.unavailable?.pageLabel ?? r.unavailable?.page} value={r.place} onPick={(p) => onPlace(k, p)} />}
+                {r.unavailable && <button className="post-button" onClick={() => onRemove?.(k)}>Remove</button>}
+                <button className={`post-switch ${r.on ? "on" : ""}`} role="switch" aria-checked={r.on} disabled={!usable || !!r.unavailable}
                   aria-label={`Post to ${name} · ${who}`} onClick={() => onSwitch(k, !r.on)} />
               </>
             )}
@@ -298,13 +318,13 @@ export function Accounts({ rows, onSwitch, onPlace }: { rows: Row[]; onSwitch: (
   );
 }
 
-function PlaceMenu({ what, app, places, value, onPick }: { what: string; app: string; places: { id: string; label: string }[]; value: string; onPick: (id: string) => void }) {
+function PlaceMenu({ what, app, places, value, onPick, unavailable }: { unavailable?: string; what: string; app: string; places: { id: string; label: string }[]; value: string; onPick: (id: string) => void }) {
   const m = useMenu();
   const picked = places.find((p) => p.id === value);
   return (
     <div className="post-menu-wrap" ref={m.anchor}>
-      <button className="post-select" aria-haspopup="listbox" aria-expanded={m.open} aria-label={`${app} ${what}`} disabled={!places.length} onClick={m.toggle}>
-        <span>{picked?.label ?? `No ${what.toLowerCase()}s`}</span><Chev />
+      <button className="post-select" aria-haspopup="listbox" aria-expanded={m.open} aria-label={`${app} ${what}${unavailable ? " · Unavailable" : ""}`} title={unavailable} disabled={!places.length} onClick={m.toggle}>
+        <span>{unavailable ?? picked?.label ?? `No ${what.toLowerCase()}s`}</span><Chev />
       </button>
       <Pop m={m} right role="listbox" label={`${app} ${what}`}>
         {places.map((p) => (

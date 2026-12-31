@@ -6,7 +6,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { SenderStore, connected, connectionInfo, type Vault } from "../apps/desktop/publishing";
-import { deliverProvider, type ProviderSender } from "../apps/desktop/providers";
+import { deliverProvider, pollProvider, type ProviderSender } from "../apps/desktop/providers";
 import { channelList } from "../packages/project-core/posting";
 
 const vault: Vault = { available: () => true, encrypt: (s) => Buffer.from(s), decrypt: (b) => b.toString() };
@@ -65,7 +65,7 @@ test("a refused key: the connection needs its key again (chips say Reconnect) un
   assert.equal((await read()).gone, undefined);
 });
 
-test("next free slot: the post records the slot Blotato will use, so the row and Posts show its time", async (t) => {
+test("next free slot: only a submission status can confirm a different time after an ID-only reply", async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nami-slot-time-"));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const video = path.join(dir, "v.mp4");
@@ -81,6 +81,7 @@ test("next free slot: the post records the slot Blotato will use, so the row and
     if (req.url === "/media/uploads") return send(201, { presignedUrl: `${base}/put`, publicUrl: "https://database.blotato.io/v.mp4" });
     if (req.url === "/put") return send(200, {});
     if (req.url === "/schedule/slots/next-available") return send(201, { slot: { slotId: "s1", slotTime: "2027-01-01T09:00:00Z" } });
+    if (req.url === "/posts/sub-1") return send(200, { status: "scheduled", scheduledTime: "2027-01-01T10:00:00Z" });
     if (req.url === "/posts") return send(201, { postSubmissionId: "sub-1" });
     send(404, {});
   });
@@ -90,7 +91,9 @@ test("next free slot: the post records the slot Blotato will use, so the row and
   const bl: ProviderSender = { kind: "blotato", name: "Blotato", apps: ["youtube"], targets: { youtube: [{ account: "1001", label: "@me" }] } };
   const payload = { reviewId: "rev1", project: "P", when: null, slot: true as const, video: { exportId: "e1", file: "v.mp4" }, cover: null, posts: [{ app: "youtube" as const, account: "b1:youtube:1001", text: "Blotato integration testing", title: "Blotato integration testing" }] };
   const r = await deliverProvider(bl, "k", payload, { video }, { base });
-  assert.deepEqual(r.posts.map((p) => [p.status, p.scheduledAt]), [["scheduled", "2027-01-01T09:00:00.000Z"]]);
+  assert.equal(r.posts[0].scheduledAt, undefined);
+  const [actual] = await pollProvider("blotato", "k", [{ app: "youtube", id: r.posts[0].id! }], { base });
+  assert.equal(actual.scheduledAt, "2027-01-01T10:00:00.000Z");
   const post = seen.find((x) => x.startsWith("POST /posts "))!;
   assert.match(post, /"useNextFreeSlot":true/);
   assert.doesNotMatch(post, /scheduledTime/);

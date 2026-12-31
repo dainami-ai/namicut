@@ -31,6 +31,8 @@ export type Post = {
   agent?: string;
   status: PostStatus;
   scheduledAt?: string;
+  /** Never infer a management ID from the estimated slot stored by an older version. */
+  confirmedTime?: true;
   externalId?: string;
   /** Blotato: the schedule's own id (sch_…), which differs from the submission id in externalId. */
   scheduleId?: string;
@@ -159,6 +161,6 @@ export function storedPost(p: Post): Record<string, unknown> {
   if (storedStatus && rest.status === "unknown") return { ...rest, status: storedStatus };
   return STORED_STATUSES.includes(rest.status) ? rest : { ...rest, status: "unknown" };
 }
-export type RecordInput = { app: PageApp; account?: string; status: PostStatus; externalId?: string; scheduleId?: string; url?: string; error?: string; scheduledAt?: string };
+export type RecordInput = { app: PageApp; account?: string; status: PostStatus; externalId?: string; scheduleId?: string; url?: string; error?: string; scheduledAt?: string; confirmedTime?: true };
 /** apps: the send's rows (app, or app|account). */
 export type ReviewRef = { id: string; packVersion: number; exportId: string; apps: string[]; again: boolean; senderKind: SenderKindAll; senderName?: string; senderId?: string; by: "user" | "agent"; agent?: string; batch?: string };
