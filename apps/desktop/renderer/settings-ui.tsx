@@ -17,6 +17,7 @@ const PROFILE_EVENT = "nami-local-profile-changed";
 
 export const NAMICUT_URLS = {
   website: "https://namicut.tech",
+  analytics: "https://namicut.tech/privacy#telemetry-updates",
   changelog: "https://namicut.tech/changelog",
   guides: "https://namicut.tech/docs",
   cloud: "https://namicut.tech/cloud?src=settings",
@@ -349,6 +350,29 @@ function GeneralPane({
 }) {
   const home = useHomeDir();
   const updates = useUpdates();
+  const [analytics, setAnalytics] = useState<boolean | null>(null);
+  const [analyticsError, setAnalyticsError] = useState(false);
+  useEffect(() => {
+    const refresh = () => {
+      void window.nami.call("usageReporting", {}).then(setAnalytics).catch(() => setAnalyticsError(true));
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, []);
+
+  async function toggleAnalytics() {
+    if (analytics === null) return;
+    setAnalytics(null);
+    setAnalyticsError(false);
+    try {
+      setAnalytics(await window.nami.call("usageReporting", { enabled: !analytics }));
+    } catch {
+      setAnalytics(analytics);
+      setAnalyticsError(true);
+    }
+  }
+
   const [starting, setStarting] = useState(false);
   const [updateError, setUpdateError] = useState("");
   const selected = transcription.selectedModel;
@@ -521,6 +545,30 @@ function GeneralPane({
             {updateError}
           </p>
         )}
+      </section>
+
+      <section className="sx-sec">
+        <div className="sx-head">
+          <h3>Privacy</h3>
+          <button className="sx-btn" onClick={() => openExternalLink(NAMICUT_URLS.analytics)}>
+            Privacy policy
+          </button>
+        </div>
+        <div className="sx-row">
+          <b>Optional usage analytics</b>
+          <div className="sx-right">
+            <button
+              className={`nami-settings-switch ${analytics ? "on" : ""}`}
+              role="switch"
+              aria-checked={analytics === true}
+              aria-label="Optional usage analytics"
+              title="Share a random installation ID, app version, OS, chip and agent connection status once per active day."
+              disabled={analytics === null}
+              onClick={toggleAnalytics}
+            />
+          </div>
+        </div>
+        {analyticsError && <p className="nami-settings-error" role="alert">Couldn’t access analytics settings.</p>}
       </section>
     </>
   );

@@ -47,7 +47,9 @@ test("both builders ship readable notices and keep maps and test bundles out of 
     const filter = new FileMatcher(process.cwd(), out, (s: string) => s, config.files).createFilter();
     const included = (file: string) => filter(path.resolve(file), { isDirectory: () => false });
     assert.equal(included("dist/main.cjs"), true);
-    for (const file of ["dist/main.cjs.map", "dist/core.test.mjs", "dist/redistribution/LICENSE"])
+    assert.equal(included("dist/assets/icons/title.png"), true);
+    for (const file of ["dist/main.cjs.map", "dist/core.test.mjs", "dist/redistribution/LICENSE",
+      "dist/assets/player.js.map", "dist/assets/player.test.js", "dist/NamiCut.mcpb"])
       assert.equal(included(file), false);
   }
   load(mac.beforePack).stageNotices(out);

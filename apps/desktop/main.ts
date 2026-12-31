@@ -228,6 +228,7 @@ import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
 import { createServer, Server } from "node:http";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createInterface } from "node:readline";
+import { UsageReporting } from "./telemetry";
 import { Updates, resolveFeed } from "./updates";
 import {
   apply,
@@ -750,6 +751,14 @@ async function handFile(a: { projectId?: string; kind?: string; id?: string }) {
 }
 let exportStatus: any = null;
 declare const __NAMI_UPDATE_FEED__: unknown; // package.json build.publish, set by scripts/build.mjs
+const usage = new UsageReporting({
+  file: path.join(app.getPath("userData"), app.isPackaged ? "usage-reporting.json" : "usage-preview.json"),
+  version: __NAMI_VERSION__,
+  platform: process.platform,
+  arch: process.arch,
+  connected: () => agents.ids().some(activeSession),
+  send: app.isPackaged && !process.env.NAMI_USER_DATA && !process.argv.includes("--verify") ? fetch : null,
+});
 /** Settings → Version. Restart to update waits for recordings and exports. */
 const updates = new Updates({
   version: app.getVersion(),
@@ -6515,6 +6524,11 @@ app.whenReady().then(async () => {
       event.senderFrame !== win.webContents.mainFrame
     )
       throw new Error("Invalid sender");
+    if (method === "usageReporting") {
+      if (args?.enabled === undefined) return usage.enabled;
+      if (typeof args.enabled !== "boolean") throw new Error("Invalid analytics preference");
+      return usage.setEnabled(args.enabled);
+    }
     if (method === "revealDone") {
       if (awaitingReveal && args?.key === awaitingReveal.key) awaitingReveal.done(args.shown === true);
       return;
@@ -6572,6 +6586,11 @@ app.whenReady().then(async () => {
     if (!process.env.NAMI_PYTHON && cfg.pythonPath) pythonPath = cfg.pythonPath;
   } catch {}
   await win.loadFile(path.join(__dirname, "index.html"));
+  const activity = () => { void usage.active(); };
+  void usage.start();
+  win.on("focus", () => { if (usage.enabled) activity(); });
+  win.webContents.on("before-input-event", (_, input) => { if (input.type === "keyDown") activity(); });
+  win.webContents.on("before-mouse-event", (_, mouse) => { if (mouse.type === "mouseDown") activity(); });
   // Checks run in the background after launch, then every 6 hours while "Check automatically" is on.
   void updates.start().catch((e) => console.error("Updates could not start", e));
   const verifyIndex = process.argv.indexOf("--verify");
