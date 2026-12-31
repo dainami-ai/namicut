@@ -10,7 +10,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { APP_NAMES, type PageApp } from "../../packages/project-core/page";
 import type { PayloadPost, PostStatus, ReviewPayload } from "../../packages/project-core/posts";
-import { blotatoSendsText, blotatoTarget, sends, type Value } from "../../packages/project-core/post-fields";
+import { blotatoSendsCover, blotatoSendsText, blotatoTarget, sends, type Value } from "../../packages/project-core/post-fields";
 
 export type ProviderKind = "blotato";
 export const PROVIDERS: ProviderKind[] = ["blotato"];
@@ -305,7 +305,7 @@ async function sendBlotato(s: ProviderSender, key: string, payload: ReviewPayloa
     const seen = new Map<string, string | undefined>();
     for (const p of ready) {
       const file = coverFile(payload, p, files), max = COVER_MAX[p.app];
-      if (!file || !max || !sends("blotato", p.app, "coverId")) continue;
+      if (!file || !max || !blotatoSendsCover(p.app, valuesOf(p))) continue; // a hidden cover is never uploaded
       const k = `${file}|${max}`;
       if (!seen.has(k)) {
         const fit = await fitCover(file, max);

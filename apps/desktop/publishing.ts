@@ -55,6 +55,10 @@ export function sendWhen(v: unknown): { when: string | null; slot?: true } {
   if (typeof v !== "string" || !Number.isFinite(Date.parse(v))) throw new Error('when must be "now", "next" (the next free slot) or an ISO time');
   return { when: new Date(v).toISOString() };
 }
+/** "next" only works where the service has posting slots: anywhere else the null time would post right away. */
+export function needSlots(at: { slot?: true }, saved?: { kind: string; name: string }) {
+  if (at.slot && saved?.kind !== "blotato") throw new Error(`${saved ? saved.name : "Your own tools"} has no posting slots. Use "now" or an ISO time.`);
+}
 /** Encrypts keys with the OS keychain (Electron safeStorage in the app; a stand-in in tests). */
 export type Vault = { available(): boolean; encrypt(text: string): Buffer; decrypt(data: Buffer): string };
 export type AppResult = { app: PageApp; account?: string; status: PostStatus; id?: string; url?: string; error?: string; scheduledAt?: string };

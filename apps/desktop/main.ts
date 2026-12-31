@@ -79,7 +79,7 @@ import { listApps, connectApp, disconnectApp, type AppDeps } from "./agent-apps"
 import { readPointer, resolvePointer, type Pointer } from "./pointer";
 import { homedir } from "node:os";
 import { addCover, isEmptyPack, APP_RULES, rowAccount, rowApp, rowOf, type Pack } from "../../packages/project-core/publish-pack";
-import { SenderStore, connectionInfo, connected, deliver, checkStatus, isProvider, keyRefused, KEY_DEAD, NOT_CONNECTED, sendWhen, type Sender, type SendResult } from "./publishing";
+import { SenderStore, connectionInfo, connected, deliver, checkStatus, isProvider, keyRefused, KEY_DEAD, NOT_CONNECTED, needSlots, sendWhen, type Sender, type SendResult } from "./publishing";
 import { fieldsView, type Route as FieldRoute } from "../../packages/project-core/post-fields";
 import { PostingStore } from "./posting";
 import { checkReviewApproval, outstandingAgentPosts, PostQueue, reviewApprovalKey, reviewView, type Review } from "./post-queue";
@@ -2867,6 +2867,7 @@ async function dispatch(
         throw new Error(all.some((x) => x.keyDead) ? KEY_DEAD : NOT_CONNECTED);
       }
       const saved = name ? await senders.get(name).catch(() => { throw new Error(`No connection called "${name}". Saved: ${all.map((x) => x.name).join(", ")}.`); }) : undefined;
+      needSlots(at, saved);
       const r = await openReview(store, { approvalId: ctx.approvalId, check: ctx.check, senderKind: saved ? saved.kind : "agent", sender: saved, requestedBy: "agent", agent: ctx.client || "Agent", apps: a.apps, ...at, again: !!a.again });
       const base = { reviewId: r.id, apps: r.apps, skipped: r.skipped, when: r.slot ? "next free slot" : r.when };
       // Ask before posting off: the user said agents' posts need no approval, so it goes (or is scheduled) now.

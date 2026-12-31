@@ -62,7 +62,20 @@ test("Connect accounts, Blotato: a saved account the list no longer has stays as
   assert.ok(lost.account.expired && lost.on && lost.account.label === "Old page");
   assert.deepEqual(targetsOf(rows).facebook, saved.facebook, "saved again as it was");
   const html = renderToStaticMarkup(React.createElement(Accounts, { rows: [lost], onSwitch: () => {}, onPlace: () => {} }));
-  assert.ok(html.includes("Needs reconnect") && html.includes("Reconnect") && !html.includes('role="switch"'));
+  assert.ok(html.includes("Needs reconnect") && html.includes("Reconnect"));
+  // It can be switched off, which removes it on Save; the choice survives the list reading again.
+  assert.equal((html.match(/role="switch"/g) ?? []).length, 1);
+  const off = rows.map((r) => (r.kept ? { ...r, on: false } : r));
+  assert.equal(targetsOf(off).facebook, undefined);
+  assert.equal(rowsOf(found, saved, off, true).find((r) => r.account.id === "99")!.on, false);
+});
+
+test("Connect accounts, Blotato: a saved page that is gone leaves its row off instead of moving to another page", () => {
+  const saved = { facebook: [{ account: "5", label: "Five", page: "gone", pageLabel: "Old page" }], linkedin: [{ account: "4", label: "Four", page: "gone", pageLabel: "Old company" }] };
+  const rows = rowsOf(found, saved);
+  assert.equal(rows.find((r) => r.app === "facebook")!.on, false);
+  assert.equal(rows.find((r) => r.app === "linkedin")!.on, false, "not silently moved to the personal profile");
+  assert.equal(targetsOf(rows).facebook, undefined);
 });
 
 test("Connect accounts, Blotato: Discord gets a channel menu, Google Business a location menu; none of them can be on without one", () => {

@@ -91,7 +91,7 @@ export function rowsOf(accounts: FoundAccount[], saved: Partial<Record<PageApp, 
   for (const app of PAGE_APPS) {
     if (keep)
       for (const t of (saved?.[app] ?? []).filter((x) => !accounts.some((a) => a.app === app && a.id === x.account)))
-        rows.push({ app, account: { app, id: t.account, label: t.pageLabel ?? t.label, expired: true }, on: true, place: t.page ?? YOU, kept: t });
+        rows.push({ app, account: { app, id: t.account, label: t.pageLabel ?? t.label, expired: true }, on: prev.find((r) => r.app === app && r.account.id === t.account)?.on ?? true, place: t.page ?? YOU, kept: t });
     for (const a of accounts.filter((x) => x.app === app)) {
       const places = placesOf(a);
       const had = prev.find((r) => rowKey(r) === rowKey({ app, account: a }));
@@ -99,7 +99,9 @@ export function rowsOf(accounts: FoundAccount[], saved: Partial<Record<PageApp, 
       const pick = had?.place ?? t?.page ?? YOU;
       const place = !PLACE[app] ? YOU : places.some((p) => p.id === pick) ? pick : places[0]?.id ?? YOU;
       const usable = !PLACE[app]?.required || places.length > 0;
-      const on = usable && (had ? had.on : prev.length || !saved ? true : !!t);
+      // The saved page or board is gone: the row starts off, so Save never moves its posts to another place unasked.
+      const lost = !had && !!PLACE[app] && !!t?.page && !places.some((p) => p.id === t.page);
+      const on = usable && !lost && (had ? had.on : prev.length || !saved ? true : !!t);
       rows.push({ app, account: a, on, place });
     }
   }
@@ -279,6 +281,8 @@ export function Accounts({ rows, onSwitch, onPlace }: { rows: Row[]; onSwitch: (
               <>
                 <span className="bc-state">Needs reconnect</span>
                 <button className="post-button" onClick={() => openLink(BLOTATO.accounts)}>Reconnect<Out /></button>
+                {/* An account the service no longer lists can be switched off, which removes it on Save. */}
+                {r.kept && <button className={`post-switch ${r.on ? "on" : ""}`} role="switch" aria-checked={r.on} aria-label={`Keep ${name} · ${who}`} onClick={() => onSwitch(k, !r.on)} />}
               </>
             ) : (
               <>

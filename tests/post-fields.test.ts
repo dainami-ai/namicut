@@ -5,11 +5,11 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { PAGE_APPS, type PageApp } from "../packages/project-core/page";
-import { fieldsFor, rowFields, sends, setValue, type Field, type Value } from "../packages/project-core/post-fields";
+import { blotatoSendsCover, fieldsFor, rowFields, sends, setValue, type Field, type Value } from "../packages/project-core/post-fields";
 import { validatePack, type Pack, type PackApp } from "../packages/project-core/publish-pack";
 import { buildPayload, readPost, storedPost } from "../packages/project-core/posts";
 import { rowProblem } from "../packages/project-core/post-send";
-import { blotatoBody, deliverProvider, type ProviderSender } from "../apps/desktop/providers";
+import { blotatoBody, deliverProvider, valuesOf, type ProviderSender } from "../apps/desktop/providers";
 import { manageOf } from "../apps/desktop/provider-manage";
 import { SenderStore, type Vault } from "../apps/desktop/publishing";
 
@@ -137,6 +137,11 @@ test("an Instagram story leaves out the caption, cover, grid and first comment; 
   assert.deepEqual(b.post.target, { targetType: "instagram", mediaType: "story", shareToFeed: false });
   assert.equal(b.post.content.text, "");
   assert.deepEqual(rowFields("blotato", p.apps[0]).sent.map((f) => f.key), ["postAs", "collaborators", "aiLabel"]);
+  // The hidden cover is not uploaded either: only a row that sends its cover asks for the upload.
+  assert.equal(blotatoSendsCover("instagram", valuesOf(payloadOf(p).posts[0])), false);
+  const reel = pack(fresh("instagram"));
+  assert.equal(blotatoSendsCover("instagram", valuesOf(payloadOf(reel).posts[0])), true);
+  assert.equal(blotatoSendsCover("x", {}), false, "an app without a cover field");
 });
 
 test("one fact, one place: who posts the first comment, and which fields each route sends", () => {

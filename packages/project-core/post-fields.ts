@@ -247,6 +247,11 @@ export function fieldsView(route: Route, row: Partial<PackApp> & { app: PageApp 
  * `picked` fills the pick fields: the title's text and the uploaded cover's address. Hidden fields are left out
  * (a needed switch sends false).
  */
+/** Does this row send a cover: the app has a cover field and the row's other values show it (an Instagram Story hides it)? */
+export function blotatoSendsCover(app: PageApp, values: Record<string, Value | undefined>): boolean {
+  const f = BLOTATO[app].sent.find((x) => x.control === "pick-cover" && x.wire);
+  return !!f && shown({ app, ...rowFromValues(values) }, app, f);
+}
 export function blotatoTarget(app: PageApp, values: Record<string, Value | undefined>, picked: { title?: string; cover?: string } = {}): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const row = { app, ...rowFromValues(values) };

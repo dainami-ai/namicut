@@ -4,7 +4,7 @@ import { fieldsView } from "../packages/project-core/post-fields";
 import { applyPackOps, validatePack, type Pack } from "../packages/project-core/publish-pack";
 import { buildPayload } from "../packages/project-core/posts";
 import { blotatoBody, type ProviderSender } from "../apps/desktop/providers";
-import { connected, NOT_CONNECTED, sendWhen, type SenderView } from "../apps/desktop/publishing";
+import { connected, needSlots, NOT_CONNECTED, sendWhen, type SenderView } from "../apps/desktop/publishing";
 
 const pack = (): Pack => validatePack({
   version: 1, updatedAt: "", videoExportId: "e1",
@@ -68,6 +68,11 @@ test("send times: now, the next free slot, or an ISO time; nothing connected say
   assert.deepEqual(sendWhen("next"), { when: null, slot: true });
   assert.deepEqual(sendWhen("2030-01-02T03:04:05Z"), { when: "2030-01-02T03:04:05.000Z" });
   assert.throws(() => sendWhen("tomorrow"), /when must be "now", "next" \(the next free slot\) or an ISO time/);
+  // "next" is refused where there are no slots: a webhook or the agent's own tools would post right away.
+  assert.doesNotThrow(() => needSlots(sendWhen("next"), { kind: "blotato", name: "Blotato" }));
+  assert.doesNotThrow(() => needSlots(sendWhen("now"), { kind: "webhook", name: "Hook" }));
+  assert.throws(() => needSlots(sendWhen("next"), { kind: "webhook", name: "Hook" }), /Hook has no posting slots/);
+  assert.throws(() => needSlots(sendWhen("next")), /Your own tools has no posting slots/);
   // Next free slot: Blotato gets useNextFreeSlot and no time.
   const payload = buildPayload(pack(), { reviewId: "r", project: "P", when: null, slot: true, apps: ["youtube"], videoFile: "v.mp4" });
   assert.equal(payload.slot, true);
