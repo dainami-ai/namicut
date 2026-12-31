@@ -6446,6 +6446,9 @@ app.whenReady().then(async () => {
       event.senderFrame !== win.webContents.mainFrame
     )
       throw new Error("Invalid sender");
+    if (method === "usageNotice") {
+      return args?.shown === true ? usage.noticeShown() : usage.needsNotice;
+    }
     if (method === "usageReporting") {
       if (args?.enabled === undefined) return usage.enabled;
       if (typeof args.enabled !== "boolean") throw new Error("Invalid analytics preference");
