@@ -6,6 +6,7 @@ import os from "node:os";
 import { addable, channelList, channelKey, coverTile, defaultPostTime, exportChoices, rowChannels, rowMissing, sendGroups, setChannel, stageBox, startRows, type Channel, type ConnectionInfo } from "../packages/project-core/posting";
 import type { DeliveryManifest, ExportRecord } from "../packages/project-core/delivery";
 import type { PageApp } from "../packages/project-core/page";
+import { addCover, emptyPack, replaceCover } from "../packages/project-core/publish-pack";
 import { PostingStore } from "../apps/desktop/posting";
 import { SenderStore, connectionInfo, type Vault } from "../apps/desktop/publishing";
 
@@ -97,7 +98,9 @@ test("the export select names exports without file names or ids", () => {
 });
 
 test("covers and the preview follow the video's shape, one tile size per project", () => {
-  assert.deepEqual(coverTile(1080, 1920), { width: 68, height: 120 });
+  assert.deepEqual(coverTile(1080, 1920), { width: 84, height: 149 });
+  assert.deepEqual(coverTile(1080, 1920, true), { width: 68, height: 120 });
+  assert.deepEqual(coverTile(1080, 1350), { width: 112, height: 112 });
   assert.deepEqual(coverTile(1920, 1080), { width: 112, height: 63 });
   assert.deepEqual(coverTile(1080, 1080), { width: 112, height: 112 });
   assert.deepEqual(stageBox(1080, 1920), { width: 360, height: 480, videoWidth: 270, videoHeight: 480 });
@@ -148,6 +151,27 @@ test("Schedule… never starts in the past", () => {
     assert.equal(d.getMinutes(), 0);
     assert.ok(d.getTime() - now.getTime() >= 3600e3, `${h}:${m} → ${d.toString()}`);
   }
+});
+
+test("replace a full pack’s cover in place without changing the selected slot", () => {
+  const p = ["a", "b", "c"].reduce((draft, name) => addCover(draft, `publish-files/${name}.jpg`), emptyPack());
+  const [a, b, c] = p.covers;
+  p.apps = [
+    { app: "youtube", on: true, text: "", coverId: b.id },
+    { app: "instagram", on: true, text: "", coverId: c.id },
+    { app: "facebook", on: false, text: "", coverId: b.id },
+    { app: "linkedin", on: true, text: "" },
+  ];
+  const next = replaceCover(p, b.id, "publish-files/frame.jpg");
+  const replacement = next.covers[1].id;
+  assert.notEqual(replacement, b.id);
+  assert.deepEqual(next.apps.map(row => row.coverId), [replacement, c.id, replacement, undefined]);
+  assert.equal(p.apps[0].coverId, b.id);
+  assert.deepEqual(next.covers, [a, { id: next.covers[1].id, path: "publish-files/frame.jpg", picked: false }, c]);
+  assert.equal(p.covers[1].path, "publish-files/b.jpg");
+  assert.throws(() => replaceCover(next, b.id, "publish-files/stale.jpg"), /changed/);
+  assert.throws(() => replaceCover(p, a.id, "../external.jpg"), /publish/);
+  assert.equal(replaceCover(next, a.id, "publish-files/new.jpg").covers[0].picked, true);
 });
 
 test("an explicit route through two connections cannot submit to the same destination twice", () => {

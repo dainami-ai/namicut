@@ -3,13 +3,13 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import type { DeliveryManifest, ExportRecord } from "../../../packages/project-core/delivery";
 import { PAGE_APPS, blockText, type Block, type Page, type PageApp, type PageOp } from "../../../packages/project-core/page";
 import {
-  APP_RULES, COMMENT_MAX, LETTERS, addCover, applyPackOps, isEmptyPack, mergePack, packText, rowOf, shapeFrom, startPack,
+  APP_RULES, COMMENT_MAX, LETTERS, addCover, replaceCover, applyPackOps, isEmptyPack, mergePack, packText, rowOf, shapeFrom, startPack,
   type Pack, type PackApp, type PackOp,
 } from "../../../packages/project-core/publish-pack";
 import { sentFor, sentRows, type PayloadPost, type Post } from "../../../packages/project-core/posts";
 import { pendingApps, SCHEDULE_CHANGE_LEAD_MS, unrecordedRows } from "../../../packages/project-core/post-queue";
 import {
-  HAND, addable, coverTile, dayText, defaultPostTime, exportChoices, lengthText, rowChannels, rowMissing, sizeText, stageBox, startRows,
+  HAND, addable, coverTile, dayText, defaultPostTime, exportChoices, lengthText, rowChannels, rowMissing, shapeOf, sizeText, stageBox, startRows,
   type Channel, type ExportChoice,
 } from "../../../packages/project-core/posting";
 import { PageEditor, PageNotices, useSaved, type DocKind, type MenuItem } from "./page-blocks";
@@ -87,7 +87,7 @@ function Switch({ on, label, onChange }: { on: boolean; label: string; onChange:
   return <button role="switch" aria-checked={on} aria-label={label} className={`post-switch ${on ? "on" : ""}`} onClick={(e) => { e.stopPropagation(); onChange(!on); }} />;
 }
 
-/** Pack edits: `edit` takes ops (or a function of the latest pack), `replace` swaps the whole pack. */
+/** Pack edits: `edit` takes ops (or a function of the latest pack). */
 type Edit = (ops: PackOp[] | ((p: Pack) => PackOp[]), group?: string) => boolean;
 
 /* ---------- Left column: the video, the export select, the covers ---------- */
@@ -99,7 +99,7 @@ function Stage({ src, width, height, fit }: { src: string | null; width: number;
   const [real, setReal] = useState<{ w: number; h: number } | null>(null);
   useEffect(() => setReal(null), [src]);
   const w = real?.w ?? width, h = real?.h ?? height;
-  const full = stageBox(w, h);
+  const full = stageBox(w, h, shapeOf(width, height) === "vertical" ? 264 : 360);
   const small = fit === null ? null : h > w ? { width: Math.round((fit * w) / h), height: fit } : { width: SMALL_WIDE, height: Math.round((SMALL_WIDE * h) / w) };
   const box = small ? { ...small, videoWidth: small.width, videoHeight: small.height } : full;
   return (
@@ -243,18 +243,49 @@ function CoverViewer({ covers, projectId, id, show, pick, close }: {
   </Dialog>;
 }
 
-function Covers({ pack, projectId, tile, video, videoSrc, edit, replace, setError }: {
+function Covers({ pack, projectId, tile, video, videoSrc, edit, saveCover, setError }: {
   pack: Pack; projectId: string; tile: { width: number; height: number }; video: ExportRecord | undefined; videoSrc: string | null;
-  edit: Edit; replace: (p: Pack) => void; setError: (s: string) => void;
+  edit: Edit; saveCover: (path: string, target?: string) => void; setError: (s: string) => void;
 }) {
   const menu = useMenu();
-  const [frame, setFrame] = useState(false);
+  const actions = useMenu();
+  // Covers is keyed by project and export. Ignore picker results after leaving that view.
+  const section = useRef<HTMLElement>(null);
+  const [frame, setFrame] = useState<{ exportId: string; target?: string } | null>(null);
   const [preview, setPreview] = useState("");
-  const add = (path: string) => { try { replace(addCover(pack, path)); } catch (e) { setError(clean(e)); } };
   const size = { width: tile.width, height: tile.height };
+  const chooseImage = async (target?: string) => {
+    const f = await window.nami.call("packCoverFile", { projectId }).catch((e: unknown) => { setError(clean(e)); return null; });
+    if (f && section.current) saveCover(f.path, target);
+  };
+  const sources = (close: () => void, target?: string, letter?: string) => (
+    <>
+      <button role="menuitem" disabled={!video} onClick={() => { close(); if (video) setFrame({ exportId: video.id, target }); }}>
+        {letter ? `Replace ${letter} with a frame…` : "Frame from the video…"}
+      </button>
+      <button role="menuitem" onClick={() => { close(); void chooseImage(target); }}>
+        {letter ? `Replace ${letter} with an image…` : "Choose an image…"}
+      </button>
+    </>
+  );
   return (
-    <section className="post-sec">
-      <h3>Cover</h3>
+    <section className="post-sec post-cover-sec" ref={section}>
+      <div className="post-sec-head">
+        <h3>Cover</h3>
+        {pack.covers.length > 0 && (
+          <div className="post-menu-wrap" ref={actions.anchor}>
+            <button className="post-icon-button" aria-label="Cover actions" aria-haspopup="menu" aria-expanded={actions.open} onClick={actions.toggle}><More /></button>
+            <Pop m={actions} label="Replace cover">
+              {pack.covers.map((c, i) => (
+                <React.Fragment key={c.id}>
+                  {i > 0 && <hr />}
+                  {sources(actions.close, c.id, LETTERS[i])}
+                </React.Fragment>
+              ))}
+            </Pop>
+          </div>
+        )}
+      </div>
       <div className="post-covers">
         {pack.covers.map((c, i) => (
           <div key={c.id} className={`post-cover ${c.picked ? "on" : ""}`} style={size}>
@@ -269,12 +300,7 @@ function Covers({ pack, projectId, tile, video, videoSrc, edit, replace, setErro
           <div className="post-menu-wrap" ref={menu.anchor}>
             <button className="post-cover-add" style={size} aria-label="Add a cover" aria-haspopup="menu" aria-expanded={menu.open} onClick={menu.toggle}><Plus /></button>
             <Pop m={menu}>
-              <button role="menuitem" disabled={!video} onClick={() => { menu.close(); setFrame(true); }}>Frame from the video…</button>
-              <button role="menuitem" onClick={async () => {
-                menu.close();
-                const f = await window.nami.call("packCoverFile", { projectId }).catch((e: unknown) => { setError(clean(e)); return null; });
-                if (f) add(f.path);
-              }}>Choose an image…</button>
+              {sources(menu.close)}
               <button role="menuitem" onClick={() => { menu.close(); void navigator.clipboard?.writeText("Make 3 cover options for this video and add them to the NamiCut Publishing pack."); }}>Copy a prompt for your agent</button>
             </Pop>
           </div>
@@ -282,11 +308,11 @@ function Covers({ pack, projectId, tile, video, videoSrc, edit, replace, setErro
       </div>
       {preview && <CoverViewer covers={pack.covers} projectId={projectId} id={preview} show={setPreview}
         close={() => setPreview("")} pick={id => edit([{ op: "cover.pick", id }])} />}
-      {frame && video && videoSrc && (
-        <FrameDialog video={video} src={videoSrc} onClose={() => setFrame(false)} onPick={async (t) => {
+      {frame && video && frame.exportId === video.id && videoSrc && (
+        <FrameDialog video={video} src={videoSrc} onClose={() => setFrame(null)} onPick={async (t) => {
           const f = await window.nami.call("packCoverFrame", { projectId, exportId: video.id, time: t }).catch((e: unknown) => { setError(clean(e)); return null; });
-          if (f) add(f.path);
-          setFrame(false);
+          if (f && section.current) saveCover(f.path, frame.target);
+          setFrame(null);
         }} />
       )}
     </section>
@@ -929,7 +955,13 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
       return true;
     } catch (e) { doc.setError(clean(e)); return false; }
   };
-  const replace = (p: Pack) => doc.replace(p);
+  const saveCover = (path: string, target?: string) => {
+    doc.transform(current => {
+      const latest = isEmptyPack(current) ? blank : current;
+      if (latest.videoExportId !== pack?.videoExportId) throw new Error("The video changed. Choose the cover again.");
+      return target ? replaceCover(latest, target, path) : addCover(latest, path);
+    });
+  };
   const ensure = async () => { if (empty && pack) doc.replace(pack); await doc.flush(); };
   // Sending: posts and sends for this video. After Post, a by-hand send opens its steps.
   const publishing = usePublishing(project.id);
@@ -958,23 +990,34 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
     finishNow(finishing.rows);
   }, [finishing, showing, publishing.reviews]);
   // Small window: the video is a small picture beside Video and Cover, as tall as the two (see post-tab.css).
+  const portrait = shapeOf(shape.width, shape.height) === "vertical";
   const left = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState<number | null>(null);
   useLayoutEffect(() => {
     const el = left.current;
     if (!el) return;
+    const page = el.closest<HTMLElement>(".flat-page");
+    const bar = page?.querySelector<HTMLElement>(".post-sendbar");
     const measure = () => {
+      // Only pin the portrait column if it clears the sticky send bar.
+      if (portrait && page) {
+        const available = page.clientHeight - parseFloat(getComputedStyle(page).paddingTop);
+        const footer = bar ? bar.offsetHeight + parseFloat(getComputedStyle(bar).marginTop) : 0;
+        el.classList.toggle("fits", el.offsetHeight + footer <= available);
+      }
       const secs = [...el.querySelectorAll<HTMLElement>(":scope > .post-sec")];
-      const beside = getComputedStyle(el).display === "grid" && secs.length > 0;
+      const beside = getComputedStyle(el).getPropertyValue("--post-compact").trim() === "1" && secs.length > 0;
       const h = beside ? secs.reduce((n, x) => n + x.offsetHeight, 0) + parseFloat(getComputedStyle(el).rowGap || "0") * (secs.length - 1) : null;
       setFit((was) => (h === null || was === null ? h : Math.abs(was - h) < 1 ? was : h));
     };
     const watch = new ResizeObserver(measure);
     watch.observe(el);
+    if (portrait && page) watch.observe(page);
+    if (portrait && bar) watch.observe(bar);
     for (const x of el.querySelectorAll(":scope > .post-sec")) watch.observe(x);
     measure();
     return () => watch.disconnect();
-  }, [!!saved, saved?.covers.length]);
+  }, [!!saved, saved?.covers.length, portrait]);
   const pending = pendingApps(publishing.reviews, project.id, pack?.videoExportId ?? null, publishing.posts);
   // An agent's post for this video waiting for approval puts the send bar in waiting mode: the one that goes first,
   // the others one click away in ⋯. Edit on a scheduled post (Posts) puts it in scheduled mode instead.
@@ -1081,15 +1124,15 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
     <section className="post-tab">
       <PageNotices doc={doc} />
       <div className="post-grid">
-        <div className="post-left" ref={left}>
+        <div className={portrait ? "post-left portrait" : "post-left"} ref={left}>
           <Stage src={video ? previewURL(video) : null} width={shape.width} height={shape.height} fit={fit} />
           <ExportRow choices={choices} chosen={chosen} busy={busy} previewURL={previewURL}
             canExport={project.clips.length > 0 && !choices.some((c) => c.video && c.record.revision === project.revision)}
             onPick={(id) => (scheduled && id !== saved?.videoExportId ? setRedo({ apps: scheduled.apps, video: id }) : empty ? setLooking(id) : doc.edit([{ op: "video", exportId: id }]))}
             onExport={onExport} onMarkFinal={onMarkFinal} onDelete={deleteExport} act={act} />
           {pack && (
-            <Covers pack={pack} projectId={project.id} tile={coverTile(shape.width, shape.height)} video={video} videoSrc={video ? previewURL(video) : null}
-              edit={edit} replace={replace} setError={doc.setError} />
+            <Covers key={JSON.stringify([project.id, video?.id])} pack={pack} projectId={project.id} tile={coverTile(shape.width, shape.height, fit !== null)} video={video} videoSrc={video ? previewURL(video) : null}
+              edit={edit} saveCover={saveCover} setError={doc.setError} />
           )}
         </div>
         <div className="post-right">
