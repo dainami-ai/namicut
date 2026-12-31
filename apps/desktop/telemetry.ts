@@ -12,7 +12,6 @@ type Options = {
   now?: () => number;
 };
 
-// A new profile is enabled but cannot send until its notice has appeared.
 export class UsageReporting {
   private preference?: Preference;
   private pending?: AbortController;
@@ -32,22 +31,24 @@ export class UsageReporting {
     } catch { /* Missing or unreadable preferences never send. */ }
   }
 
-  get needsNotice() {
-    return !existsSync(this.options.file);
+  private get supported() {
+    return this.options.platform === "darwin" || this.options.platform === "win32";
   }
 
-  noticeShown() {
-    const startAfter = (this.options.now ?? Date.now)() + 86_400_000;
-    const preference = { id: randomUUID(), day: "", startAfter };
-    try {
-      // A late notice in another window must never replace a saved opt-out.
-      writeFileSync(this.options.file, JSON.stringify(preference), { mode: 0o600, flag: "wx" });
-      this.preference = preference;
-      return true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
-      throw error;
+  // Only a real desktop launch starts the one-day window to turn reporting off.
+  async start() {
+    const { file, send, now = Date.now } = this.options;
+    if (!send || !this.supported) return;
+    if (!existsSync(file)) {
+      const preference = { id: randomUUID(), day: "", startAfter: now() + 86_400_000 };
+      try {
+        // Never replace a choice made by another instance during startup.
+        writeFileSync(file, JSON.stringify(preference), { mode: 0o600, flag: "wx" });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") return;
+      }
     }
+    if (this.enabled) await this.active();
   }
 
   get enabled() {
@@ -57,7 +58,7 @@ export class UsageReporting {
       this.retryAt = 0;
     }
     this.preference = saved;
-    return !!saved || this.needsNotice;
+    return !!saved || !existsSync(this.options.file);
   }
 
   private save(value: Preference | { enabled: false }) {
@@ -93,7 +94,7 @@ export class UsageReporting {
       this.retryAt = 0;
       this.save({ enabled: false });
       this.preference = undefined;
-    } else if (!this.enabled || this.needsNotice) {
+    } else if (!this.enabled || !this.preference) {
       const preference = { id: randomUUID(), day: "" };
       this.save(preference);
       this.preference = preference;
@@ -106,7 +107,7 @@ export class UsageReporting {
   async active() {
     const preference = this.preference;
     const { send, version, platform, arch, connected, now = Date.now } = this.options;
-    if (!preference || !send || this.pending || (platform !== "darwin" && platform !== "win32")) return;
+    if (!preference || !send || this.pending || !this.supported) return;
     const time = now();
     if (time < this.retryAt || time < (preference.startAfter ?? 0)) return;
     const day = new Date(time).toISOString().slice(0, 10);
