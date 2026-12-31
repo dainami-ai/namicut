@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -23,45 +23,41 @@ function fixture(t: TestContext) {
   return { options, reports, advance: (ms: number) => { time += ms; } };
 }
 
-test("the first displayed notice starts a full day to opt out, even across restarts", async t => {
+test("the first launch starts a full day to opt out, even across restarts", async t => {
   const { options, reports, advance } = fixture(t);
   const app = new UsageReporting(options);
   assert.equal(app.enabled, true);
-  assert.equal(app.needsNotice, true);
-  advance(2 * 86_400_000);
-  await app.active();
+  await app.start();
   assert.equal(reports.length, 0);
-  assert.equal(app.noticeShown(), true);
+  const saved = readFileSync(options.file, "utf8");
   advance(86_399_999);
   const other = new UsageReporting(options);
-  assert.equal(other.needsNotice, false);
-  assert.equal(other.noticeShown(), false);
-  await other.active();
+  await other.start();
+  assert.equal(readFileSync(options.file, "utf8"), saved);
   assert.equal(reports.length, 0);
   advance(1);
   await other.active();
   await app.active();
   assert.equal(reports.length, 1);
   advance(60_000);
-  await new UsageReporting(options).active();
+  await new UsageReporting(options).start();
   assert.equal(reports.length, 2);
   assert.equal(JSON.parse(String(reports[1].body)).first, false);
 });
 
-test("opting out before the first report survives a late notice, activity and restart", async t => {
+test("opting out before the first report survives another launch, activity and restart", async t => {
   const { options, reports, advance } = fixture(t);
   const a = new UsageReporting(options);
   const b = new UsageReporting(options);
-  a.noticeShown();
+  await a.start();
   b.setEnabled(false);
-  assert.equal(a.noticeShown(), false);
+  await a.start();
   assert.deepEqual(JSON.parse(readFileSync(options.file, "utf8")), { enabled: false });
   advance(86_400_000);
   await a.active();
   const next = new UsageReporting(options);
   assert.equal(next.enabled, false);
-  assert.equal(next.needsNotice, false);
-  await next.active();
+  await next.start();
   assert.equal(reports.length, 0);
 });
 
@@ -119,11 +115,14 @@ test("Windows retries offline activity only on a later interaction, and revocati
 
 test("bad settings, development profiles and unsupported platforms do not report", async t => {
   const { options, reports } = fixture(t);
+  await new UsageReporting({ ...options, send: null }).start();
+  await new UsageReporting({ ...options, platform: "linux" }).start();
+  assert.equal(existsSync(options.file), false);
   writeFileSync(options.file, '{"id":"bad","day":""}');
   const bad = new UsageReporting(options);
   assert.equal(bad.enabled, false);
-  assert.equal(bad.needsNotice, false);
-  assert.equal(bad.noticeShown(), false);
+  await bad.start();
+  assert.equal(bad.enabled, false);
   await bad.active();
   new UsageReporting({ ...options, send: null }).setEnabled(true);
   await new UsageReporting({ ...options, platform: "linux" }).active();
