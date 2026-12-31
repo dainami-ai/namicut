@@ -5,6 +5,7 @@ import "./windows-files.test";
 import "./release-dependencies.test";
 import "./platform-words.test";
 import "./network-paths.test";
+import "./telemetry.test";
 import "./picture-edits.test";
 // Also included by the full suite. Keep these tests independent of native helpers and media tools.
 import "./workflow.test";
