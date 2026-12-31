@@ -31,6 +31,8 @@ button.bc-x:hover { background: var(--white-a5); color: var(--gray-28); }
 .bc-accts .pack-pic { width: 24px; height: 24px; border-radius: 7px; flex: none; }
 .bc-accts b { width: 104px; flex: none; white-space: nowrap; font-size: 12.5px; font-weight: 550; color: var(--gray-28); }
 .bc-h { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gray-23); }
-.bc-accts .post-select { height: 30px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bc-accts .post-select { height: 30px; max-width: 200px; }
+/* A long channel name ends in … before the chevron's own space. */
+.bc-accts .post-select > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bc-accts .off b, .bc-accts .off .bc-h, .bc-accts .off .pack-pic { opacity: .45; }
 .bc-accts .bc-empty { color: var(--gray-21); }

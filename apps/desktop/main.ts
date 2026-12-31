@@ -1382,6 +1382,13 @@ async function followSwitches(projectId: string, before: Pack, after: Pack) {
     if (apps.join() !== r.apps.join()) r.apps = apps;
   }
 }
+/** A waiting post gets a time of its own (null = as soon as it's approved): it stops waiting for the next free slot. */
+function reviewWhen(r: Review, when: string | null) {
+  const { slot: _slot, ...payload } = r.payload;
+  delete r.slot;
+  r.when = when;
+  r.payload = { ...payload, when };
+}
 function reviewFor(id: unknown, projectId?: string) {
   const r = queue.reviews.get(String(id || ""));
   if (!r) throw new Error("Send not found. Start a new one with editor_publish_send.");
@@ -2729,7 +2736,7 @@ async function dispatch(
         const sender = r.senderId ? await senders.get(r.senderId) : undefined;
         const bad = (a.apps as string[]).map(String).find((x) => sender && !sender.apps.includes(rowApp(x)));
         if (bad) throw new Error(`${APP_RULES[rowApp(bad)]?.label ?? bad} isn't set up in ${sender!.name}`);
-        const f = await freeze(r.directory, r.projectName, { id: r.id, sender, apps: a.apps.map(String), when: r.when, again: r.again, selectedSender: r.requestedBy === "agent" });
+        const f = await freeze(r.directory, r.projectName, { id: r.id, sender, apps: a.apps.map(String), when: r.when, slot: r.slot, again: r.again, selectedSender: r.requestedBy === "agent" });
         if (f.destinationVersion !== r.destinationVersion) throw new Error("The posting connection changed. Skip this request and ask for a new one.");
         if (approving.has(r.id) || (r.status !== "waiting" && r.status !== "stale") || seen !== reviewApprovalKey(r)) throw new Error("This post changed. Check it again.");
         if (!f.apps.length) throw new Error("Keep at least one app, or Skip the post");
@@ -2739,8 +2746,7 @@ async function dispatch(
       }
       const when = a.when ? new Date(String(a.when)) : null;
       if (when && (isNaN(when.getTime()) || when.getTime() < Date.now() + 60_000)) throw new Error("Pick a time that's still to come");
-      r.when = when ? when.toISOString() : null;
-      r.payload = { ...r.payload, when: r.when };
+      reviewWhen(r, when ? when.toISOString() : null);
       reviewChanged(r);
       return reviewView(r);
     }
@@ -2755,8 +2761,7 @@ async function dispatch(
       if (isNaN(day.getTime())) throw new Error("Pick a day");
       const when = moveToDay(r.when ?? r.createdAt, day);
       if (Date.parse(when) < Date.now() + 60_000) throw new Error("Pick a day that's still to come");
-      r.when = when;
-      r.payload = { ...r.payload, when };
+      reviewWhen(r, when);
       reviewChanged(r);
       return reviewView(r);
     }

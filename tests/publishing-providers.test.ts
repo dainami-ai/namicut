@@ -157,10 +157,13 @@ test("Blotato status: published → Live with its link, failed → plain reason 
     status: (id) => id === "a" ? { body: { postSubmissionId: "a", status: "published", publicUrl: "https://www.youtube.com/watch?v=iH7" } }
       : id === "b" ? { body: { postSubmissionId: "b", status: "failed", errorMessage: "invalid_grant" } }
       : id === "c" ? { body: { postSubmissionId: "c", status: "failed", errorMessage: "Video too long for Reels" } }
+      : id === "e" ? { body: { postSubmissionId: "e", status: "failed", errorMessage: "Failed to upload video to Bluesky: Unauthorized" } }
       : { body: { postSubmissionId: id, status: "in-progress" } },
   }));
-  const out = await pollProvider("blotato", "good-key", [{ app: "youtube", id: "a" }, { app: "tiktok", id: "b" }, { app: "instagram", id: "c" }, { app: "facebook", id: "d" }], { base: m.base });
-  assert.deepEqual(out.map((p) => [p.app, p.status]), [["youtube", "live"], ["tiktok", "failed"], ["instagram", "failed"], ["facebook", "sending"]]);
+  const out = await pollProvider("blotato", "good-key", [{ app: "youtube", id: "a" }, { app: "tiktok", id: "b" }, { app: "instagram", id: "c" }, { app: "facebook", id: "d" }, { app: "bluesky", id: "e" }], { base: m.base });
+  assert.deepEqual(out.map((p) => [p.app, p.status]), [["youtube", "live"], ["tiktok", "failed"], ["instagram", "failed"], ["facebook", "sending"], ["bluesky", "failed"]]);
+  // The app refused the file: Blotato's own words, not "reconnect" (seen with the real test account on 2026-12-31).
+  assert.equal(out[4].error, "Blotato: Failed to upload video to Bluesky: Unauthorized");
   assert.equal(out[0].url, "https://www.youtube.com/watch?v=iH7");
   assert.equal(out[1].error, "TikTok's connection in Blotato has expired or was removed. Reconnect it in Blotato → Accounts, then press Retry.");
   assert.equal(out[2].error, "Blotato: Video too long for Reels");

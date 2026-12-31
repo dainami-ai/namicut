@@ -16,7 +16,7 @@ export type ReviewView = {
   senderKind: "agent" | "manual" | "custom" | "webhook" | "blotato"; senderId?: string; senderName?: string; agent?: string; requestedBy: "user" | "agent";
   delivery?: { state: "sending" | "done" | "failed"; status?: number; ms?: number; error?: string };
   /** The send's rows: an app, or app|account for one account of it. */
-  apps: string[]; skipped: { app: PageApp; reason: string }[]; when: string | null; again: boolean;
+  apps: string[]; skipped: { app: PageApp; reason: string }[]; when: string | null; /** At each account's next free slot (when is then null). */ slot?: true; again: boolean;
   packVersion: number; approvalKey: string; exportId: string; payload: ReviewPayload;
   status: "waiting" | "approved" | "skipped" | "stale"; createdAt: string; approvedAt?: string;
   change?: Change; batch?: string;

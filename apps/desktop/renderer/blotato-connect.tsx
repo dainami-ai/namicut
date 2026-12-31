@@ -256,7 +256,7 @@ function PlaceMenu({ what, app, places, value, onPick }: { what: string; app: st
   return (
     <div className="post-menu-wrap" ref={m.anchor}>
       <button className="post-select" aria-haspopup="listbox" aria-expanded={m.open} aria-label={`${app} ${what}`} disabled={!places.length} onClick={m.toggle}>
-        {picked?.label ?? `No ${what.toLowerCase()}s`}<Chev />
+        <span>{picked?.label ?? `No ${what.toLowerCase()}s`}</span><Chev />
       </button>
       <Pop m={m} right role="listbox" label={`${app} ${what}`} className="post-menu">
         {places.map((p) => (

@@ -98,7 +98,9 @@ export const said = (body: any, text: string) => String(body?.message ?? body?.e
 export function plainError(kind: ProviderKind, app: PageApp | null, raw: string, code?: string): string {
   const p = PROVIDER_NAME[kind];
   const who = app ? APP_NAMES[app] : "This app";
-  if (code === "account_reauth_required" || code === "account_permission_denied" || /invalid_grant|reconnect|re-?auth|expired|revoked|unauthori[sz]ed|not authorized|access token|session has expired/i.test(raw))
+  // The app refused the file itself ("Failed to upload video to Bluesky: Unauthorized"): reconnecting does not fix that, so its own words show.
+  const upload = !code && /\bupload/i.test(raw);
+  if (code === "account_reauth_required" || code === "account_permission_denied" || !upload && /invalid_grant|reconnect|re-?auth|expired|revoked|unauthori[sz]ed|not authorized|access token|session has expired/i.test(raw))
     return `${who}'s connection in ${p} has expired or was removed. Reconnect it in ${RECONNECT[kind]}, then press Retry.`;
   if (/account \S+ not found/i.test(raw))
     return `${p} doesn't know that ${who} account any more (its id changes when it's reconnected). Pick it again in Settings → Posting → ${p}.`;

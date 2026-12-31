@@ -681,7 +681,7 @@ function SchedulePopover({ start, onSet, onClose, leadMs = 60_000 }: { start: Da
  * A post the send bar holds instead of the pack's own send: an agent's post waiting for approval, or (opened with
  * Edit on Posts) a post a service already scheduled and can still change.
  */
-type Held = { kind: "waiting" | "scheduled"; id: string; apps: string[]; when: string | null; status: string; service?: string; approvalKey?: string; destinations?: Map<string, PayloadPost> };
+type Held = { kind: "waiting" | "scheduled"; id: string; apps: string[]; when: string | null; /** Waits for each account's next free slot. */ slot?: boolean; status: string; service?: string; approvalKey?: string; destinations?: Map<string, PayloadPost> };
 const heldText = (h: Held) => `${names(h.apps)} · ${h.when ? whenText(h.when) : "Now"}`;
 
 /** ⋯ beside the Posts heading: the pack's text, and (while several posts wait for approval) which one the send box holds. */
@@ -742,7 +742,8 @@ function SendBar({ pack, project, route, posts, pending, problems, slots, setSlo
   // The schedule popover opens from the same button as the time menu.
   const sched = { ...useMenu(), anchor: whenMenu.anchor };
   const waiting = held?.kind === "waiting" ? held : null, scheduled = held?.kind === "scheduled" ? held : null;
-  const slot = !held && slotOn;
+  // A waiting post asked for the next free slot keeps saying so until a time (or Now) is picked for it.
+  const slot = waiting ? !!waiting.slot : !held && slotOn;
   const when = held ? (moved ?? (held.when ? new Date(held.when) : null)) : mine;
   // A row whose account is gone stays behind; the rest still go.
   const on = pack.apps.filter((a) => a.on && !rowMissing(a, route));
@@ -752,6 +753,8 @@ function SendBar({ pack, project, route, posts, pending, problems, slots, setSlo
   // What this press sends: the switched-on accounts that haven't gone out yet (all of them for "again").
   const todo = (again ? on : on.filter((a) => !done(a))).map((a) => ({ a, ch: route.get(rowOf(a)) ?? null, route: routeOf(route.get(rowOf(a))), problem: problems.get(rowOf(a)) ?? null }));
   const box = sendBox(todo);
+  // A row that goes through a service, switched on or not: the time menu stays, Post waits for a row to be switched on.
+  const anyService = pack.apps.some((a) => routeOf(route.get(rowOf(a))) !== "manual");
   const auto = todo.filter((r) => r.route !== "manual" && !r.problem), hand = todo.filter((r) => r.route === "manual" && !r.problem);
   const to = auto.length === 1 ? APP_RULES[auto[0].a.app].label : `${auto.length} accounts`;
   // Next free slot is Blotato's: offered when every row that goes through a service goes through Blotato.
@@ -804,7 +807,7 @@ function SendBar({ pack, project, route, posts, pending, problems, slots, setSlo
   });
   const byHandButton = <button className="post-button" disabled={busy || sending || !pack.videoExportId || !hand.length} onClick={() => void send(hand, true)}>Post by hand</button>;
   // Nothing goes through a service: no time menu, just Post by hand and Connect to schedule.
-  if (!held && box.kind === "connect") return (
+  if (!held && box.kind === "connect" && !anyService) return (
     <div className="post-sendbar">
       <div className="post-send-box">
         {byHandButton}
@@ -825,7 +828,9 @@ function SendBar({ pack, project, route, posts, pending, problems, slots, setSlo
         </button>
         <Pop m={whenMenu} up right>
           <button role="menuitemradio" aria-checked={!when && !slot} onClick={() => { whenMenu.close(); setWhen(null); }}><span className="post-check">{!when && !slot && <Check />}</span>Now</button>
-          {!held && slotsOk && (noSlots ? (
+          {waiting?.slot ? (
+            <button role="menuitemradio" aria-checked onClick={whenMenu.close}><span className="post-check"><Check /></span>Next free slot</button>
+          ) : !held && slotsOk && (noSlots ? (
             <button role="menuitem" onClick={() => { whenMenu.close(); void window.nami.call("pageOpenLink", { url: SLOTS_URL }).catch(() => {}); }}><span className="post-check" />Set up slots</button>
           ) : (
             <button role="menuitemradio" aria-checked={slot} disabled={slots === null} onClick={() => { whenMenu.close(); setMine(null); setSlotOn(true); if (slots === undefined) readSlots(); }}>
@@ -849,7 +854,7 @@ function SendBar({ pack, project, route, posts, pending, problems, slots, setSlo
         </button>
       ) : (
         <button className="post-button home-primary post-go" disabled={busy || sending || !auto.length || late || (slot && (!slots || noSlots))} onClick={() => void send(auto, false)}>
-          {sending ? (mine || slot ? "Scheduling…" : "Posting…") : again ? (mine || slot ? "Schedule again" : "Post again") : mine || slot ? `Schedule for ${to}` : `Post to ${to}`}
+          {sending ? (mine || slot ? "Scheduling…" : "Posting…") : again ? (mine || slot ? "Schedule again" : "Post again") : !auto.length ? "Post" : mine || slot ? `Schedule for ${to}` : `Post to ${to}`}
         </button>
       )}
       </div>
@@ -920,7 +925,7 @@ export function ProjectPublish({ doc, project, delivery, madeFor, busy, previewU
   const waitingList: Held[] = publishing.reviews.filter((r) => (r.status === "waiting" || r.status === "stale") && !r.change)
     .sort((a, b) => (a.when ?? "").localeCompare(b.when ?? "") || a.createdAt.localeCompare(b.createdAt))
     .map((r) => ({
-      kind: "waiting", id: r.id, apps: r.apps, when: r.when, status: r.status, approvalKey: r.approvalKey,
+      kind: "waiting", id: r.id, apps: r.apps, when: r.when, slot: !!r.slot, status: r.status, approvalKey: r.approvalKey,
       service: r.senderName ?? r.agent ?? "Agent", destinations: new Map(r.payload.posts.map((p, index) => [r.apps[index], p])),
     }));
   const [pickedWaiting, setPickedWaiting] = useState<string | null>(null);
