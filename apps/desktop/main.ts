@@ -79,14 +79,14 @@ import { listApps, connectApp, disconnectApp, type AppDeps } from "./agent-apps"
 import { readPointer, resolvePointer, type Pointer } from "./pointer";
 import { homedir } from "node:os";
 import { addCover, isEmptyPack, APP_RULES, rowAccount, rowApp, rowOf, type Pack } from "../../packages/project-core/publish-pack";
-import { SenderStore, connectionInfo, connected, deliver, checkStatus, isProvider, keyRefused, KEY_DEAD, NOT_CONNECTED, needSlots, sendWhen, type Sender, type SendResult } from "./publishing";
+import { SenderStore, connectionInfo, connected, deliver, multipartCover, checkStatus, isProvider, keyRefused, KEY_DEAD, NOT_CONNECTED, needSlots, sendWhen, type Sender, type SendResult } from "./publishing";
 import { fieldsView, type Route as FieldRoute } from "../../packages/project-core/post-fields";
 import { PostingStore } from "./posting";
 import { checkReviewApproval, outstandingAgentPosts, PostQueue, reviewApprovalKey, reviewView, type Review } from "./post-queue";
 import { postManager } from "./post-manage-service";
 import { manageOf, managed } from "./provider-manage";
 import { pendingApps, postItems, moveToDay, scheduledParts, SCHEDULE_CHANGE_LEAD_MS, unrecordedRows } from "../../packages/project-core/post-queue";
-import { HAND, channelList, rowChannels, rowMissing, sameAccount, sendGroups, setChannel, type Channel } from "../../packages/project-core/posting";
+import { HAND, channelList, rowChannels, rowMissing, sameAccount, checkDestinations, sendGroups, setChannel, type Channel } from "../../packages/project-core/posting";
 import { connect as connectProvider, deliverProvider, missing as missingProviderFields, pollProvider, nextCheck, nextSlot, previewRequest as providerPreview, targetFor } from "./providers";
 import { buildPayload, sentFor, sentRows, type ReviewPayload, type Post, type SenderKindAll } from "../../packages/project-core/posts";
 import { readPosts, recordPost, recordPostedByHand, setStage } from "../../packages/project-core/project-home";
@@ -1314,6 +1314,7 @@ async function freeze(directory: string, projectName: string, o: { id: string; s
     }
   }
   const payload = named(buildPayload(pack, { reviewId: o.id, project: projectName, when: o.when, slot: o.slot, apps, to, videoFile: path.basename(videoPath) }), list);
+  if (o.sender && !isProvider(o.sender.kind)) payload.cover = multipartCover(payload);
   const destinationVersion = o.sender && !isProvider(o.sender.kind) ? (await senders.destination(o.sender)).version : undefined;
   return { apps, skipped, payload, videoPath, destinationVersion, packVersion: pack.version, exportId: pack.videoExportId,
     coverPath: payload.cover ? path.join(directory, payload.cover) : null };
@@ -1420,6 +1421,7 @@ async function approveReview(r: Review, seen = reviewApprovalKey(r), waitForDeli
   try {
     if (r.senderKind === "custom" || r.senderKind === "webhook") {
       const sender = await senders.get(r.senderId!);
+      if (multipartCover(r.payload) !== r.payload.cover || (r.payload.cover && r.coverPath !== path.join(r.directory, r.payload.cover))) throw new Error("The cover changed. Review a new request.");
       const destination = await senders.destination(sender);
       checkReviewApproval(r, seen);
       if (sender.id !== r.senderId || sender.kind !== r.senderKind || destination.version !== r.destinationVersion ||
@@ -1429,6 +1431,7 @@ async function approveReview(r: Review, seen = reviewApprovalKey(r), waitForDeli
         throw new Error("The posting connection changed. Skip this request and ask for a new one.");
       }
     }
+    if (!r.change && isProvider(r.senderKind)) await verifyTargets([r]);
     // An edit (a send, or an agent's text change) goes out as the pack is: it must be the version the person saw.
     if (!r.change || r.change.action === "edit") {
       const { pack } = await readPack(r.directory, (await readPage(r.directory)).madeFor);
@@ -1439,7 +1442,7 @@ async function approveReview(r: Review, seen = reviewApprovalKey(r), waitForDeli
     if (r.change) {
       const { posts, change } = await manager.prepareChange(r.directory, r.change.target, r.change.action, r.change.to);
       checkReviewApproval(r, seen);
-      if (change.from !== r.change.from || posts.map(rowOf).sort().join(",") !== [...r.apps].sort().join(",")) {
+      if (change.schedules !== r.change.schedules || change.from !== r.change.from || posts.map(rowOf).sort().join(",") !== [...r.apps].sort().join(",")) {
         throw new Error("The schedule changed after this request. Ask for a new one.");
       }
       const edit = r.change.action === "edit"
@@ -1467,8 +1470,28 @@ async function approveReview(r: Review, seen = reviewApprovalKey(r), waitForDeli
   }
   return r;
 }
+/** Check the exact saved channels again, including older reviews prepared before a reconnect. */
+async function verifyTargets(reviews: Review[]) {
+  if (!reviews.some(r => !r.change && isProvider(r.senderKind))) return;
+  const current = await channels();
+  const batches = new Map<string, Channel[]>();
+  for (const r of reviews) {
+    if (r.change || !isProvider(r.senderKind)) continue;
+    const key = JSON.stringify([r.projectId, r.exportId, r.when, !!r.payload.slot]);
+    const batch = batches.get(key) ?? [];
+    for (const post of r.payload.posts) {
+      const c = current.find(x => x.key === post.account && x.connectionId === r.senderId && x.app === post.app && x.kind === r.senderKind);
+      if (!c || !c.account || c.gone || c.keyDead) throw new Error("A posting account changed. Check Integrations and review the post again.");
+      batch.push(c);
+    }
+    batches.set(key, batch);
+  }
+  for (const batch of batches.values()) checkDestinations(batch);
+}
+
 /** Approves several; returns how many went and the first problem, so one bad post doesn't stop the rest. */
 async function approveMany(list: { reviewId: string; approvalKey: string }[]) {
+  if (list.length > 1) await verifyTargets(list.map(x => reviewFor(x.reviewId)));
   let approved = 0, error = "";
   for (const x of list) {
     try { await approveReview(reviewFor(x.reviewId), x.approvalKey); approved++; }
@@ -1528,6 +1551,7 @@ async function postsAll(s: ProjectStore) {
   const reviews = [...queue.reviews.values()].filter((r) => known.has(r.projectId)).map((r) => ({ ...r, approvalKey: reviewApprovalKey(r) }));
   return postItems(projects, reviews, Date.now(), manageOf);
 }
+const sendingProjects = new Set<string>();
 /**
  * Post in the Post tab: pressing Post is the approval. Each switched-on app goes through the connection its channel names
  * in Settings → Integrations, or by hand when none does. Everything is checked before anything is sent.
@@ -1762,6 +1786,7 @@ async function deliverReview(r: Review) {
   let result: SendResult;
   let sender: Sender | undefined;
   try {
+    if (isProvider(r.senderKind)) await verifyTargets([r]);
     sender = await senders.get(r.senderId!);
     if (sender.id !== r.senderId || sender.kind !== r.senderKind) throw new Error("The saved connection changed. Review the post again.");
     const destination = isProvider(sender.kind) ? null : await senders.destination(sender);
@@ -1777,13 +1802,16 @@ async function deliverReview(r: Review) {
   if (sender && isProvider(sender.kind) && keyRefused(result.status)) await noteKey(sender.id, result.status, false);
   if (sender && "live" in result && Array.isArray(result.live) && (await senders.markAccounts(sender.id, result.live).catch(() => false))) emit({ type: "posting" });
   for (const p of result.posts)
-    await recordPost(r.directory, ref, { app: p.app, ...acctOf(p), status: p.status, ...(p.id ? { externalId: p.id } : {}), ...(p.url ? { url: p.url } : {}), ...(p.error ? { error: p.error } : {}), ...(p.status === "scheduled" && (p.scheduledAt || r.when) ? { scheduledAt: p.scheduledAt || r.when! } : {}) }).catch((e) => console.error("record", e));
+    await recordPost(r.directory, ref, { app: p.app, ...acctOf(p), status: p.status, ...(p.id ? { externalId: p.id } : {}), ...(p.url ? { url: p.url } : {}), ...(p.error ? { error: p.error } : {}), ...(p.status === "scheduled" && (p.scheduledAt || r.when) ? { scheduledAt: p.scheduledAt || r.when!, confirmedTime: true as const } : {}) }).catch((e) => console.error("record", e));
   r.delivery = { state: result.ok ? "done" : "failed", status: result.status, ms: result.ms, ...(result.error ? { error: result.error } : {}) };
   reviewChanged(r);
   emit({ type: "posts", projectId: r.projectId });
   if (sender && result.statusUrl && result.posts.some((p) => ["scheduled", "sending", "sent", "unknown"].includes(p.status))) followStatus(r, sender, result.statusUrl);
   if (isProvider(r.senderKind)) followProvider(r.directory, r.projectId, r.id);
-  if (r.senderKind === "blotato" && result.posts.some((p) => p.status === "scheduled")) void manager.learnIds(r.directory, r.id).catch(() => {});
+  if (r.senderKind === "blotato" && result.posts.some(p => p.status === "scheduled")) {
+    // Posts keeps unresolved submissions visible and can refresh them after a restart.
+    void manager.learnIds(r.directory, r.id).catch(() => {}).finally(() => emit({ type: "posts", projectId: r.projectId }));
+  }
 }
 /**
  * Blotato: while NamiCut is open, asks the provider about every app of a review that isn't finished yet
@@ -1822,14 +1850,20 @@ async function refreshProviderPosts(directory: string, projectId: string, open: 
     for (const x of results) {
       const p = matching.find((y) => y.app === x.app && y.externalId === x.id && (y.account ?? "") === (x.account ?? ""));
       if (!p) continue;
+      if (p.status === "scheduled" && x.status === "sending") continue;
       if (x.status === p.status && (x.url ?? p.url) === p.url && (x.scheduledAt ?? p.scheduledAt) === p.scheduledAt) continue;
       const ref = { id: p.reviewId, packVersion: p.packVersion, exportId: p.exportId, apps: [rowOf(p)], again: true, senderKind: p.senderKind, ...(p.senderName ? { senderName: p.senderName, senderId: p.senderId } : {}), by: p.by, ...(p.agent ? { agent: p.agent } : {}) };
-      await recordPost(directory, ref, { app: x.app, ...acctOf(p), status: x.status, ...(x.url ? { url: x.url } : {}), ...(x.error ? { error: x.error } : {}), ...(x.scheduledAt ? { scheduledAt: x.scheduledAt } : {}) }).catch((e) => console.error("record", e));
+      await recordPost(directory, ref, { app: x.app, ...acctOf(p), status: x.status, ...(x.url ? { url: x.url } : {}), ...(x.error ? { error: x.error } : {}), ...(x.scheduledAt ? { scheduledAt: x.scheduledAt, confirmedTime: true as const } : {}) }, p).catch((e) => console.error("record", e));
       Object.assign(p, { status: x.status, ...(x.scheduledAt ? { scheduledAt: x.scheduledAt } : {}) });
       changed = true;
     }
   }
-  if (changed) emit({ type: "posts", projectId });
+  if (changed) {
+    for (const id of new Set(open.filter(p => p.status === "scheduled" && p.scheduledAt && !p.scheduleId).map(p => p.reviewId))) {
+      await manager.learnIds(directory, id).catch(() => {});
+    }
+    emit({ type: "posts", projectId });
+  }
   return nextCheck(open.filter((p) => ["sending", "scheduled"].includes(p.status)), Date.now() - started);
 }
 /** Reopening a video's Post tab picks up provider posts that finished while NamiCut was closed (at most once a minute). */
@@ -2592,7 +2626,12 @@ async function dispatch(
       if (!Array.isArray(a.destinations) || !a.destinations.every((row: unknown) => Array.isArray(row) && typeof row[0] === "string" && (row[1] === null || typeof row[1] === "string"))) {
         throw new Error("Check the Post tab and try again.");
       }
-      return (await postFromApp(store, a.when ? new Date(String(a.when)).toISOString() : null, !!a.again, a.version, new Map(a.destinations), a.slot === true)).map(reviewView);
+      const projectId = store.project.id;
+      if (sendingProjects.has(projectId)) throw new Error("This project is already posting.");
+      sendingProjects.add(projectId);
+      try {
+        return (await postFromApp(store, a.when ? new Date(String(a.when)).toISOString() : null, !!a.again, a.version, new Map(a.destinations), a.slot === true)).map(reviewView);
+      } finally { sendingProjects.delete(projectId); }
     }
     case "postSlots": {
       // Next free slot: each Blotato row's next open time at Blotato (null: no slot set up for that account).

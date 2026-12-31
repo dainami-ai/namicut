@@ -48,7 +48,9 @@ test("recordPost saves cancelled in the stored form and keeps a Blotato schedule
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const ref: ReviewRef = { id: "r1", packVersion: 1, exportId: "e1", apps: ["youtube"], again: false, senderKind: "blotato", senderName: "Blotato", senderId: "b1", by: "user" };
   await recordPost(dir, ref, { app: "youtube", status: "scheduled", scheduledAt: "2027-01-02T10:00:00.000Z", externalId: "sub-1", scheduleId: "sch_1" });
+  const [before] = (await readPosts(dir)).posts;
   await recordPost(dir, { ...ref, again: true }, { app: "youtube", status: "cancelled", error: "Unscheduled at Blotato." });
+  await assert.rejects(recordPost(dir, ref, { app: "youtube", status: "scheduled", scheduledAt: before.scheduledAt }, before), /changed during refresh/);
   const raw = JSON.parse(await fs.readFile(path.join(dir, "posts.nami.json"), "utf8"));
   assert.equal(raw.posts[0].status, "failed");
   assert.equal(raw.posts[0].cancelled, true);
@@ -333,4 +335,62 @@ test("sync: a new time at the service shows, a post gone there is cancelled, for
   await assert.rejects(m.cancel(dir, "P", "r5"), /saved connection no longer matches/);
   await m.sync([{ id: "P", directory: dir }]);
   assert.equal(keyReads, previousReads, "mismatched records never read credentials");
+});
+
+test("an ID-only slot survives restart and only the confirmed schedule can be cancelled", async t => {
+  const { postManager } = await import("../apps/desktop/post-manage-service");
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "nami-shift-")));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const preview = "2099-01-02T10:00:00.000Z", actual = "2099-01-02T11:00:00.000Z";
+  const draft = { accountId: "yt1", content: { platform: "youtube", text: "My video" } };
+  let pending = true, ambiguous = true;
+  const moved = "2099-01-02T12:00:00.000Z";
+  const { base, seen } = await api(t, (method, u) => {
+    if (u === "/posts/sub") return { body: { status: "scheduled", ...(pending ? {} : { scheduledTime: ambiguous ? actual : moved }) } };
+    if (u.startsWith("/schedules?")) return { body: { items: [
+      { id: "old", scheduledAt: preview, draft }, { id: "correct", scheduledAt: ambiguous ? actual : moved, draft },
+      { id: "similar", scheduledAt: actual, draft },
+    ] } };
+    return { status: method === "DELETE" && u === "/schedules/correct" ? 204 : 404 };
+  });
+  const before = process.env.NAMI_BLOTATO_URL;
+  process.env.NAMI_BLOTATO_URL = base;
+  t.after(() => { if (before === undefined) delete process.env.NAMI_BLOTATO_URL; else process.env.NAMI_BLOTATO_URL = before; });
+  const manager = () => postManager({
+    senders: { get: async () => ({ ...sender, id: "b1", url: "", authKind: "header" }), key: async () => "k", list: async () => [] },
+    emit: () => {}, payloadFor: async () => { throw new Error("unused"); }, sentText: () => "My video", updated: () => {},
+  });
+  const ref: ReviewRef = { id: "r1", packVersion: 1, exportId: "e1", apps: ["youtube"], again: false, senderKind: "blotato", senderName: "Blotato", senderId: "b1", by: "user" };
+  await recordPost(dir, ref, { app: "youtube", account: "b1:youtube:yt1", status: "scheduled", externalId: "sub", scheduledAt: preview });
+  await assert.rejects(manager().cancel(dir, "P", "r1"), /may still publish/);
+  pending = false;
+  await manager().sync([{ id: "P", directory: dir }]);
+  const [unresolved] = (await readPosts(dir)).posts;
+  assert.equal(unresolved.scheduledAt, actual);
+  assert.equal(unresolved.scheduleId, undefined);
+  await assert.rejects(manager().cancel(dir, "P", "r1"), /may still publish/);
+  assert.equal(seen.filter(x => x.method === "DELETE").length, 0);
+  // The intended post moves away. The lookalike is now alone at the old time.
+  ambiguous = false;
+  pending = true;
+  await manager().sync([{ id: "P", directory: dir }]);
+  assert.equal((await readPosts(dir)).posts[0].scheduleId, undefined, "no cached time when status is incomplete");
+  pending = false;
+  await assert.rejects(manager().cancel(dir, "P", "r1"), /schedule changed/);
+  assert.equal(seen.filter(x => x.method === "DELETE").length, 0);
+  assert.equal((await readPosts(dir)).posts[0].scheduledAt, moved);
+  await manager().learnIds(dir, "r1");
+  assert.equal((await readPosts(dir)).posts[0].scheduleId, "correct");
+  await manager().cancel(dir, "P", "r1");
+  assert.deepEqual(seen.filter(x => x.method === "DELETE").map(x => x.url), ["/schedules/correct"]);
+  assert.equal((await readPosts(dir)).posts[0].status, "cancelled");
+});
+
+test("schedule matching respects subdestinations and never guesses among lookalikes", () => {
+  const at = "2099-01-01T12:00:00Z";
+  const want = { app: "facebook" as const, accountId: "login", place: "one", at, text: "Sample" };
+  const list = [{ ...want, id: "a" }, { ...want, place: "two", id: "b" }];
+  assert.deepEqual(matchBlotato(list, [want, want]), ["a", undefined]);
+  assert.deepEqual(matchBlotato([...list, { ...want, id: "c" }], [want], new Set(["c"])), [undefined]);
+  assert.deepEqual(matchBlotato([{ ...want, id: "a", text: undefined }], [want]), [undefined]);
 });

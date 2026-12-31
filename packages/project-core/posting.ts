@@ -19,10 +19,17 @@ export type ChannelSwitches = Record<string, boolean>;
 
 /** connection:app:account. Without an account (and, from before accounts, for a connection's first account): connection:app. */
 export const channelKey = (connectionId: string, app: PageApp, account?: string) => (account ? `${connectionId}:${app}:${account}` : `${connectionId}:${app}`);
-/** The name an account goes by, for matching it across connections: "Sample (@sample.creator)" and "@Sample.Creator" are one. */
-const handleOf = (label: string) => (/@([\p{L}\p{N}_.]+)/u.exec(label)?.[1] ?? label).trim().toLowerCase();
-/** The same account reached through two connections (same app and handle). */
-export const sameAccount = (a: Channel, b: Channel) => a.key !== b.key && a.app === b.app && a.connectionId !== b.connectionId && !!a.handle && !!b.handle && handleOf(a.handle) === handleOf(b.handle);
+/** A provider target includes the selected place. Display names may change or collide. */
+export const sameAccount = (a: Channel, b: Channel) => !!a.account && a.kind === b.kind && a.app === b.app && a.account === b.account;
+
+export function checkDestinations(channels: Channel[]) {
+  const seen: Channel[] = [];
+  for (const c of channels) {
+    const other = seen.find(x => sameAccount(x, c));
+    if (other) throw new Error(`Posting to ${c.app} · ${c.handle ?? c.connectionName} twice. Choose one connection (${other.connectionName} or ${c.connectionName}).`);
+    seen.push(c);
+  }
+}
 
 /**
  * Every account each connection offers, one channel each. A channel is on when switched on by hand; with none of an
@@ -57,7 +64,7 @@ export function setChannel(channels: Channel[], switches: ChannelSwitches, key: 
   const next = { ...switches };
   for (const c of channels) if (c.app === ch.app) next[c.key] = c.on;
   next[key] = on;
-  if (on) for (const c of channels) if (sameAccount(c, ch)) next[c.key] = false;
+  if (on) for (const c of channels) if (c.key !== ch.key && sameAccount(c, ch)) next[c.key] = false;
   return next;
 }
 
@@ -85,6 +92,7 @@ export const rowMissing = (r: RowLike, to: Map<string, Channel | null>) => !!r.a
 
 /** The rows to post, grouped by who sends them (connection id, or null for by hand), in pack order. `to` from rowChannels of every row. */
 export function sendGroups(rows: RowLike[], to: Map<string, Channel | null>): { connectionId: string | null; apps: string[] }[] {
+  checkDestinations(rows.map(r => to.get(idOf(r))).filter((c): c is Channel => !!c));
   const groups: { connectionId: string | null; apps: string[] }[] = [];
   for (const r of rows) {
     const id = to.get(idOf(r))?.connectionId ?? null;

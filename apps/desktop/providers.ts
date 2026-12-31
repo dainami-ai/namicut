@@ -35,7 +35,7 @@ const PLACE_LIST: Partial<Record<PageApp, string>> = {
 const PLACE_WIRE: Partial<Record<PageApp, string>> = { facebook: "pageId", linkedin: "pageId", pinterest: "boardId", discord: "channelId", googlebusiness: "locationId" };
 
 /** One ticked account in a saved sender. account: Blotato account id; page: a Facebook or LinkedIn Page, or a board. */
-export type Target = { account: string; label: string; page?: string; pageLabel?: string };
+export type Target = { unavailable?: true; account: string; label: string; page?: string; pageLabel?: string };
 export type ProviderSender = { kind: ProviderKind; name: string; targets: Partial<Record<PageApp, Target[]>>; apps: PageApp[] };
 /** A ticked account's id inside its connection: the last part of its channel key. */
 export const targetId = (t: Target) => [t.account, t.page].filter(Boolean).join("/");
@@ -120,6 +120,18 @@ export function httpError(kind: ProviderKind, status: number, body: any, text: s
 
 /* ---------- Connect: check the key and load the accounts (read only, nothing is posted) ---------- */
 
+/** Discover just the places for this login. A failed lookup never substitutes a different place. */
+async function placesFor(base: string, key: string, app: PageApp, account: string, timeout = 15_000) {
+  const id = encodeURIComponent(account);
+  const route = PLACE_LIST[app] ?? (app === "pinterest" ? "/social/pinterest/boards" : null);
+  const url = route ? `${route}?accountId=${id}` : `/users/me/accounts/${id}/subaccounts`;
+  const r = await call(base + url, { headers: { "blotato-api-key": key } }, timeout).catch(() => null);
+  const items: any[] = r?.res.ok && Array.isArray(r.body?.items) ? r.body.items : [];
+  const pages = items.filter(x => x?.id && (!PLACE_LIST[app] || (x.isActive && x.kind !== "forum")))
+    .map(x => ({ id: String(x.id), label: app === "discord" ? "#" + String(x.name ?? x.id).replace(/^#/, "") : String(x.name ?? x.id) }));
+  return { pages, ...(r?.res.status === 422 ? { expired: true } : {}) };
+}
+
 export async function connect(kind: ProviderKind, key: string, opts: Opts = {}): Promise<Found & { ok: boolean; status: number; ms: number; error?: string }> {
   const base = opts.base ?? providerBase(kind);
   const started = Date.now();
@@ -134,21 +146,7 @@ export async function connect(kind: ProviderKind, key: string, opts: Opts = {}):
       const app: PageApp | undefined = it?.platform === "twitter" ? "x" : PROVIDER_APPS.find((a) => a === it?.platform);
       if (!app || !it.id) continue;
       const found: FoundAccount = { app, id: String(it.id), label: String(it.fullname || it.username || it.id) + (it.username && it.fullname ? ` (@${it.username})` : ""), handle: it.username ? `@${String(it.username).replace(/^@/, "")}` : String(it.fullname || it.id) };
-      if (app === "facebook" || app === "linkedin") {
-        const s = await call(`${base}/users/me/accounts/${encodeURIComponent(it.id)}/subaccounts`, { headers: h }, opts.timeoutMs ?? 15_000).catch(() => null);
-        if (s?.res.status === 422) found.expired = true;
-        found.pages = (s?.res.ok ? s.body?.items ?? [] : []).filter((x: any) => x?.id).map((x: any) => ({ id: String(x.id), label: String(x.name ?? x.id) }));
-      }
-      if (app === "pinterest") {
-        const b = await call(`${base}/social/pinterest/boards?accountId=${encodeURIComponent(it.id)}`, { headers: h }, opts.timeoutMs ?? 15_000).catch(() => null);
-        found.pages = (b?.res.ok ? b.body?.items ?? [] : []).filter((x: any) => x?.id).map((x: any) => ({ id: String(x.id), label: String(x.name ?? x.id) }));
-      }
-      if (PLACE_LIST[app]) {
-        const b = await call(`${base}${PLACE_LIST[app]}?accountId=${encodeURIComponent(it.id)}`, { headers: h }, opts.timeoutMs ?? 15_000).catch(() => null);
-        if (b?.res.status === 422) found.expired = true;
-        found.pages = (b?.res.ok ? b.body?.items ?? [] : []).filter((x: any) => x?.id && x.isActive && x.kind !== "forum")
-          .map((x: any) => ({ id: String(x.id), label: app === "googlebusiness" ? String(x.name ?? x.id) : `#${String(x.name ?? x.id).replace(/^#/, "")}` }));
-      }
+      if (NEEDS_PAGE[app]) Object.assign(found, await placesFor(base, key, app, found.id, opts.timeoutMs));
       accounts.push(found);
     }
     return { ok: true, status: r.res.status, ms: Date.now() - started, accounts };
@@ -165,6 +163,7 @@ export const postsComment = (_kind: ProviderKind, app: PageApp) => sends("blotat
 export function missing(s: ProviderSender, p: PayloadPost): string | null {
   const t = targetFor(s, p);
   const where = `Settings → Integrations → ${s.name}`;
+  if (t?.unavailable) return `The selected ${APP_NAMES[p.app]} destination is unavailable. Choose it again in Integrations.`;
   if (!t) return p.account && s.targets[p.app]?.length ? `That ${APP_NAMES[p.app]} account isn't ticked in ${s.name} any more. Tick it in ${where}.` : `${APP_NAMES[p.app]} isn't set up in ${s.name}. Add it in ${where}.`;
   if (NEEDS_PAGE[p.app]?.required && !t.page) return `${APP_NAMES[p.app]} needs a ${NEEDS_PAGE[p.app]!.what}. Pick one in ${where}.`;
   if (p.app === "youtube" && !p.title?.trim()) return "YouTube needs a title.";
@@ -270,6 +269,8 @@ export async function deliverProvider(s: ProviderSender, key: string, payload: R
   return sendBlotato(s, key, payload, ready, files, base, opts, result, done);
 }
 
+const confirmedTime = (raw: unknown) => typeof raw === "string" && Number.isFinite(Date.parse(raw)) ? new Date(raw).toISOString() : undefined;
+
 type Result = (p: PayloadPost, r: Omit<ProviderResult, "app" | "account">) => void;
 async function sendBlotato(s: ProviderSender, key: string, payload: ReviewPayload, ready: PayloadPost[], files: Files, base: string, opts: Opts,
   result: Result, done: (status: number, error?: string) => ProviderSend): Promise<ProviderSend> {
@@ -280,11 +281,24 @@ async function sendBlotato(s: ProviderSender, key: string, payload: ReviewPayloa
   try {
     const acc = await call(`${base}/users/me/accounts`, { headers: h }, 15_000);
     if (!acc.res.ok) return failAll(acc.res.status, httpError(s.kind, acc.res.status, acc.body, acc.text) + " Nothing was posted.");
-    const ids = new Set<string>((acc.body?.items ?? []).map((x: any) => String(x.id)));
+    if (!Array.isArray(acc.body?.items)) return failAll(0, "Could not verify the accounts. Nothing was posted.");
+    const ids = new Set<string>(acc.body.items.map((x: any) => String(x.id)));
     live = [...ids];
-    for (const p of [...ready]) if (!ids.has(targetFor(s, p)!.account)) {
-      result(p, { status: "failed", error: plainError(s.kind, p.app, `Account ${targetFor(s, p)!.account} not found`) + " Nothing was posted." });
-      ready.splice(ready.indexOf(p), 1);
+    const places = new Map<string, Set<string>>();
+    for (const p of [...ready]) {
+      const t = targetFor(s, p)!;
+      let error = "";
+      if (!acc.body.items.some((a: any) => String(a.id) === t.account && (!a.platform || a.platform === p.app || (p.app === "x" && a.platform === "twitter")))) {
+        error = plainError(s.kind, p.app, `Account ${t.account} not found`);
+      } else if (t.page) {
+        const k = p.app + ":" + t.account;
+        if (!places.has(k)) places.set(k, new Set((await placesFor(base, key, p.app, t.account, opts.timeoutMs)).pages.map(x => x.id)));
+        if (!places.get(k)!.has(t.page)) error = `Couldn't verify the selected ${APP_NAMES[p.app]} destination. Check Integrations and try again.`;
+      }
+      if (error) {
+        result(p, { status: "failed", error: error + " Nothing was posted to this destination." });
+        ready.splice(ready.indexOf(p), 1);
+      }
     }
   } catch (e: any) {
     return failAll(0, "Couldn't reach Blotato. Nothing was sent.");
@@ -296,33 +310,36 @@ async function sendBlotato(s: ProviderSender, key: string, payload: ReviewPayloa
     if (!slot.res.ok) throw new Error(httpError(s.kind, slot.res.status, slot.body, slot.text));
     const put = await fetch(safeUploadUrl(slot.body?.presignedUrl), { method: "PUT", body: await openAsBlob(file, { type: contentType(file) }), headers: { "content-type": contentType(file) }, signal: AbortSignal.timeout(opts.uploadTimeoutMs ?? UPLOAD_TIMEOUT) });
     if (!put.ok) throw new Error(`Blotato didn't take the file (upload ${put.status}).`);
-    return String(slot.body.publicUrl);
+    return safeUploadUrl(slot.body?.publicUrl);
   };
   let video: string;
   const covers = new Map<PayloadPost, string>();
   try {
     video = await upload(files.video!, `namicut-${payload.reviewId.slice(0, 12)}${path.extname(payload.video.file) || ".mp4"}`);
     const seen = new Map<string, string | undefined>();
-    for (const p of ready) {
+    for (const p of [...ready]) {
       const file = coverFile(payload, p, files), max = COVER_MAX[p.app];
-      if (!file || !max || !blotatoSendsCover(p.app, valuesOf(p))) continue; // a hidden cover is never uploaded
+      if (!coverOf(payload, p) || !max || !blotatoSendsCover(p.app, valuesOf(p))) continue; // a hidden cover is never uploaded
       const k = `${file}|${max}`;
       if (!seen.has(k)) {
-        const fit = await fitCover(file, max);
+        const fit = file && await fitCover(file, max);
         seen.set(k, fit ? await upload(fit, `namicut-${payload.reviewId.slice(0, 12)}-cover-${seen.size + 1}${path.extname(fit)}`).catch(() => undefined) : undefined);
       }
       const url = seen.get(k);
       if (url) covers.set(p, url);
+      else {
+        result(p, { status: "failed", error: `Couldn’t upload the ${APP_NAMES[p.app]} cover. This post wasn’t sent. Check the image and retry.` });
+        ready.splice(ready.indexOf(p), 1);
+      }
     }
   } catch (e: any) {
     return failAll(0, `${e?.name === "TimeoutError" ? "The video upload to Blotato took too long." : e?.message ?? "The video upload to Blotato failed."} Nothing was posted.`);
   }
+  if (!ready.length) return { ...done(0, "Check the selected covers and try again."), live };
   // 2. One post per account. Each is sent once: a doubt after sending is "unknown", never a second try.
   let last = 201;
   for (const p of ready) {
-    // Next free slot: Blotato picks the time and only answers with an id, so the slot it will use is read just before,
-    // for the row and Posts to show (and for the schedule id to be found by time).
-    const slotAt = payload.slot ? await nextSlot(key, p.app, targetFor(s, p)!, { base }) : null;
+    // The preview can be taken by another post. Only a provider response confirms a slot.
     let r: Awaited<ReturnType<typeof call>>;
     try {
       r = await call(`${base}/posts`, { method: "POST", headers: h, body: JSON.stringify(blotatoBody(s, payload, p, { video, cover: covers.get(p) })) }, opts.timeoutMs ?? TIMEOUT);
@@ -336,7 +353,7 @@ async function sendBlotato(s: ProviderSender, key: string, payload: ReviewPayloa
     if (!r.res.ok) { result(p, { status: "failed", error: sentence(r.res.status === 422 || r.res.status === 400 ? `Blotato refused the ${APP_NAMES[p.app]} post: ${said(r.body, r.text) || "a field was wrong"}` : httpError(s.kind, r.res.status, r.body, r.text)) + " Nothing was posted." }); continue; }
     const id = r.body?.postSubmissionId;
     if (!id) { result(p, { status: "unknown", error: "Blotato said OK but gave no submission id, so NamiCut can't follow it. Check Blotato → Posts." }); continue; }
-    const at = r.body?.scheduledTime ? new Date(r.body.scheduledTime).toISOString() : payload.when ?? slotAt ?? undefined;
+    const at = confirmedTime(r.body?.scheduledTime) ?? payload.when;
     result(p, { status: payload.when || payload.slot || r.body?.scheduledTime ? "scheduled" : "sending", id: String(id), ...(at ? { scheduledAt: at } : {}) });
   }
   return { ...done(last), live };
@@ -355,8 +372,10 @@ export async function pollProvider(kind: ProviderKind, key: string, items: { app
     const a = it.account ? { account: it.account } : {};
     if (st === "published") out.push({ app: it.app, ...a, status: "live", id: it.id, ...(typeof r.body.publicUrl === "string" && /^https?:\/\//.test(r.body.publicUrl) ? { url: r.body.publicUrl } : {}) });
     else if (st === "failed") out.push({ app: it.app, ...a, status: "failed", id: it.id, error: plainError(kind, it.app, String(r.body?.errorMessage ?? "")) });
-    else if (st === "scheduled") out.push({ app: it.app, ...a, status: "scheduled", id: it.id, ...(r.body.scheduledTime ? { scheduledAt: new Date(r.body.scheduledTime).toISOString() } : {}) });
-    else out.push({ app: it.app, ...a, status: "sending", id: it.id });
+    else if (st === "scheduled") {
+      const scheduledAt = confirmedTime(r.body.scheduledTime);
+      out.push({ app: it.app, ...a, status: "scheduled", id: it.id, ...(scheduledAt ? { scheduledAt } : {}) });
+    } else out.push({ app: it.app, ...a, status: "sending", id: it.id });
   }
   return out;
 }
@@ -366,7 +385,7 @@ export async function pollProvider(kind: ProviderKind, key: string, items: { app
  */
 export function nextCheck(open: { status: PostStatus; scheduledAt?: string }[], age: number, now = Date.now()): number | null {
   if (!open.length || age > 24 * 3600e3) return null;
-  const sending = open.some((p) => p.status === "sending");
+  const sending = open.some((p) => p.status === "sending" || (p.status === "scheduled" && !p.scheduledAt));
   const waitFor = open.filter((p) => p.status === "scheduled" && p.scheduledAt).map((p) => Date.parse(p.scheduledAt!) - now);
   const sendingDelay = age < 10 * 60e3 ? 15_000 : age < 3600e3 ? 60_000 : 600_000;
   if (sending) return sendingDelay;

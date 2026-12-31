@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server.edge";
-import { Accounts, Steps, placesOf, rowsOf, targetsOf, type FoundAccount } from "../apps/desktop/renderer/connect-accounts";
+import { Accounts, Steps, placesOf, rowKey, rowsOf, targetsOf, type FoundAccount } from "../apps/desktop/renderer/connect-accounts";
 
 const found: FoundAccount[] = [
   { app: "x", id: "9", label: "Calvin (@calvinhia_ai)", handle: "@calvinhia_ai" },
@@ -47,11 +47,11 @@ test("Connect accounts, Blotato: saved accounts keep their switch and place; Sav
     facebook: [{ account: "5", label: "Calvin Hia", page: "f2", pageLabel: "Other" }],
     linkedin: [{ account: "4", label: "Calvin Hia", page: "p1", pageLabel: "Dainami AI" }],
   });
-  // After "Link more" the list reads again: rows already shown keep what the user set, a new account starts on.
+  // After "Link more" the list reads again: rows already shown keep what the user set, new accounts wait for selection.
   const again = rowsOf([...found, { app: "tiktok", id: "7", label: "tt", handle: "@tt" }], saved, rows);
   assert.equal(again.find((r) => r.app === "youtube")!.on, false);
   assert.equal(again.find((r) => r.app === "linkedin")!.place, "p1");
-  assert.equal(again.find((r) => r.app === "tiktok")!.on, true, "a newly linked account starts on");
+  assert.equal(again.find((r) => r.app === "tiktok")!.on, false, "a newly linked account waits for selection");
 });
 
 test("Connect accounts, Blotato: a saved account the list no longer has stays as a row that needs reconnecting", () => {
@@ -75,7 +75,7 @@ test("Connect accounts, Blotato: a saved page that is gone leaves its row off in
   const rows = rowsOf(found, saved);
   assert.equal(rows.find((r) => r.app === "facebook")!.on, false);
   assert.equal(rows.find((r) => r.app === "linkedin")!.on, false, "not silently moved to the personal profile");
-  assert.equal(targetsOf(rows).facebook, undefined);
+  assert.equal(targetsOf(rows).facebook?.[0].unavailable, true);
 });
 
 test("Connect accounts, Blotato: Discord gets a channel menu, Google Business a location menu; none of them can be on without one", () => {
@@ -93,4 +93,45 @@ test("Connect accounts, Blotato: Discord gets a channel menu, Google Business a 
   assert.equal((html.match(/class="post-select"/g) ?? []).length, 3, "menus only for the two Discord servers and Google Business");
   for (const t of ["Bluesky", "Telegram", "Discord", "Google Business", "#launches", "No channels", "@dainaminews"]) assert.ok(html.includes(t), t);
   assert.deepEqual(targetsOf(rows).discord, [{ account: "9", label: "Dainami server", page: "d1", pageLabel: "#launches" }]);
+});
+
+test("focus refresh never moves a selection to a different page or the personal profile", () => {
+  for (const a of [found[2], found[3]]) {
+    const page = a.pages![0];
+    const saved = { [a.app]: [{ account: a.id, label: a.label, page: page.id, pageLabel: page.label }] };
+    const before = rowsOf([a], saved, [], true);
+    const lost = rowsOf([{ ...a, pages: a.pages!.slice(1) }], saved, before, true);
+    assert.equal(lost[0].on, false);
+    assert.equal(lost[0].place, page.id);
+    assert.deepEqual(targetsOf(lost)[a.app], [{ account: a.id, label: a.label, page: page.id, pageLabel: page.label, unavailable: true }]);
+    assert.ok(renderToStaticMarkup(React.createElement(Accounts, { rows: lost, onSwitch: () => {}, onPlace: () => {} })).includes("Unavailable"));
+  }
+});
+
+test("saving a connection preserves distinct places, including changes during a refresh", () => {
+  for (const app of ["facebook", "pinterest", "linkedin"] as const) {
+    const places = [{ id: "a", label: "First" }, { id: "b", label: "Second" }];
+    const account = { app, id: "11", label: "Studio", pages: places };
+    const saved = { [app]: places.map(p => ({ account: "11", label: "Studio", page: p.id, pageLabel: p.label })) };
+    const rows = rowsOf([account], saved, [], true);
+    assert.deepEqual(targetsOf(rows), saved);
+    rows[1].on = false;
+    const next = rowsOf([{ ...account, pages: [...places].reverse() }], saved, rows, true);
+    assert.deepEqual(targetsOf(next)[app]?.map(t => t.page), ["a"]);
+  }
+});
+
+test("an off page that disappears cannot take a sibling’s place or its switch", () => {
+  const account = found[3];
+  const saved = { facebook: account.pages!.map(p => ({ account: account.id, label: account.label, page: p.id, pageLabel: p.label })) };
+  const before = rowsOf([account], saved, [], true);
+  before[0].on = false;
+  const remaining = { ...account, pages: account.pages!.slice(1) };
+  const after = rowsOf([remaining], saved, before, true);
+  const again = rowsOf([remaining], saved, after, true);
+  assert.equal(new Set(again.map(rowKey)).size, 2);
+  assert.deepEqual(again.map(r => [r.place, r.on]), [["f1", false], ["f2", true]]);
+  assert.deepEqual(targetsOf(again), { facebook: [saved.facebook[1]] });
+  const html = renderToStaticMarkup(React.createElement(Accounts, { rows: again, onSwitch: () => {}, onPlace: () => {} }));
+  assert.match(html, /aria-checked="true" aria-label="Post to Facebook/);
 });

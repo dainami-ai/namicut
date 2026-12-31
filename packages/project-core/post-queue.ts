@@ -11,8 +11,9 @@ export const SCHEDULE_CHANGE_LEAD_MS = 120_000;
 /** What can still be done to a scheduled send at its service (from the connection contract). */
 export type Manage = { move: boolean; edit: boolean; cancel: boolean };
 /** An agent's change to a scheduled send, waiting for approval: a new time (move / edit) or Unschedule. */
-export type Change = { action: "move" | "edit" | "cancel"; target: string; from: string | null; to: string | null };
+export type Change = { schedules?: string; action: "move" | "edit" | "cancel"; target: string; from: string | null; to: string | null };
 export type PostItem = {
+  needsScheduleCheck?: true;
   /** The review (send) this item is. A post that went through several connections carries its first send's id here. */
   id: string;
   /** Every send of this post, when one press went through several connections. */
@@ -89,7 +90,7 @@ function joined(items: Raw[]): PostItem[] {
     const times = g.flatMap((x) => (x.when ? [x.when] : [])).sort();
     const services = [...new Set(g.flatMap((x) => (x.service ? [x.service] : [])))];
     return {
-      ...rest, when: (first.state === "scheduled" ? times[0] : times.at(-1)) ?? null, ...appsOf(g.flatMap((x) => x.rows)), parts: g.map((x) => x.id),
+      ...rest, ...(g.some(x => x.needsScheduleCheck) ? { needsScheduleCheck: true } : {}), when: (first.state === "scheduled" ? times[0] : times.at(-1)) ?? null, ...appsOf(g.flatMap((x) => x.rows)), parts: g.map((x) => x.id),
       ...(g.every((x) => x.byHand) ? { byHand: true } : {}),
       ...(g.every((x) => x.manage) ? { manage: { move: g.every((x) => x.manage!.move), edit: g.every((x) => x.manage!.edit), cancel: g.every((x) => x.manage!.cancel) } } : {}),
       ...(services.length ? { service: services.join(" and ") } : {}),
@@ -132,19 +133,22 @@ export function postItems(projects: { id: string; name: string; posts: Post[]; p
       const again = (x: Post) => p.posts.some((y) => y.reviewId !== x.reviewId && y.app === x.app && (y.account ?? "") === (x.account ?? "") && y.status !== "failed" && y.createdAt > x.createdAt)
         || pending.some((w) => w.projectId === p.id && w.apps.includes(rowOf(x)) && w.createdAt > x.createdAt);
       if (cancelled && list.every(again)) continue;
+      const pendingTime = list.some(x => x.senderKind === "blotato" && x.status === "scheduled" &&
+        x.externalId && !x.scheduleId && !x.confirmedTime);
       const scheduled = list.filter((x) => x.status === "scheduled" && x.scheduledAt);
       const times = (scheduled.length ? scheduled : list).map((x) => x.scheduledAt ?? x.createdAt).sort();
       const future = scheduled.length === list.length && scheduled.every((x) => Date.parse(x.scheduledAt!) > now + SCHEDULE_CHANGE_LEAD_MS);
       const m = can(list[0].senderKind);
       const state = cancelled ? "cancelled" : list.some((x) => x.status === "sending") ? "sending"
-        : list.some((x) => x.status === "unknown" || x.status === "sent" ||
+        : pendingTime || list.some((x) => x.status === "unknown" || x.status === "sent" ||
           (x.status === "scheduled" && !(x.scheduledAt && Date.parse(x.scheduledAt) > now))) ? "unconfirmed"
         : scheduled.length ? "scheduled" : "posted";
       out.push({
         id, projectId: p.id, projectName: p.name, state,
-        when: scheduled.length ? times[0] : times.at(-1)!, rows: list.map((x) => (x.account ? `${x.app}|${x.account}` : x.app)),
+        ...(list.some(x => x.senderKind === "blotato" && x.status === "scheduled" && x.externalId && !x.scheduleId) ? { needsScheduleCheck: true } : {}),
+        when: pendingTime ? null : scheduled.length ? times[0] : times.at(-1)!, rows: list.map((x) => (x.account ? `${x.app}|${x.account}` : x.app)),
         ...(list.every((x) => x.senderKind === "manual") ? { byHand: true } : {}),
-        ...(future && (m.move || m.edit || m.cancel) ? { manage: m, ...(list[0].senderName ? { service: list[0].senderName } : {}) } : {}),
+        ...(!pendingTime && future && (m.move || m.edit || m.cancel) ? { manage: m, ...(list[0].senderName ? { service: list[0].senderName } : {}) } : {}),
         ...(list[0].batch ? { batch: list[0].batch } : {}),
       });
     }

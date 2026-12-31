@@ -42,14 +42,14 @@ test("several accounts of one app can be on; switching one on keeps the others a
 });
 
 const two: ConnectionInfo = { id: "b2", kind: "blotato", name: "Blotato", apps: ["instagram"], targets: { instagram: [{ id: "i1", label: "@sample.creator" }, { id: "i2", label: "@example.studio" }] } };
-const up2: ConnectionInfo = { id: "u2", kind: "blotato", name: "Team Blotato", apps: ["instagram"], targets: { instagram: [{ id: "p1/sample.creator", label: "@Sample.Creator" }, { id: "p2/demovideo", label: "@example.video" }] } };
+const up2: ConnectionInfo = { id: "u2", kind: "blotato", name: "Team Blotato", apps: ["instagram"], targets: { instagram: [{ id: "i1", label: "@Sample.Creator" }, { id: "p2/demovideo", label: "@example.video" }] } };
 
 test("the same account through two connections is only on once", () => {
-  let list = channelList([two, up2], { [channelKey("b2", "instagram", "i1")]: true, [channelKey("b2", "instagram", "i2")]: true, [channelKey("u2", "instagram", "p1/sample.creator")]: true });
+  let list = channelList([two, up2], { [channelKey("b2", "instagram", "i1")]: true, [channelKey("b2", "instagram", "i2")]: true, [channelKey("u2", "instagram", "i1")]: true });
   assert.deepEqual(list.filter((c) => c.on).map((c) => c.key), ["b2:instagram:i1", "b2:instagram:i2"], "@sample.creator via Team Blotato stays off");
-  const sw = setChannel(list, {}, "u2:instagram:p1/sample.creator", true);
+  const sw = setChannel(list, {}, "u2:instagram:i1", true);
   list = channelList([two, up2], sw);
-  assert.deepEqual(list.filter((c) => c.on).map((c) => c.key), ["b2:instagram:i2", "u2:instagram:p1/sample.creator"], "turning it on turns the Blotato one off");
+  assert.deepEqual(list.filter((c) => c.on).map((c) => c.key), ["b2:instagram:i2", "u2:instagram:i1"], "turning it on turns the Blotato one off");
 });
 
 test("rows: each posts to its account; a plain row takes the app's first on account no other row has", () => {
@@ -148,4 +148,21 @@ test("Schedule… never starts in the past", () => {
     assert.equal(d.getMinutes(), 0);
     assert.ok(d.getTime() - now.getTime() >= 3600e3, `${h}:${m} → ${d.toString()}`);
   }
+});
+
+test("an explicit route through two connections cannot submit to the same destination twice", () => {
+  const connections = (id: string) => [blotato, { ...blotato, id: "other", apps: ["youtube" as const], targets: { youtube: [{ id, label: "Renamed" }] } }];
+  const groups = (id: string) => {
+    const channels = channelList(connections(id)).filter(c => c.app === "youtube");
+    const rows = channels.map(c => ({ app: c.app, account: c.key }));
+    return sendGroups(rows, rowChannels(rows, channels));
+  };
+  assert.throws(() => groups("y1"), /twice|duplicate/i);
+  assert.equal(groups("y2").length, 2);
+});
+
+test("identical display labels cannot merge distinct destinations", () => {
+  const second = { ...blotato, id: "other", targets: { youtube: [{ id: "y2", label: "@samplecreator" }] } };
+  const list = channelList([blotato, second], { "b1:youtube:y1": true, "other:youtube:y2": true });
+  assert.equal(list.filter(c => c.app === "youtube" && c.on).length, 2);
 });

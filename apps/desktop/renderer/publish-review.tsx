@@ -68,7 +68,7 @@ export function sentBadge(posts: Post[], exportId: string | null, row: { app: Pa
     : <span className="pack-badge ok">Posted</span>;
   if (p.status === "failed") return <span className="pack-badge bad" title={p.error}>Failed</span>;
   if (p.status === "cancelled") return null;
-  if (p.status === "scheduled") return <span className="pack-badge warn">{p.scheduledAt ? whenText(p.scheduledAt) : "Scheduled"}</span>;
+  if (p.status === "scheduled") return <span className="pack-badge warn">{p.scheduledAt ? whenText(p.scheduledAt) : "Checking time"}</span>;
   return <span className="pack-badge">{p.status === "sending" ? "Sending…" : "Sent"}</span>;
 }
 
@@ -109,7 +109,7 @@ export function PostResultDialog({ review, posts, vertical, onClose, setError }:
   const base: Pack = { ...(pack ?? { version: 0, updatedAt: "", covers: [], titles: [], apps: [], blocks: [], for: {} }), videoExportId: p.video.exportId };
   const sections: HandSection[] = p.posts.map((x) => {
     const rec = recordOf(posts, review.id, x);
-    const items = route && pack ? handItems(route, base, rowFromPost(base, x)) : [];
+    const items = route && pack && rec?.status !== "failed" && rec?.status !== "unknown" ? handItems(route, base, rowFromPost(base, x)) : [];
     const markButton = !rec && <button className="post-button" disabled={busy} onClick={() => mark(x)}>Mark posted</button>;
     return {
       key: `${x.app}|${x.account ?? ""}`, app: x.app, accountName: x.accountName, items,
@@ -120,7 +120,7 @@ export function PostResultDialog({ review, posts, vertical, onClose, setError }:
   });
   const one = p.posts.length === 1 ? p.posts[0] : null;
   const oneRec = one ? recordOf(posts, review.id, one) : undefined;
-  const finish = !manual && !!route && !!one && sections[0].items.length > 0;
+  const finish = !manual && !!route && !!one && review.delivery?.state === "done" && sections[0].items.length > 0;
   const title = manual ? "Post by hand" : finish ? `Finish on ${appName(one!.app, vertical)}` : route
     ? (review.delivery?.state === "sending" || !review.delivery ? "Sending…" : review.delivery.state === "done" ? "Sent" : p.posts.some((x) => recordOf(posts, review.id, x)?.status === "failed") ? "Send failed" : "Not sure it sent")
     : "Approved";
@@ -132,7 +132,7 @@ export function PostResultDialog({ review, posts, vertical, onClose, setError }:
   return (
     <HandListDialog projectId={review.projectId} title={title} vertical={vertical} sections={sections} footer={footer} setError={setError} onClose={onClose}
       badge={finish ? statusBadge(oneRec) : manual && one && oneRec ? <span className="pack-badge ok">Posted</span> : undefined}
-      note={route && !manual ? review.delivery?.error : undefined} />
+      note={route && !manual && !sections.some(s => s.error) ? review.delivery?.error : undefined} />
   );
 }
 

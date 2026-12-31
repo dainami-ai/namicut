@@ -35,7 +35,7 @@ export type Sender = {
 };
 /** A saved sender as Settings → Integrations's channels see it: each app's ticked accounts, by id and name. */
 export const connectionInfo = (s: Sender): ConnectionInfo => ({ id: s.id, kind: s.kind, name: s.name, apps: s.apps, ...(s.keyDead ? { keyDead: true } : {}),
-  ...(s.targets ? { targets: Object.fromEntries(Object.entries(s.targets).map(([app, list]) => [app, (list ?? []).map((t) => ({ id: targetId(t), label: accountName(t), ...(s.gone?.includes(t.account) ? { gone: true } : {}) }))])) } : {}) });
+  ...(s.targets ? { targets: Object.fromEntries(Object.entries(s.targets).map(([app, list]) => [app, (list ?? []).map((t) => ({ id: targetId(t), label: accountName(t), ...(t.unavailable || s.gone?.includes(t.account) ? { gone: true } : {}) }))])) } : {}) });
 /** "@sample.creator" from "Sample Creator (@sample.creator)"; a Facebook Page or board by its own name. */
 export const accountName = (t: Target) => t.pageLabel ?? /\(?(@[^\s()]+)\)?$/.exec(t.label)?.[1] ?? t.label;
 /** What the screen and agents may see: never the key. */
@@ -95,7 +95,7 @@ function cleanProvider(s: any, name: string): Sender {
       const page = t.page ? String(t.page) : undefined;
       if (page && !TEXT_ID.test(page)) throw new Error(`Invalid ${APP_NAMES[app]} ${NEEDS_PAGE[app]?.what ?? "page"}`);
       if (!page && NEEDS_PAGE[app]?.required && (s.apps ?? Object.keys(s.targets)).includes(app)) throw new Error(`Pick the ${APP_NAMES[app]} ${NEEDS_PAGE[app]!.what}`);
-      const target: Target = { account: String(t.account), label: String(t.label ?? t.account).slice(0, 120), ...(page ? { page, pageLabel: String(t.pageLabel ?? page).slice(0, 120) } : {}) };
+      const target: Target = { ...(t.unavailable === true ? { unavailable: true } : {}), account: String(t.account), label: String(t.label ?? t.account).slice(0, 120), ...(page ? { page, pageLabel: String(t.pageLabel ?? page).slice(0, 120) } : {}) };
       if (list.some((x) => targetId(x) === targetId(target))) continue;
       list.push(target);
     }
@@ -170,11 +170,22 @@ const plain = (status: number, text: string) =>
   : status >= 500 ? `The sender had an error (${status}).${text ? " It said: " + text.slice(0, 160) : ""}`
   : `The sender answered ${status}.${text ? " It said: " + text.slice(0, 160) : ""}`;
 
+/** The multipart contract has one cover part, shared by every row in this request. */
+export function multipartCover(payload: ReviewPayload) {
+  const covers = new Set(payload.posts.map(p => p.cover ?? payload.cover));
+  if (covers.size > 1) throw new Error("This connection sends one cover. Choose the same cover for these posts or send them separately.");
+  return covers.values().next().value ?? null;
+}
+
 /**
  * Sends one approved payload. multipart/form-data: "payload" (JSON), "video" and "cover" (files).
  * A timeout or dropped connection after sending is "unknown", not "failed": it may have posted, so it's never resent by itself.
  */
 export async function deliver(s: Sender, key: string, payload: ReviewPayload, files: { video?: string; cover?: string | null }, opts: { timeoutMs?: number } = {}): Promise<SendResult> {
+  const cover = multipartCover(payload);
+  if (cover !== payload.cover || (files.video && (cover ? !files.cover || path.basename(files.cover) !== path.basename(cover) : files.cover))) {
+    throw new Error("The selected cover changed. Review the post again.");
+  }
   const r = await deliverApps(s, key, payload, files, opts);
   // A webhook or your own API answers per app (one account each): each result carries its post's account.
   const acct = new Map(payload.posts.map((p) => [p.app, p.account]));

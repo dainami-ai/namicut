@@ -334,7 +334,7 @@ export async function readPosts(dir: string): Promise<PostsFile> {
  * Writes or updates the record for one app of an approved review.
  * One live post per app and video: a second send needs its own "Post again" review.
  */
-export function recordPost(dir: string, review: ReviewRef, input: RecordInput): Promise<Post> {
+export function recordPost(dir: string, review: ReviewRef, input: RecordInput, expected?: Post): Promise<Post> {
   return serial(dir + "#posts", async () => {
     if (!review.apps.some((r) => r.split("|")[0] === input.app)) throw new Error(`${input.app} isn't part of review ${review.id}`);
     if (input.account !== undefined && (typeof input.account !== "string" || !input.account || input.account.length > 300)) throw new Error("account must be a channel key");
@@ -357,6 +357,11 @@ export function recordPost(dir: string, review: ReviewRef, input: RecordInput): 
     // One record per account of a send; a record from before accounts is that send's only one for the app.
     const existing = file.posts.find((p) => p.reviewId === review.id && p.app === input.app && (p.account ?? "") === (input.account ?? ""))
       ?? (input.account && approved.length === 1 ? file.posts.find((p) => p.reviewId === review.id && p.app === input.app && !p.account && !file.posts.some((q) => q !== p && q.reviewId === review.id && q.app === input.app)) : undefined);
+    // A late status lookup must not resurrect a cancelled post or undo a newer move.
+    if (expected && (!existing || existing.id !== expected.id || existing.status !== expected.status ||
+      existing.scheduledAt !== expected.scheduledAt || existing.scheduleId !== expected.scheduleId || existing.externalId !== expected.externalId)) {
+      throw new Error("The post changed during refresh. Check it again.");
+    }
     if (!existing && !review.again) {
       const other = sentFor(sentRows(file.posts, review.exportId), { app: input.app, account: input.account });
       if (other && other.reviewId !== review.id) throw new Error(`${input.app} already has a post for this video. Use "Post again" for a second one.`);
@@ -364,6 +369,7 @@ export function recordPost(dir: string, review: ReviewRef, input: RecordInput): 
     const fields = {
       status: input.status,
       ...(input.scheduledAt ? { scheduledAt: input.scheduledAt } : {}),
+      ...(input.confirmedTime ? { confirmedTime: true as const } : {}),
       ...(str(input.externalId, 200, "externalId") ? { externalId: input.externalId } : {}),
       ...(str(input.scheduleId, 200, "scheduleId") ? { scheduleId: input.scheduleId } : {}),
       ...(url ? { url } : {}),

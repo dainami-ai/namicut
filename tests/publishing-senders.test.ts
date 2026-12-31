@@ -4,7 +4,7 @@ import http from "node:http";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { SenderStore, deliver, checkStatus, cleanSender, readReply, type Sender, type Vault } from "../apps/desktop/publishing";
+import { SenderStore, deliver, multipartCover, checkStatus, cleanSender, readReply, type Sender, type Vault } from "../apps/desktop/publishing";
 import type { ReviewPayload } from "../packages/project-core/posts";
 
 /** A fake sender on this Mac: records each request and answers however the test says. */
@@ -213,4 +213,37 @@ test("saved senders: Save needs a passing test of these exact settings; keys are
   await store.remove("s1");
   assert.deepEqual(await store.list(), []);
   assert.equal(await store.key("s1"), "");
+});
+
+test("one multipart request must use the approved cover for every row", async t => {
+  const f = await files(t);
+  const m = await mock(t, () => ({ body: { posts: [{ app: "youtube", status: "sent" }] } }));
+  const other = { ...payload.posts[0], cover: "publish-files/other.jpg" };
+  for (const kind of ["custom", "webhook"] as const) {
+    const s = sender(m.url, { kind, authKind: "none" });
+    await assert.rejects(deliver(s, "", { ...payload, posts: [other, payload.posts[1]] }, f), /cover/i);
+    await assert.rejects(deliver(s, "", { ...payload, posts: [other] }, f), /cover/i);
+  }
+  assert.equal(m.seen.length, 0);
+});
+
+test("the shared attachment and row metadata agree on the selected override bytes", async t => {
+  const f = await files(t);
+  const m = await mock(t, () => ({ body: { posts: [{ app: "youtube", status: "sent" }] } }));
+  const b = path.join(f.dir, "other.png");
+  await fs.writeFile(b, "second image");
+  for (const kind of ["custom", "webhook"] as const) {
+    const request = { ...payload, posts: [{ ...payload.posts[0], cover: "publish-files/other.png" }] };
+    request.cover = multipartCover(request);
+    await deliver(sender(m.url, { kind, authKind: "none" }), "", request, { video: f.video, cover: b });
+    const form = m.seen.at(-1)!.form!;
+    const meta = JSON.parse(String(form.get("payload")));
+    const part = form.get("cover") as File;
+    assert.equal(meta.cover, "publish-files/other.png");
+    assert.equal(meta.posts[0].cover, meta.cover);
+    assert.equal(part.name, "other.png");
+    assert.equal(part.type, "image/png");
+    assert.equal(await part.text(), "second image");
+  }
+  assert.equal(m.seen.length, 2);
 });
