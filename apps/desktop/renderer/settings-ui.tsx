@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import "./settings-ui.css";
+import { toast } from "./toast";
 import { speechLanguages } from "../../../packages/project-core/speech-policy";
 import { SPEECH_MODEL_META, modelName, type useTranscriptionState } from "./transcription-ui";
 import type { ModelInfo } from "../local-models";
@@ -17,6 +18,7 @@ const PROFILE_EVENT = "nami-local-profile-changed";
 
 export const NAMICUT_URLS = {
   website: "https://namicut.tech",
+  analytics: "https://namicut.tech/privacy#telemetry-updates",
   changelog: "https://namicut.tech/changelog",
   guides: "https://namicut.tech/docs",
   cloud: "https://namicut.tech/cloud?src=settings",
@@ -26,6 +28,66 @@ export const NAMICUT_URLS = {
 
 export const openExternalLink = (url: string) =>
   void window.nami.call("pageOpenLink", { url }).catch(() => {});
+
+export function UsageNotice() {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    void window.nami.call("usageNotice", {}).then(setVisible).catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (!visible) return;
+    // Start the grace period only after the notice has painted in a visible window.
+    let frame = 0;
+    const show = () => {
+      if (document.hidden) return;
+      document.removeEventListener("visibilitychange", show);
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          if (document.hidden) {
+            document.addEventListener("visibilitychange", show);
+            return;
+          }
+          void window.nami.call("usageNotice", { shown: true }).then(saved => {
+            if (!saved) setVisible(false);
+          }).catch(() => setVisible(false));
+        });
+      });
+    };
+    show();
+    const refresh = () => {
+      void window.nami.call("usageReporting", {}).then(on => { if (!on) setVisible(false); }).catch(() => {});
+    };
+    window.addEventListener("focus", refresh);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("visibilitychange", show);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [visible]);
+
+  async function turnOff() {
+    try {
+      await window.nami.call("usageReporting", { enabled: false });
+      setVisible(false);
+      toast("Usage analytics turned off");
+    } catch {
+      toast("Couldn’t turn off analytics. Try again in Settings.");
+    }
+  }
+
+  if (!visible) return null;
+  return (
+    <aside className="usage-notice" aria-label="Usage analytics" aria-live="polite">
+      <strong>Optional usage analytics are on</strong>
+      <p>To count active installations, NamiCut sends Dainami a random ID, app version, OS, chip and agent connection status once per active day. Reports start after 24 hours and exclude your recordings.</p>
+      <div>
+        <button className="sx-btn is-plain" onClick={() => openExternalLink(NAMICUT_URLS.analytics)}>Privacy policy</button>
+        <button className="sx-btn" onClick={turnOff}>Turn off</button>
+        <button className="sx-btn" onClick={() => setVisible(false)}>Dismiss</button>
+      </div>
+    </aside>
+  );
+}
 
 export type SettingsTab = "general" | "downloads" | "agents" | "integrations" | "cloud" | "about";
 export type SettingsSubHeader = { title: string; onBack: () => void } | null;
@@ -349,6 +411,29 @@ function GeneralPane({
 }) {
   const home = useHomeDir();
   const updates = useUpdates();
+  const [analytics, setAnalytics] = useState<boolean | null>(null);
+  const [analyticsError, setAnalyticsError] = useState(false);
+  useEffect(() => {
+    const refresh = () => {
+      void window.nami.call("usageReporting", {}).then(setAnalytics).catch(() => setAnalyticsError(true));
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, []);
+
+  async function toggleAnalytics() {
+    if (analytics === null) return;
+    setAnalytics(null);
+    setAnalyticsError(false);
+    try {
+      setAnalytics(await window.nami.call("usageReporting", { enabled: !analytics }));
+    } catch {
+      setAnalytics(analytics);
+      setAnalyticsError(true);
+    }
+  }
+
   const [starting, setStarting] = useState(false);
   const [updateError, setUpdateError] = useState("");
   const selected = transcription.selectedModel;
@@ -521,6 +606,30 @@ function GeneralPane({
             {updateError}
           </p>
         )}
+      </section>
+
+      <section className="sx-sec">
+        <div className="sx-head">
+          <h3>Privacy</h3>
+          <button className="sx-btn" onClick={() => openExternalLink(NAMICUT_URLS.analytics)}>
+            Privacy policy
+          </button>
+        </div>
+        <div className="sx-row">
+          <b>Optional usage analytics</b>
+          <div className="sx-right">
+            <button
+              className={`nami-settings-switch ${analytics ? "on" : ""}`}
+              role="switch"
+              aria-checked={analytics === true}
+              aria-label="Optional usage analytics"
+              title="Share a random installation ID, app version, OS, chip and agent connection status once per active day."
+              disabled={analytics === null}
+              onClick={toggleAnalytics}
+            />
+          </div>
+        </div>
+        {analyticsError && <p className="nami-settings-error" role="alert">Couldn’t access analytics settings.</p>}
       </section>
     </>
   );
