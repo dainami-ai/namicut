@@ -740,20 +740,13 @@ async function prepareDrag(key: string, source: DragSource) {
     return stageFile(file, dir, signal, progress, name);
   });
 }
-/** The hand list: drag a video or cover out (a private clone: Finder may move what it gets) or show it in Finder. */
-async function handFile(sender: Electron.WebContents, a: { action?: string; projectId?: string; kind?: string; id?: string }) {
+/** The hand list: show a video or cover in Finder (the person uploads it from there). */
+async function handFile(a: { projectId?: string; kind?: string; id?: string }) {
   if (!store.project || a.projectId !== store.project.id) throw new Error("Reopen this project");
   const file = a.kind === "video" ? await resolveExportPath(store.directory, String(a.id))
     : a.kind === "cover" ? await publishFile(store.directory, String(a.id)) : null;
   if (!file) throw new Error("Choose a video or cover");
-  if (a.action === "reveal") return shell.showItemInFolder(file);
-  if (a.action !== "drag") throw new Error("Drag or reveal a file");
-  const token = await drags.prepare(ui.root, randomUUID(), (dir, signal) => stageFile(file, dir, signal, () => {}));
-  // macOS needs an icon: the cover itself, else the app's.
-  const cover = a.kind === "cover" ? nativeImage.createFromPath(file) : null;
-  const icon = cover && !cover.isEmpty() ? cover.resize({ width: 96 }) : path.join(app.getAppPath(), "build/icon.png");
-  sender.startDrag({ file: drags.take(ui.root, token), icon });
-  return true;
+  return shell.showItemInFolder(file);
 }
 let exportStatus: any = null;
 declare const __NAMI_UPDATE_FEED__: unknown; // package.json build.publish, set by scripts/build.mjs
@@ -6529,7 +6522,7 @@ app.whenReady().then(async () => {
     if (method === "prepareDrag") return prepareDrag(args.key, args.source);
     if (method === "discardDrag") return drags.discard(args.token);
     if (method === "cancelDrag") return drags.cancel(String(args.key));
-    if (method === "handFile") return handFile(event.sender, args ?? {});
+    if (method === "handFile") return handFile(args ?? {});
     if (method === "startDrag") {
       event.sender.startDrag({ file: drags.take(ui.root, args.token), icon: path.join(app.getAppPath(), "build/icon.png") });
       return true;

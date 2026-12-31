@@ -20,12 +20,12 @@ button.hl-x:hover { background: var(--white-a5); color: var(--gray-28); }
 .hl-kit > div.top { align-items: start; }
 .hl-label { height: 34px; line-height: 34px; font-size: 12px; color: var(--gray-22); white-space: nowrap; }
 .hl-text { font-size: 12.5px; line-height: 18px; color: var(--gray-27); min-width: 0; white-space: pre-line; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
-.hl-file { display: flex; align-items: center; gap: 12px; min-width: 0; cursor: grab; }
+.hl-file { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .hl-file b { font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hl-file small { font-size: 11.5px; color: var(--gray-20); white-space: nowrap; }
 .hl-mini { width: 64px; height: 36px; border-radius: 5px; object-fit: cover; display: block; flex: none; background: var(--gray-8); }
 .hl-thumbs { display: flex; align-items: center; gap: 8px; }
-.hl-thumb { position: relative; flex: none; border-radius: 5px; cursor: grab; }
+.hl-thumb { position: relative; flex: none; border-radius: 5px; }
 .hl-thumb img { width: 64px; height: 36px; border-radius: 5px; object-fit: cover; display: block; }
 .hl-thumb .post-letter { position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; font-size: 10px; background: var(--black-a60); pointer-events: none; }
 .hl-thumb.on .post-letter { background: var(--accent); color: var(--gray-2); }

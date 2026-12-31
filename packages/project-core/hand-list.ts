@@ -1,5 +1,5 @@
 /**
- * The hand list: everything you copy or drag yourself for one row. Post by hand (route "manual") lists the video
+ * The hand list: everything you copy or upload yourself for one row. Post by hand (route "manual") lists the video
  * and every field; after a service posted ("Finish on …") it lists only what that route could not send.
  * Drawn from the field table (post-fields.ts). Empty items are left out.
  */

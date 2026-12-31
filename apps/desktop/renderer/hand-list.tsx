@@ -11,7 +11,7 @@ import { Dialog } from "./layer";
 import { SettingsIcon } from "./settings-icons";
 import "./hand-list.css";
 
-/* The hand list: everything you copy or drag yourself. One dialog, two uses: Post by hand and Finish on <app>. */
+/* The hand list: everything you copy or upload yourself. One dialog, two uses: Post by hand and Finish on <app>. */
 
 export type HandSection = {
   key: string; app: PageApp; accountName?: string; items: HandItem[];
@@ -61,17 +61,15 @@ function useExport(exportId: string | null) {
 export function HandRows({ projectId, items, setError }: { projectId: string; items: HandItem[]; setError: (s: string) => void }) {
   const video = items.find((i) => i.kind === "video");
   const rec = useExport(video?.kind === "video" ? video.exportId : null);
-  const file = (action: "drag" | "reveal", kind: "video" | "cover", id: string) =>
-    void window.nami.call("handFile", { action, projectId, kind, id }).catch((e: unknown) => setError(clean(e)));
-  // Electron starts the drag from the main process; the page's own drag is cancelled.
-  const drag = (kind: "video" | "cover", id: string) => (e: React.DragEvent) => { e.preventDefault(); file("drag", kind, id); };
+  const reveal = (kind: "video" | "cover", id: string) =>
+    void window.nami.call("handFile", { projectId, kind, id }).catch((e: unknown) => setError(clean(e)));
   const folder = (kind: "video" | "cover", id: string) => (
-    <button className="post-icon-button" aria-label="Show in Finder" title="Show in Finder" onClick={() => file("reveal", kind, id)}>
+    <button className="post-icon-button" aria-label="Show in Finder" title="Show in Finder" onClick={() => reveal(kind, id)}>
       <SettingsIcon name="folder" size={15} strokeWidth={1.9} />
     </button>
   );
   const thumb = (c: HandCover) => (
-    <span key={c.id} className={`hl-thumb ${c.picked ? "on" : ""}`} draggable onDragStart={drag("cover", c.path)} title="Drag into an upload">
+    <span key={c.id} className={`hl-thumb ${c.picked ? "on" : ""}`}>
       <img src={coverURL(projectId, c.path)} alt={`Cover ${c.letter}`} draggable={false} />
       <span className="post-letter">{c.letter}</span>
     </span>
@@ -84,7 +82,7 @@ export function HandRows({ projectId, items, setError }: { projectId: string; it
             return (
               <div key="video">
                 <span className="hl-label">{it.label}</span>
-                <span className="hl-file" draggable onDragStart={drag("video", it.exportId)} title="Drag into an upload">
+                <span className="hl-file">
                   <video className="hl-mini" src={`nami-media://export/${it.exportId}#t=1`} muted preload="metadata" draggable={false} />
                   <b>{rec?.name ?? "Video"}</b>
                   {rec && <small>{lengthText(rec.duration)}</small>}
