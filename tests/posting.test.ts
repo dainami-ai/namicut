@@ -6,7 +6,8 @@ import os from "node:os";
 import { addable, channelList, channelKey, coverTile, defaultPostTime, exportChoices, rowChannels, rowMissing, sendGroups, setChannel, stageBox, startRows, type Channel, type ConnectionInfo } from "../packages/project-core/posting";
 import type { DeliveryManifest, ExportRecord } from "../packages/project-core/delivery";
 import type { PageApp } from "../packages/project-core/page";
-import { addCover, emptyPack, replaceCover } from "../packages/project-core/publish-pack";
+import { addCover, applyPackOps, emptyPack, replaceCover, rowOf } from "../packages/project-core/publish-pack";
+import { buildPayload } from "../packages/project-core/posts";
 import { PostingStore } from "../apps/desktop/posting";
 import { SenderStore, connectionInfo, type Vault } from "../apps/desktop/publishing";
 
@@ -172,6 +173,24 @@ test("replace a full pack’s cover in place without changing the selected slot"
   assert.throws(() => replaceCover(next, b.id, "publish-files/stale.jpg"), /changed/);
   assert.throws(() => replaceCover(p, a.id, "../external.jpg"), /publish/);
   assert.equal(replaceCover(next, a.id, "publish-files/new.jpg").covers[0].picked, true);
+});
+
+test("two replacements keep each account’s thumbnail independent of a later default change", () => {
+  const p = addCover(addCover(emptyPack(), "publish-files/a.jpg"), "publish-files/b.jpg");
+  p.videoExportId = "video1";
+  p.apps = [
+    { app: "instagram", account: "first", text: "One", on: true, coverId: p.covers[0].id },
+    { app: "instagram", account: "second", text: "Two", on: true, coverId: p.covers[1].id },
+    { app: "instagram", account: "third", text: "Three", on: true },
+  ];
+  const options = { reviewId: "review1", project: "Example", when: null, apps: p.apps.map(rowOf), videoFile: "v.mp4" };
+  const before = buildPayload(p, options);
+  const once = replaceCover(p, p.covers[0].id, "publish-files/frame.jpg");
+  const twice = replaceCover(once, once.covers[0].id, "publish-files/image.jpg");
+  const changed = applyPackOps(twice, [{ op: "cover.pick", id: twice.covers[1].id }], { by: "user" });
+  const after = buildPayload(changed, options);
+  assert.deepEqual(after.posts.map(row => row.cover), ["publish-files/image.jpg", "publish-files/b.jpg", "publish-files/b.jpg"]);
+  assert.deepEqual(before.posts.map(row => row.cover), ["publish-files/a.jpg", "publish-files/b.jpg", "publish-files/a.jpg"]);
 });
 
 test("an explicit route through two connections cannot submit to the same destination twice", () => {
