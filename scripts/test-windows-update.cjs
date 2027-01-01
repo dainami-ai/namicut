@@ -2,7 +2,7 @@
 // With --close the app downloads the update by itself and installs it when its window is closed.
 const assert = require("node:assert/strict");
 const { spawn, execFileSync } = require("node:child_process");
-const { pair, metadata, refuseChanged, verifyInstalled } = require("./windows-update-qa.cjs");
+const { installedProcess, pair, metadata, refuseChanged, verifyInstalled } = require("./windows-update-qa.cjs");
 const fs = require("node:fs");
 const http = require("node:http");
 const os = require("node:os");
@@ -22,13 +22,7 @@ fs.mkdirSync(workspace);
 fs.writeFileSync(path.join(profile, "updates.json"), JSON.stringify({ auto: closing, lastChecked: null }));
 const powershell = (command, file = exe) => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command],
   { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, PSModulePath: "", TARGET_EXE: file } }).trim();
-const running = () => powershell("@(Get-Process NamiCut -ErrorAction SilentlyContinue | Where-Object Path -eq $env:TARGET_EXE).Count") !== "0";
-const stop = async () => {
-  // PowerShell exits with 1 when nothing is running, as after --close. The check below catches one that stays open.
-  powershell("Get-Process NamiCut -ErrorAction SilentlyContinue | Where-Object Path -eq $env:TARGET_EXE | Stop-Process -Force; exit 0");
-  for (let i = 0; i < 50 && running(); i++) await delay(200);
-  assert.equal(running(), false, "The installed app did not stop");
-};
+const { running, stop } = installedProcess(powershell);
 
 const { previous, candidate } = pair(installers, next, process.env, file => {
   powershell(`$s = Get-AuthenticodeSignature -LiteralPath $env:TARGET_EXE -ErrorAction Stop
