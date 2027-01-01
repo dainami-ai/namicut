@@ -72,6 +72,21 @@ test("a folder with no id is left out and its videos show in no folder", () => {
   assert.deepEqual(ids(tree.direct(null)), ["a", "c", "d", "loose"]);
 });
 
+test("any folder list, however broken, shows each folder and video once", () => {
+  // Every list of three folders over these ids and parents: repeats, loops, missing and empty ones.
+  const names = ["x", "y", ""], parents = ["x", "y", "", "gone", null];
+  const any = names.flatMap((id) => parents.map((parentId) => ({ id, name: "F", parentId })));
+  for (const a of any) for (const b of any) for (const c of any) {
+    const list = [a, b, c], tree = folderTree({ folders: list, projects: { a: "x", b: "y", c: "", d: "gone" } }, videos);
+    const folders: string[] = [], shown: string[] = [];
+    const walk = (id: string | null) => { shown.push(...ids(tree.direct(id))); for (const f of tree.children(id)) { folders.push(f.id); assert.ok(folders.length < 4); walk(f.id); } };
+    walk(null);
+    assert.deepEqual(folders.sort(), [...new Set(ids(list).filter(Boolean))].sort(), JSON.stringify(list));
+    assert.deepEqual(shown.sort(), ids(videos).sort(), JSON.stringify(list));
+    for (const id of folders) { tree.all(id); tree.path(id); }
+  }
+});
+
 test("removing a folder moves what it held up one level", () => {
   const next = updateCatalog(catalog, { type: "deleteFolder", id: "tut" }, ids(videos));
   const tree = folderTree(next, videos);

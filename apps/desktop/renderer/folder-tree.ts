@@ -10,8 +10,9 @@ export type FolderTree<P extends { id: string } = { id: string }> = ReturnType<t
  * parent is missing sits at the top, a loop is cut, and a video in a missing folder (or one with no id) is in no folder.
  */
 export function folderTree<P extends { id: string }>(catalog: Catalog, projects: P[]) {
-  const folders = catalog.folders.filter((f) => f.id).map((f) => ({ ...f }));
-  const byId = new Map(folders.map((f) => [f.id, f]));
+  // One folder per id: everything below relies on it.
+  const byId = new Map(catalog.folders.filter((f) => f.id).map((f) => [f.id, { ...f }]));
+  const folders = [...byId.values()];
   for (const f of folders) {
     if (!f.parentId || !byId.has(f.parentId)) f.parentId = null;
     const seen = new Set([f.id]);
