@@ -55,6 +55,7 @@ import "./speech-sources.test";
 import "./transcription-queue.test";
 import "./transcript-dropdown.test";
 import "./home-calm.test";
+import "./folder-tree.test";
 import "./stages-board.test";
 import "./posting.test";
 import "./publishing-senders.test";
