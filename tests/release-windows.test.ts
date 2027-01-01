@@ -97,6 +97,8 @@ test("a Windows release checks the same signed GitHub archive at preview and pub
     runs = [{ ...run(4, "abc", "success"), ...override }];
     assert.throws(find, /no Windows build/);
   }
+  runs = [run(4, "abc", "success"), run(5, "abc", "failure")];
+  assert.throws(find, /failed/);
   runs = [run(4, "abc", "success")];
   skipped = true;
   assert.throws(find, /unsuccessful/);

@@ -40,7 +40,9 @@ function findArtifact(gh, repo, head) {
     Number.isSafeInteger(run.id) && run.path === `.github/workflows/${WORKFLOW}` && run.event === "workflow_dispatch" &&
     run.head_branch === "main" && run.head_sha === head && run.head_repository?.id === 1488683800 &&
     run.actor?.id === 167511299 && run.triggering_actor?.id === 167511299 && run.run_attempt === 1);
-  const passed = runs.find(run => run.status === "completed" && run.conclusion === "success");
+  // A failed or pending newer attempt must never silently fall back to an older success.
+  const latest = runs.sort((a, b) => b.id - a.id)[0];
+  const passed = latest?.status === "completed" && latest.conclusion === "success" ? latest : null;
   if (!passed) {
     if (runs.some(run => run.status !== "completed")) throw Error("the Windows build for this commit is still running");
     throw Error(`${runs.length ? "the Windows build for this commit failed" : "there is no Windows build for this commit"}. ` +
