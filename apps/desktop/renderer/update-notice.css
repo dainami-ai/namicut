@@ -24,8 +24,8 @@
 #root .app.tight .topbar .topbar-update { width: 34px; padding: 0; justify-content: center; }
 #root .app.tight .topbar .topbar-update .tb-label { display: none; }
 
-.update-card { box-sizing: border-box; max-width: 100%; max-height: calc(100vh - 110px); overflow: auto; border: 1px solid var(--color-border-strong); border-radius: 14px; background: var(--color-menu); box-shadow: 0 18px 50px var(--black-a53); color: var(--color-text); font-size: 13px; }
-.update-card.is-news { width: 380px; }
+/* One width for every step, so it reads as one card that changes. */
+.update-card { box-sizing: border-box; width: 460px; max-width: 100%; max-height: calc(100vh - 110px); overflow: auto; border: 1px solid var(--color-border-strong); border-radius: 14px; background: var(--color-menu); box-shadow: 0 18px 50px var(--black-a53); color: var(--color-text); font-size: 13px; }
 .update-card header { display: flex; align-items: center; gap: 12px; padding: 14px 12px 14px 14px; }
 .update-card h4 { min-width: 0; margin: 0; color: var(--gray-31); font-size: 15px; line-height: 20px; font-weight: 650; }
 .update-logo { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 9px; background: var(--gray-4); }
@@ -39,8 +39,14 @@
 .update-card .update-close { flex: none; display: grid; place-items: center; width: 28px; height: 28px; min-height: 0; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--gray-24); }
 .update-card .update-close:hover { background: var(--color-hover); color: var(--white); }
 .update-card.is-news .update-close { margin-left: auto; }
-.update-card ul { display: grid; gap: 10px; margin: 0; padding: 0 18px 16px 16px; list-style: none; }
+.update-card ul { display: grid; gap: 10px; margin: 0; padding: 0 18px 12px 16px; list-style: none; }
 .update-card li { display: flex; gap: 10px; line-height: 18px; }
 .update-card li svg { flex: none; margin-top: 1px; color: var(--accent); }
 .update-card footer { display: flex; align-items: center; gap: 10px; padding: 12px 14px 12px 16px; border-top: 1px solid var(--color-border); }
 .update-card footer b { color: var(--gray-28); font-weight: 500; }
+.update-card .update-link { display: inline-flex; align-items: center; gap: 8px; height: 28px; min-height: 0; margin: 0 0 12px 34px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--gray-31); font-size: 13px; font-weight: 600; }
+.update-card .update-link:hover { background: var(--color-hover); }
+.update-progress { flex: 1; min-width: 0; display: grid; gap: 8px; }
+.update-bar { display: block; height: 5px; overflow: hidden; border-radius: 3px; background: var(--gray-13); }
+.update-bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); transition: width .25s linear; }
+.update-percent { flex: none; align-self: flex-end; width: 36px; color: var(--color-text-2); font-size: 12px; line-height: 12px; text-align: right; font-variant-numeric: tabular-nums; }
