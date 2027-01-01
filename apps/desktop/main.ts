@@ -206,6 +206,7 @@ import {
 } from "./capture-windows";
 import { validCameraBox, type CameraBoxPrefs } from "../../packages/project-core/camera-box";
 import {
+  autoUpdater,
   app,
   BrowserWindow,
   dialog,
@@ -221,6 +222,7 @@ import {
   Menu,
   nativeTheme,
 } from "electron";
+import { once } from "node:events";
 import { exportDockStatus, exportNotices } from "../../packages/export/dock-status";
 import { existsSync, promises as fs, rmSync } from "node:fs";
 import path from "node:path";
@@ -776,6 +778,7 @@ const updates = new Updates({
   supported: app.isPackaged && ["darwin", "win32"].includes(process.platform) && existsSync(path.join(process.resourcesPath, "app-update.yml")),
   news: typeof __NAMI_NEWS__ === "undefined" ? [] : __NAMI_NEWS__,
   clearDownload: clearUsedUpdate,
+  prepared: process.platform === "darwin" ? (signal) => once(autoUpdater, "update-downloaded", { signal }) : undefined,
   // Loaded on first check, not at launch.
   loadUpdater: () => require("electron-updater").autoUpdater,
   blocked: () => capturing ? "Finish the recording first." : exportJobs.hasActive() ? "Wait for exports to finish." : "",

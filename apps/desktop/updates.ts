@@ -159,6 +159,8 @@ export class Updates {
       /** Remove the download this version was installed from. */
       clearDownload?: () => Promise<void>;
       now?: () => number;
+      /** Mac unpacks and verifies a finished download itself. Called before a download, settles when that is done. */
+      prepared?: (signal: AbortSignal) => Promise<unknown>;
       emit: (view: UpdateView) => void;
       log?: (line: string) => void;
     },
@@ -227,12 +229,18 @@ export class Updates {
   async download(): Promise<UpdateView> {
     if (this.view.phase !== "available" || !this.updater) return this.state();
     this.set({ phase: "downloading", percent: 0, message: undefined });
+    const waiting = new AbortController();
     try {
+      // Closing the app before the system is done would skip the update, so it is not ready until then.
+      const prepared = this.options.prepared?.(waiting.signal);
+      prepared?.catch(() => {});
       await this.updater.downloadUpdate();
-      // "update-downloaded" moves the state to ready; this covers updaters that resolve without the event.
+      await prepared;
       if ((this.view.phase as UpdatePhase) === "downloading") this.set({ phase: "ready", percent: 100 });
     } catch (e) {
       this.fail(e);
+    } finally {
+      waiting.abort();
     }
     return this.state();
   }
@@ -292,9 +300,6 @@ export class Updates {
     u.on("download-progress", (p: { percent?: number }) => {
       const percent = Math.max(0, Math.min(100, Math.round(p?.percent ?? 0)));
       if (this.view.phase === "downloading" && percent !== this.view.percent) this.set({ percent });
-    });
-    u.on("update-downloaded", (info: { version?: string }) => {
-      if (this.view.phase === "downloading") this.set({ phase: "ready", percent: 100, next: this.view.next ?? { version: info?.version ?? "", notes: "" } });
     });
     u.on("error", (e: unknown) => {
       if (["downloading", "ready", "installing"].includes(this.view.phase)) this.fail(e);

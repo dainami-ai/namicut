@@ -22,7 +22,7 @@ function fakeUpdater(latest: string, notes: unknown = "<p>Faster export</p>") {
   };
   return u;
 }
-type Setup = { latest?: string; token?: string | null; blocked?: () => string; feed?: any; version?: string; supported?: boolean; news?: string[]; saved?: object; now?: () => number };
+type Setup = { latest?: string; token?: string | null; blocked?: () => string; feed?: any; version?: string; supported?: boolean; news?: string[]; saved?: object; now?: () => number; prepared?: () => Promise<unknown> };
 async function setup(o: Setup = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "nami-updates-"));
   if (o.saved) await writeFile(path.join(dir, "updates.json"), JSON.stringify(o.saved));
@@ -33,6 +33,7 @@ async function setup(o: Setup = {}) {
     version: o.version ?? "0.3.0",
     news: o.news ?? [],
     now: o.now,
+    prepared: o.prepared,
     clearDownload: async () => { cleared.push(1); },
     feed: o.feed ?? { provider: "github", owner: "owner", repo: "repo", private: true },
     settingsFile: path.join(dir, "updates.json"),
@@ -209,6 +210,24 @@ test("updates: with automatic updates off nothing is checked or downloaded", asy
     await new Promise((r) => setTimeout(r, 30));
     assert.equal(updates.state().phase, "idle");
     assert.equal(updater.feeds.length, 0);
+  } finally { updates.stop(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test("updates: an update is ready only when the system can install it on close", async () => {
+  let done = () => {}, broken = (_: Error) => {};
+  const { dir, updates } = await setup({ prepared: () => new Promise<void>((yes, no) => { done = yes; broken = no; }) });
+  try {
+    await updates.check();
+    const first = updates.download();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(updates.state().phase, "downloading");
+    broken(new Error("Code signature did not pass validation"));
+    assert.equal((await first).phase, "error");
+    await updates.check();
+    const second = updates.download();
+    await new Promise((r) => setTimeout(r, 20));
+    done();
+    assert.equal((await second).phase, "ready");
   } finally { updates.stop(); await rm(dir, { recursive: true, force: true }); }
 });
 
