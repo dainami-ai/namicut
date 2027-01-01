@@ -37,4 +37,4 @@ if (require.main === module) {
   try { if (!check(process.argv[2])) process.exitCode = 1; }
   catch { process.exitCode = 1; } // Ambiguous input takes the normal packaging path.
 }
-module.exports = { metadataOnly };
+module.exports = { metadataOnly, check };
