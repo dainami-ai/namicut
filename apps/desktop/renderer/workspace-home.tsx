@@ -82,7 +82,7 @@ export function WorkspaceHome({
   listed: boolean;
 }) {
   const { place, stage, setStage } = nav, { tree } = folders;
-  const [menu, setMenu] = useState<{ project: ProjectRow; anchor: MenuAnchor } | null>(null);
+  const [menu, setMenu] = useState<{ project: ProjectRow; anchor: MenuAnchor; spot?: string } | null>(null);
   const [view, setView] = useHomeView();
   const [sort, setSort] = useState("recent"),
     [editing, setEditing] = useState(""),
@@ -108,18 +108,19 @@ export function WorkspaceHome({
   const pending = useRef(new Set<string>());
   // A single click on a title opens the project; a double-click renames it instead.
   const opening = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const startRename = (p: ProjectRow) => {
+  // `spot` is the card being renamed: a video can be in Recent and in Projects at once.
+  const startRename = (p: ProjectRow, spot = p.id) => {
     clearTimeout(opening.current);
     setName(p.name);
-    setEditing(p.id);
+    setEditing(spot);
   };
-  const saveRename = async (p:ProjectRow) => {
+  const saveRename = async (p:ProjectRow, spot:string) => {
     if(pending.current.has(p.id)) return;
     const next=name.trim();
     if (!next || next===p.name) { setEditing(""); return; }
     pending.current.add(p.id);
     try {
-      if (await rename(p.id,next)) setEditing(current=>current===p.id?"":current);
+      if (await rename(p.id,next)) setEditing(current=>current===spot?"":current);
     } finally {pending.current.delete(p.id)}
   };
   async function changeDismissal(project: ProjectRow, undo = false) {
@@ -190,12 +191,14 @@ export function WorkspaceHome({
       <button disabled={busy} onClick={() => void changeDismissal(lastRemoved, true)}>Undo</button>
     </div>
   );
-  const card = (p: ProjectRow, withFolder = false) => (
-    <article className="home-project-card" key={p.id} {...dragProps({ kind: "project", id: p.id }, busy || editing === p.id || p.stage === "Archived")}
+  const card = (p: ProjectRow, withFolder = false, row = "") => {
+    const spot = row + p.id;
+    return (
+    <article className="home-project-card" key={p.id} {...dragProps({ kind: "project", id: p.id }, busy || editing === spot || p.stage === "Archived")}
       onContextMenu={(e) => {
         if (busy || (e.target as HTMLElement).closest("input")) return;
         e.preventDefault();
-        setMenu({ project: p, anchor: { x: e.clientX, y: e.clientY } });
+        setMenu({ project: p, spot, anchor: { x: e.clientX, y: e.clientY } });
       }}>
       <button
         className="home-project-cover"
@@ -217,19 +220,19 @@ export function WorkspaceHome({
       </button>
       <div className="home-project-detail">
         <div className={p.unavailable ? "home-project-name unavailable" : "home-project-name"}>
-          {editing === p.id ? (
+          {editing === spot ? (
             <input
               aria-label="Rename project"
               autoFocus
               maxLength={120}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              onBlur={() => void saveRename(p)}
+              onBlur={() => void saveRename(p, spot)}
               onFocus={(e) => e.target.select()}
               onKeyDown={(e) => {
                 if(e.nativeEvent.isComposing)return;
                 if (e.key === "Escape") setEditing("");
-                if (e.key === "Enter") void saveRename(p);
+                if (e.key === "Enter") void saveRename(p, spot);
               }}
             />
           ) : (
@@ -242,21 +245,21 @@ export function WorkspaceHome({
                 clearTimeout(opening.current);
                 opening.current = setTimeout(() => open(p.id), 250);
               }}
-              onDoubleClick={() => startRename(p)}
+              onDoubleClick={() => startRename(p, spot)}
             >
               {p.name}
             </button>
           )}
           <button
-            className={`home-project-more ${menu?.project.id === p.id ? "on" : ""}`}
+            className={`home-project-more ${menu?.spot === spot ? "on" : ""}`}
             aria-label={`More actions for ${p.name}`}
             aria-haspopup="menu"
-            aria-expanded={menu?.project.id === p.id}
+            aria-expanded={menu?.spot === spot}
             title="More"
             disabled={busy}
             onClick={(e) => {
-              if (menu?.project.id === p.id) return setMenu(null);
-              setMenu({ project: p, anchor: { rect: e.currentTarget.getBoundingClientRect(), align: "right" } });
+              if (menu?.spot === spot) return setMenu(null);
+              setMenu({ project: p, spot, anchor: { rect: e.currentTarget.getBoundingClientRect(), align: "right" } });
             }}
           >
             <ActionIcon name="more" size={16} />
@@ -269,7 +272,8 @@ export function WorkspaceHome({
           </small>
       </div>
     </article>
-  );
+    );
+  };
   return (
     <main className="workspace-home" ref={main}>
       {front && <>
@@ -288,7 +292,7 @@ export function WorkspaceHome({
         {loose.length > 0 && (
           <div className={`home-loose ${over === null ? "drop" : ""}`} {...zone(null)}>
             <div className="home-row-head"><h2>Projects</h2><button className="home-see-all" onClick={() => nav.go({ page: "loose" })}>See all {loose.length}</button></div>
-            <div className="home-recent">{loose.slice(0, 4).map((p) => card(p))}</div>
+            <div className="home-recent">{loose.slice(0, 4).map((p) => card(p, false, "loose:"))}</div>
           </div>
         )}
       </>}
@@ -349,7 +353,7 @@ export function WorkspaceHome({
           busy={busy}
           send={send}
           onClose={() => setMenu(null)}
-          onRename={() => startRename(menu.project)}
+          onRename={() => startRename(menu.project, menu.spot)}
           onTrash={() => onTrash(menu.project)}
           extra={menu.project.unavailable ? (
             <>

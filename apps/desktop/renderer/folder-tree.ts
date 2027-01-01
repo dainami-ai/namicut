@@ -7,13 +7,13 @@ export type FolderTree<P extends { id: string } = { id: string }> = ReturnType<t
 
 /**
  * Folders and the videos in them. null is the top level. A damaged list never hides anything: a folder whose
- * parent is missing sits at the top, a loop is cut, and a video in a missing folder is in no folder.
+ * parent is missing sits at the top, a loop is cut, and a video in a missing folder (or one with no id) is in no folder.
  */
 export function folderTree<P extends { id: string }>(catalog: Catalog, projects: P[]) {
-  const folders = catalog.folders.map((f) => ({ ...f }));
+  const folders = catalog.folders.filter((f) => f.id).map((f) => ({ ...f }));
   const byId = new Map(folders.map((f) => [f.id, f]));
   for (const f of folders) {
-    if (f.parentId && !byId.has(f.parentId)) f.parentId = null;
+    if (!f.parentId || !byId.has(f.parentId)) f.parentId = null;
     const seen = new Set([f.id]);
     for (let p = f.parentId; p; p = byId.get(p)?.parentId || null) {
       if (seen.has(p)) { f.parentId = null; break; }

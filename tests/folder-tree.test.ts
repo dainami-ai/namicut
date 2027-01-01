@@ -64,6 +64,14 @@ test("a damaged folder list still shows every folder and every video", () => {
   assert.equal(tree.children(null).find((f) => f.id === "orphan")?.parentId, null);
 });
 
+test("a folder with no id is left out and its videos show in no folder", () => {
+  const tree = folderTree({ folders: [{ id: "", name: "Broken", parentId: null }, { id: "in", name: "In", parentId: "" }], projects: { a: "", b: "in" } }, videos);
+  assert.deepEqual(ids(tree.folders), ["in"]);
+  assert.deepEqual(ids(tree.trail("in")), []);
+  assert.equal(tree.canMove({ kind: "folder", id: "in" }, null), false);
+  assert.deepEqual(ids(tree.direct(null)), ["a", "c", "d", "loose"]);
+});
+
 test("removing a folder moves what it held up one level", () => {
   const next = updateCatalog(catalog, { type: "deleteFolder", id: "tut" }, ids(videos));
   const tree = folderTree(next, videos);
