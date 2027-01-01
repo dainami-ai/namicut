@@ -36,11 +36,14 @@ let offered = { version: candidate.version, bytes: changed };
 let checks = 0;
 const server = http.createServer((request, response) => {
   response.setHeader("cache-control", "no-store");
+  response.setHeader("X-Content-Type-Options", "nosniff");
   if (request.url.startsWith("/latest.yml")) {
+    response.setHeader("Content-Type", "text/plain; charset=utf-8");
     checks++;
     return response.end(metadata(offered));
   }
   if (request.url.startsWith("/setup.exe") && !request.url.includes("blockmap")) {
+    response.setHeader("Content-Type", "application/octet-stream");
     response.setHeader("content-length", offered.bytes.length);
     return response.end(offered.bytes);
   }

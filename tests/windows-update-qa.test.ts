@@ -40,6 +40,7 @@ test("Windows upgrade QA authenticates both releases before installation", t => 
 
 test("Windows update fixture recomputes the checksum for changed bytes", () => {
   const bytes = Buffer.from("installer changed");
+  assert.throws(() => metadata({ version: "1.2.3\nextra: text", bytes }), /Invalid update version/);
   const yaml = metadata({ version: "1.2.3", bytes });
   assert.ok(yaml.startsWith("version: 1.2.3\n"));
   assert.ok(yaml.includes("sha512: " + createHash("sha512").update(bytes).digest("base64")));

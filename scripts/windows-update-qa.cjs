@@ -33,9 +33,13 @@ function pair(from, to, env, verifySigner) {
 }
 
 function metadata({ version, bytes }) {
+  // Emit a canonical numeric triplet, never arbitrary text from a filename.
+  const parts = version.split(".").map(Number);
+  assert.ok(parts.length === 3 && parts.every(Number.isSafeInteger) && parts.every(n => n >= 0)
+    && parts.join(".") === version, "Invalid update version");
   // Recompute even for the damaged file so the signature check, not a checksum mismatch, must reject it.
   const sha512 = createHash("sha512").update(bytes).digest("base64");
-  return `version: ${version}\nfiles:\n  - url: setup.exe\n    sha512: ${sha512}\n    size: ${bytes.length}\npath: setup.exe\nsha512: ${sha512}\nreleaseDate: '2026-01-01T00:00:00.000Z'\n`;
+  return `version: ${parts.join(".")}\nfiles:\n  - url: setup.exe\n    sha512: ${sha512}\n    size: ${bytes.length}\npath: setup.exe\nsha512: ${sha512}\nreleaseDate: '2026-01-01T00:00:00.000Z'\n`;
 }
 
 async function refuseChanged(call, version) {
