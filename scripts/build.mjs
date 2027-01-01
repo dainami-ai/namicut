@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { build } from "esbuild";
 import { buildClaudeExtension } from "./claude-extension.mjs";
+import { changelogEntry } from "./changelog.cjs";
 import { mkdir, copyFile, cp, rm, readFile } from "node:fs/promises";
 const { version, build: packaging } = JSON.parse(await readFile("package.json", "utf8"));
 const define = {
@@ -12,6 +13,8 @@ const define = {
   "__NAMI_VERSION__": JSON.stringify(version),
   // The update feed: package.json build.publish is the one place it is configured.
   "__NAMI_UPDATE_FEED__": JSON.stringify(packaging?.publish ?? null),
+  // The card after an update: the first three changes of this version's CHANGELOG.md entry.
+  "__NAMI_NEWS__": JSON.stringify(changelogEntry(await readFile("CHANGELOG.md", "utf8"), version)?.items.slice(0, 3) ?? []),
   "process.env.NAMI_MOTION_PLAYER": JSON.stringify(process.env.NAMI_MOTION_PLAYER || "hyperframes"),
 };
 // Package only this build's product outputs, never old diagnostic/test bundles.

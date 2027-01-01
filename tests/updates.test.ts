@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile, chmod } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
+import { createRequire } from "node:module";
 import { Updates, resolveFeed, plainError, plainNotes, nothingPublished, newerVersion, ghToken, SIGN_IN, type Updater, type UpdateView } from "../apps/desktop/updates";
 
+const { changelogEntry } = createRequire(path.resolve("package.json"))("./scripts/changelog.cjs");
 const TOKEN = "gho_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
 function fakeUpdater(latest: string, notes: unknown = "<p>Faster export</p>") {
   const listeners = new Map<string, ((...a: any[]) => void)[]>();
@@ -20,22 +22,28 @@ function fakeUpdater(latest: string, notes: unknown = "<p>Faster export</p>") {
   };
   return u;
 }
-async function setup(o: { latest?: string; token?: string | null; blocked?: () => string; feed?: any } = {}) {
+type Setup = { latest?: string; token?: string | null; blocked?: () => string; feed?: any; version?: string; supported?: boolean; news?: string[]; saved?: object; now?: () => number };
+async function setup(o: Setup = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "nami-updates-"));
+  if (o.saved) await writeFile(path.join(dir, "updates.json"), JSON.stringify(o.saved));
+  const cleared: number[] = [];
   const views: UpdateView[] = [], logs: string[] = [];
   const updater = fakeUpdater(o.latest ?? "0.3.1");
   const updates = new Updates({
-    version: "0.3.0",
+    version: o.version ?? "0.3.0",
+    news: o.news ?? [],
+    now: o.now,
+    clearDownload: async () => { cleared.push(1); },
     feed: o.feed ?? { provider: "github", owner: "owner", repo: "repo", private: true },
     settingsFile: path.join(dir, "updates.json"),
-    supported: true,
+    supported: o.supported ?? true,
     loadUpdater: () => updater,
     token: async () => (o.token === undefined ? TOKEN : o.token),
     blocked: o.blocked ?? (() => ""),
     emit: (v) => views.push(v),
     log: (l) => logs.push(l),
   });
-  return { dir, updates, updater, views, logs };
+  return { dir, updates, updater, views, logs, cleared };
 }
 
 test("updates: check finds a newer release, downloads with progress, then restarts only when asked", async () => {
@@ -44,8 +52,8 @@ test("updates: check finds a newer release, downloads with progress, then restar
     const found = await updates.check();
     assert.equal(found.phase, "available");
     assert.deepEqual(found.next, { version: "0.3.1", notes: "Faster export" });
-    assert.equal(updater.autoDownload, false, "never downloads on its own");
-    assert.equal(updater.autoInstallOnAppQuit, false, "never installs on quit");
+    assert.equal(updater.autoDownload, false, "a check by hand does not download");
+    assert.equal(updater.autoInstallOnAppQuit, true, "closing the app installs a downloaded update");
     assert.equal(updater.allowPrerelease, false, "full releases only");
     assert.ok(views.some((v) => v.phase === "checking"));
     const done = await updates.download();
@@ -177,4 +185,133 @@ test("updates: unavailable public releases never suggest signing in", async () =
     }
     assert.match(plainError(new Error("GitHub 401"), [TOKEN]), /gh auth login/);
   } finally { updates.stop(); await rm(dir, { recursive: true, force: true }); }
+});
+
+const settled = async (updates: Updates, phase: string) => {
+  for (let i = 0; i < 200 && updates.state().phase !== phase; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(updates.state().phase, phase);
+};
+const savedSettings = async (dir: string) => JSON.parse(await readFile(path.join(dir, "updates.json"), "utf8"));
+
+test("updates: the automatic check downloads in the background and never restarts the app", async () => {
+  const { dir, updates, updater } = await setup();
+  try {
+    await updates.start(0);
+    await settled(updates, "ready");
+    assert.equal(updater.installs, 0);
+  } finally { updates.stop(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test("updates: with automatic updates off nothing is checked or downloaded", async () => {
+  const { dir, updates, updater } = await setup({ saved: { auto: false, lastChecked: null } });
+  try {
+    await updates.start(0);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(updates.state().phase, "idle");
+    assert.equal(updater.feeds.length, 0);
+  } finally { updates.stop(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test("updates: a failure while the system prepares a ready update is reported", async () => {
+  const { dir, updates, updater } = await setup();
+  try {
+    await updates.check();
+    await updates.download();
+    updater.fire("error", new Error("Code signature did not pass validation"));
+    assert.equal(updates.state().phase, "error");
+  } finally { updates.stop(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test("updates: closing the ready card is remembered for that version only", async () => {
+  const first = await setup();
+  try {
+    await first.updates.check();
+    await first.updates.download();
+    assert.equal(first.updates.state().later, false);
+    await first.updates.notice("later");
+    assert.equal(first.updates.state().later, true);
+    assert.equal(first.updates.state().phase, "ready", "the update itself stays ready");
+    const saved = await savedSettings(first.dir);
+    for (const [latest, later] of [["0.3.1", true], ["0.3.2", false]] as const) {
+      const again = await setup({ latest, saved });
+      try {
+        await again.updates.start(0);
+        await settled(again.updates, "ready");
+        assert.equal(again.updates.state().later, later, latest);
+      } finally { again.updates.stop(); await rm(again.dir, { recursive: true, force: true }); }
+    }
+  } finally { first.updates.stop(); await rm(first.dir, { recursive: true, force: true }); }
+});
+
+test("updates: news shows after an update until it is closed, never on a fresh install or a development build", async () => {
+  const news = ["Faster export"];
+  const fresh = await setup({ news });
+  const dev = await setup({ news, supported: false, saved: { auto: true, lastChecked: 1 } });
+  // 0.17.0 and older saved no version.
+  const updated = await setup({ news, saved: { auto: true, lastChecked: 1 } });
+  try {
+    await fresh.updates.start(60_000);
+    assert.equal(fresh.updates.state().news, undefined);
+    await dev.updates.start(60_000);
+    assert.equal(dev.updates.state().news, undefined);
+    await updated.updates.start(60_000);
+    assert.deepEqual(updated.updates.state().news, { items: news, star: true });
+    const reopened = await setup({ news, saved: await savedSettings(updated.dir) });
+    await reopened.updates.start(60_000);
+    assert.ok(reopened.updates.state().news, "still there after a restart when nobody closed it");
+    await reopened.updates.notice("news");
+    assert.equal(reopened.updates.state().news, undefined);
+    const closed = await setup({ news, saved: await savedSettings(reopened.dir) });
+    await closed.updates.start(60_000);
+    assert.equal(closed.updates.state().news, undefined);
+    for (const x of [reopened, closed]) { x.updates.stop(); await rm(x.dir, { recursive: true, force: true }); }
+  } finally { for (const x of [fresh, dev, updated]) { x.updates.stop(); await rm(x.dir, { recursive: true, force: true }); } }
+});
+
+test("updates: the star is asked for at most every 14 days and never again after a click", async () => {
+  const day = 86_400_000, start = 1_800_000_000_000;
+  const ask = async (saved: object, now: number, version: string) => {
+    const x = await setup({ news: ["Faster export"], saved, version, now: () => now });
+    await x.updates.start(60_000);
+    return x;
+  };
+  const end = async (x: Awaited<ReturnType<typeof ask>>) => { x.updates.stop(); const saved = await savedSettings(x.dir); await rm(x.dir, { recursive: true, force: true }); return saved; };
+  const one = await ask({ auto: true, lastChecked: 1 }, start, "0.3.0");
+  assert.equal(one.updates.state().news!.star, true);
+  await one.updates.notice("news");
+  const two = await ask(await end(one), start + 3 * day, "0.3.1");
+  assert.equal(two.updates.state().news!.star, false);
+  await two.updates.notice("news");
+  const three = await ask(await end(two), start + 15 * day, "0.3.2");
+  assert.equal(three.updates.state().news!.star, true);
+  await three.updates.notice("star");
+  assert.equal(three.updates.state().news!.star, false, "the card stays, the star row goes");
+  await three.updates.notice("news");
+  const four = await ask(await end(three), start + 90 * day, "0.3.3");
+  assert.equal(four.updates.state().news!.star, false);
+  await end(four);
+});
+
+test("updates: the used download is cleared once, on the first start of a new version", async () => {
+  const fresh = await setup();
+  const first = await setup({ saved: { auto: true, lastChecked: 1 } });
+  try {
+    await fresh.updates.start(60_000);
+    assert.equal(fresh.cleared.length, 0);
+    await first.updates.start(60_000);
+    assert.equal(first.cleared.length, 1);
+    const again = await setup({ saved: await savedSettings(first.dir) });
+    await again.updates.start(60_000);
+    assert.equal(again.cleared.length, 0);
+    again.updates.stop(); await rm(again.dir, { recursive: true, force: true });
+  } finally { for (const x of [fresh, first]) { x.updates.stop(); await rm(x.dir, { recursive: true, force: true }); } }
+});
+
+test("updates: news comes from the first three changes of the version's changelog entry", () => {
+  const text = "# Log\n\n## 0.3.1 — 2027-01-02 — Newer\n\n1. Other\n\n## 0.3.0 — 2027-01-01 — Title — more\n\n1. One.\n2. Two.\n3. Three.\n4. Four.\n\nKnown limits — None.\n\n[Full release on GitHub](https://example.com)\n";
+  const entry = changelogEntry(text, "0.3.0");
+  assert.equal(entry.title, "Title — more");
+  assert.deepEqual(entry.items.slice(0, 3), ["One", "Two", "Three"]);
+  assert.ok(entry.body.startsWith("1. One.") && entry.body.endsWith("Known limits — None."));
+  assert.equal(changelogEntry(text, "9.9.9"), null);
 });

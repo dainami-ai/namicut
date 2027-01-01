@@ -30,7 +30,7 @@
 .project-share summary { cursor: pointer; font-size: 12px; color: var(--color-text-2); }
 .project-share details[open] button { margin-top: 10px; }
 .project-share .share-link { padding-top: 14px; border-top: 1px solid var(--color-border); }
-.request-notice { position: fixed; z-index: 80; bottom: 24px; right: 24px; background: var(--color-menu); color: var(--color-text); display: flex; gap: 10px; align-items: center; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--color-border-strong); box-shadow: 0 10px 24px var(--black-a40); }
+.request-notice { background: var(--color-menu); color: var(--color-text); display: flex; gap: 10px; align-items: center; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--color-border-strong); box-shadow: 0 10px 24px var(--black-a40); }
 .request-notice button { background: transparent; color: inherit; border: none; }
 
 .project-share nav button:hover, .project-share header button:hover { background: var(--color-hover); color: var(--white); }

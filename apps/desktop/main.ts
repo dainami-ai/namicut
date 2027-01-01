@@ -751,6 +751,7 @@ async function handFile(a: { projectId?: string; kind?: string; id?: string }) {
 }
 let exportStatus: any = null;
 declare const __NAMI_UPDATE_FEED__: unknown; // package.json build.publish, set by scripts/build.mjs
+declare const __NAMI_NEWS__: string[] | undefined; // this version's CHANGELOG.md entry, set by scripts/build.mjs
 const usage = new UsageReporting({
   file: path.join(app.getPath("userData"), app.isPackaged ? "usage-reporting.json" : "usage-preview.json"),
   version: __NAMI_VERSION__,
@@ -759,14 +760,22 @@ const usage = new UsageReporting({
   connected: () => agents.ids().some(activeSession),
   send: app.isPackaged && !process.env.NAMI_USER_DATA && !process.argv.includes("--verify") ? fetch : null,
 });
+/** electron-updater keeps the installed version's download twice. The other copy lets the next update fetch only what changed. */
+async function clearUsedUpdate() {
+  const name = (await fs.readFile(path.join(process.resourcesPath, "app-update.yml"), "utf8")).match(/^updaterCacheDirName: *([\w-]+) *$/m)?.[1];
+  const base = process.platform === "win32" ? process.env.LOCALAPPDATA : path.join(app.getPath("home"), "Library", "Caches");
+  if (name && base) await fs.rm(path.join(base, name, "pending"), { recursive: true, force: true });
+}
 /** Settings → Version. Restart to update waits for recordings and exports. */
 const updates = new Updates({
   version: app.getVersion(),
   feed: resolveFeed(typeof __NAMI_UPDATE_FEED__ === "undefined" ? null : __NAMI_UPDATE_FEED__, process.env.NAMI_UPDATE_FEED),
   settingsFile: path.join(app.getPath("userData"), "updates.json"),
   // A Windows build has this file only when it is signed. It names the signer every update must have.
-  supported: app.isPackaged && (process.platform === "darwin" ||
-    process.platform === "win32" && existsSync(path.join(process.resourcesPath, "app-update.yml"))),
+  // A repackaged Mac copy without it cannot update either.
+  supported: app.isPackaged && ["darwin", "win32"].includes(process.platform) && existsSync(path.join(process.resourcesPath, "app-update.yml")),
+  news: typeof __NAMI_NEWS__ === "undefined" ? [] : __NAMI_NEWS__,
+  clearDownload: clearUsedUpdate,
   // Loaded on first check, not at launch.
   loadUpdater: () => require("electron-updater").autoUpdater,
   blocked: () => capturing ? "Finish the recording first." : exportJobs.hasActive() ? "Wait for exports to finish." : "",
@@ -3494,6 +3503,10 @@ async function dispatch(
     case "updateAuto":
       if (agent) throw new Error("Change update settings in Settings");
       return updates.setAuto(a.auto !== false);
+    case "updateNotice":
+      if (agent) throw new Error("Answer update cards in NamiCut");
+      if (!["later", "news", "star"].includes(a.action)) throw new Error("Choose later, news or star");
+      return updates.notice(a.action);
     case "previewRequire":
       // The new player's decoder can't play this video: make its copy first.
       if (agent) throw new Error("Preview is controlled in the app");
@@ -6631,7 +6644,7 @@ app.whenReady().then(async () => {
   win.on("focus", () => { if (usage.enabled) activity(); });
   win.webContents.on("before-input-event", (_, input) => { if (input.type === "keyDown") activity(); });
   win.webContents.on("before-mouse-event", (_, mouse) => { if (mouse.type === "mouseDown") activity(); });
-  // Checks run in the background after launch, then every 6 hours while "Check automatically" is on.
+  // Checks run in the background after launch, then every 6 hours while "Update automatically" is on.
   void updates.start().catch((e) => console.error("Updates could not start", e));
   const verifyIndex = process.argv.indexOf("--verify");
   if (verifyIndex >= 0) {
