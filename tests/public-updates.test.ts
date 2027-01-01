@@ -112,7 +112,15 @@ test("only owner dispatches on canonical main can use signing permissions, indep
   const yaml = createRequire(load.resolve("electron-updater"))("js-yaml");
   const read = (file: string) => readFileSync(".github/workflows/" + file, "utf8");
   const signing = yaml.load(read("private-desktop.yml"));
-  assert.deepEqual(signing.on, { workflow_dispatch: null });
+  assert.deepEqual(Object.keys(signing.on), ["workflow_dispatch"]);
+  const inputs = signing.on.workflow_dispatch.inputs;
+  assert.deepEqual(Object.keys(inputs), ["previous_sha256"]);
+  assert.equal(inputs.previous_sha256.required, false);
+  const trial = signing.jobs.install.steps.find((step: any) => step.run?.includes("previous installer"));
+  assert.equal(trial.if, "inputs.previous_sha256 != ''");
+  assert.equal(trial.env.SETUP_HASH, "${{ needs.package.outputs.sha256 }}");
+  assert.match(trial.run, /Baseline changed/);
+  assert.match(signing.jobs.package.steps[0].with["sparse-checkout"], /windows-update-qa[.]cjs/);
   assert.deepEqual(signing.permissions, { contents: "read" });
   const signer = signing.jobs.package;
   assert.deepEqual(signer.permissions, { contents: "read", "id-token": "write" });
@@ -152,4 +160,27 @@ test("required check fails closed when a trusted portable run did not succeed", 
   assert.equal(gate.if, "always()");
   assert.equal(gate.steps.length, 1);
   assert.equal(gate.steps[0].run, 'test "${{ needs.portable.result }}" = success');
+});
+
+test("unsigned packaging exception requires only a synchronized stable bump and matching release entry", () => {
+  const { metadataOnly } = load("./scripts/release-metadata.cjs");
+  const json = (obj: object) => JSON.stringify(obj, null, 2) + "\n";
+  const files = (version: string) => ({
+    "package.json": json({ name: "namicut", version, scripts: { test: "node test" } }),
+    "package-lock.json": json({ version, packages: { "": { version }, "node_modules/a": { version: "1.0.0" } } }),
+    "CHANGELOG.md": "# Notes\n\n",
+  });
+  const before = files("1.0.0");
+  const bump = (v: string) => ({ ...files(v), "CHANGELOG.md": before["CHANGELOG.md"] +
+    "## " + v + " — 2027-01-01 — Better exports\n\n1. Faster export.\n\n" });
+  const next = bump("1.0.1");
+  assert.ok(metadataOnly(before, next));
+  for (const v of ["1.0.0", "0.9.9", "1.0.1-beta", "99.0.0", "1.0.01"]) assert.ok(!metadataOnly(before, bump(v)));
+  for (const extra of [
+    { "package.json": next["package.json"].replace("node test", "node other") },
+    { "package-lock.json": before["package-lock.json"] },
+    { "package-lock.json": next["package-lock.json"].replace("1.0.0", "1.0.1") },
+    { "CHANGELOG.md": bump("1.0.2")["CHANGELOG.md"] },
+    { "CHANGELOG.md": before["CHANGELOG.md"] },
+  ]) assert.equal(metadataOnly(before, { ...next, ...extra }), false);
 });

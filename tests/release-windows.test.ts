@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 
-const { windowsFiles, checkWindowsFiles } = createRequire(path.resolve("package.json"))("./scripts/release-windows.cjs");
+const load = createRequire(path.resolve("package.json"));
+const AdmZip = load("adm-zip");
+const { windowsFiles, checkWindowsFiles, hashFiles } = load("./scripts/release-windows.cjs");
 const setup = "NamiCut-1.2.3-windows-x64-setup.exe";
 
 function program(signed = true) {
@@ -41,26 +43,43 @@ test("a Windows release needs the right version, an unchanged signed installer a
   for (const without of [setup, `${setup}.blockmap`, "latest.yml"]) assert.throws(check(`no-${without}`, { without }), /has no/);
 });
 
-test("a Windows release always downloads a fresh copy of a passed build of the same commit", t => {
+test("a Windows release checks the same signed GitHub archive at preview and publication", t => {
   const dir = path.join(temp(t), "windows-signed");
-  let runs: object[] = [], downloads: string[] = [];
-  let skipped = false;
-  const gh = (args: string[]) => {
-    if (args[0] === "api") {
-      if (args[1].endsWith("/jobs")) {
-        const jobs = ["package", "mac", "install", "return"].map(name => ({ name, conclusion: skipped && name === "install" ? "skipped" : "success" }));
-        return { status: 0, stdout: JSON.stringify({ jobs }) };
-      }
-      assert.match(args[1], /private-desktop.yml.*branch=main&event=workflow_dispatch&head_sha=abc/);
-      return { status: 0, stdout: JSON.stringify({ workflow_runs: runs }) };
-    }
-    assert.equal(args[1], "download");
-    assert.equal(args[args.indexOf("--name") + 1], "private-windows-x64");
-    downloads.push(args[2]);
-    build(args[args.indexOf("--dir") + 1]);
-    return { status: 0, stdout: "" };
+  let runs: object[] = [], downloads = 0;
+  let skipped = false, signed = true;
+  const source = temp(t);
+  build(source);
+  const zip = new AdmZip();
+  zip.addLocalFolder(source);
+  let archive = zip.toBuffer();
+  const sha = () => "sha256:" + createHash("sha256").update(archive).digest("hex");
+  const artifact = {
+    id: 111, name: "private-windows-x64", digest: sha(), expired: false, expires_at: "2100-01-01T00:00:00Z",
+    workflow_run: { id: 4, repository_id: 1488683800, head_sha: "abc" },
   };
-  const find = () => windowsFiles({ gh, repo: "o/r", head: "abc", version: "1.2.3", dir });
+  const gh = (args: string[], options?: { stdio: [string, number, string] }) => {
+    assert.equal(args[0], "api");
+    if (args[1].endsWith("/jobs")) {
+      const jobs = ["package", "mac", "install", "return"].map(name => ({
+        name, head_sha: "abc", run_id: 4, conclusion: skipped && name === "install" ? "skipped" : "success",
+        steps: [{ name: "Check every program is signed by us", conclusion: signed ? "success" : "failure" }],
+      }));
+      return { status: 0, stdout: JSON.stringify({ jobs }) };
+    }
+    if (args[1].endsWith("/artifacts")) {
+      return { status: 0, stdout: JSON.stringify({ total_count: 1, artifacts: [artifact] }) };
+    }
+    if (args[1].endsWith("/zip")) {
+      assert.ok(args[1].endsWith("/artifacts/111/zip"));
+      downloads++;
+      writeSync(options!.stdio[1], archive);
+      return { status: 0 };
+    }
+    assert.match(args[1], /private-desktop.yml.*branch=main&event=workflow_dispatch&head_sha=abc/);
+    return { status: 0, stdout: JSON.stringify({ workflow_runs: runs }) };
+  };
+  const find = (publish = false, preview = "approved notes") =>
+    windowsFiles({ gh, repo: "o/r", head: "abc", version: "1.2.3", dir, publish, preview });
   const run = (id: number, head_sha: string, conclusion: string, status = "completed") => ({
     id, head_sha, conclusion, status, head_branch: "main", head_repository: { id: 1488683800 }, event: "workflow_dispatch",
     path: ".github/workflows/private-desktop.yml", actor: { id: 167511299 }, triggering_actor: { id: 167511299 }, run_attempt: 1,
@@ -72,7 +91,7 @@ test("a Windows release always downloads a fresh copy of a passed build of the s
   assert.throws(find, /failed/);
   runs = [run(3, "abc", "", "in_progress"), run(2, "abc", "failure")];
   assert.throws(find, /still running/);
-  assert.deepEqual(downloads, []);
+  assert.equal(downloads, 0);
   for (const override of [{ actor: { id: 5 } }, { triggering_actor: { id: 5 } }, { run_attempt: 2 },
     { head_repository: { id: 4 } }, { event: "pull_request" }, { head_branch: "other" }, { path: "other.yml" }]) {
     runs = [{ ...run(4, "abc", "success"), ...override }];
@@ -81,17 +100,70 @@ test("a Windows release always downloads a fresh copy of a passed build of the s
   runs = [run(4, "abc", "success")];
   skipped = true;
   assert.throws(find, /unsuccessful/);
-  assert.deepEqual(downloads, []);
+  assert.equal(downloads, 0);
   skipped = false;
+  signed = false;
+  assert.throws(find, /signer verification/);
+  signed = true;
+  assert.throws(() => find(true), /preview first/);
   const previous = find();
   assert.equal(previous.run, "4");
   assert.ok(previous.files.every((file: string) => existsSync(file)));
-  // Even an apparently valid local set can contain a file the CI never produced.
-  writeFileSync(previous.files[1], "replaced map");
-  const fresh = find();
-  assert.deepEqual(downloads, ["4", "4"]);
-  assert.notEqual(fresh.dir, previous.dir);
-  assert.equal(readFileSync(fresh.files[1], "utf8"), "map");
+  const publication = find(true);
+  assert.equal(downloads, 1);
+  assert.notEqual(previous.dir, publication.dir);
+  assert.deepEqual(previous.hashes, publication.hashes);
+  assert.equal(readFileSync(publication.files[1], "utf8"), "map");
+  writeFileSync(publication.files[1], "replaced map");
+  assert.notDeepEqual(hashFiles(publication.files), publication.hashes);
+  assert.throws(() => find(true), /preview first/);
+
+  find();
+  assert.throws(() => find(true, "changed notes"), /changed since preview/);
+  find();
+  signed = false;
+  assert.throws(() => find(true), /signer verification/);
+  signed = true;
+  find();
+  artifact.expires_at = "2000-01-01T00:00:00Z";
+  assert.throws(() => find(true), /expired/);
+  artifact.expires_at = "2100-01-01T00:00:00Z";
+  find();
+  artifact.workflow_run.head_sha = "other";
+  assert.throws(() => find(true), /unverified/);
+  artifact.workflow_run.head_sha = "abc";
+  find();
+  artifact.id++;
+  assert.throws(() => find(true), /changed since preview/);
+  artifact.id--;
+  find();
+  writeFileSync(path.join(dir, "preview-1.2.3.zip"), "changed");
+  assert.throws(() => find(true), /GitHub digest/);
+  assert.throws(() => find(true), /preview first/);
+  find();
+  // Explicitly previewing again resets the staged copy.
+  find();
+  const beforePublish = downloads;
+  find(true);
+  assert.equal(downloads, beforePublish);
+
+  zip.updateFile(setup + ".blockmap", Buffer.from("changed zip"));
+  archive = zip.toBuffer();
+  assert.throws(find, /GitHub digest/);
+  zip.addFile("extra", Buffer.from("unexpected"));
+  archive = zip.toBuffer();
+  artifact.digest = sha();
+  assert.throws(find, /archive contents/);
+  zip.deleteFile("latest.yml");
+  archive = zip.toBuffer();
+  artifact.digest = sha();
+  assert.throws(find, /archive entry/);
+  zip.deleteFile("extra");
+  zip.addFile("latest.yml", Buffer.from("link"));
+  zip.getEntry("latest.yml").attr = (0o120777 << 16) >>> 0; // Unix symlink.
+  archive = zip.toBuffer();
+  artifact.digest = sha();
+  assert.throws(find, /archive entry/);
 });
 
 test("release validation checks the updater's files entry even if the legacy checksum matches", t => {
