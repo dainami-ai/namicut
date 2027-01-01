@@ -71,17 +71,47 @@ function notarizeBundle(bundle, notaryArgs, execute = execFileSync) {
   });
 }
 
-// Only expose files produced by this invocation. Keep the previous unpacked app on replacement.
+// Only expose files produced by this invocation. Keep prior files together until the handoff succeeds.
 function promote(stage, output, revision) {
   const { version } = require("../package.json");
   const name = `NamiCut-${version}-arm64-mac.zip`;
   const zip = path.join(stage, name);
   checkAsset(path.join(stage, "latest-mac.yml"), zip, version);
   verifyMacArchive(zip, version, revision);
-  const unpacked = path.join(output, "mac-arm64");
-  if (fs.existsSync(unpacked)) fs.renameSync(unpacked, path.join(stage, "previous-mac-arm64"));
-  for (const file of ["mac-arm64", name, name + ".blockmap", "latest-mac.yml"])
-    fs.renameSync(path.join(stage, file), path.join(output, file));
+  moveMacFiles(stage, output, ["mac-arm64", name, name + ".blockmap", "latest-mac.yml"]);
+}
+
+function moveMacFiles(stage, output, files, move = fs.renameSync) {
+  const backup = fs.mkdtempSync(path.join(stage, "previous-"));
+  const saved = [], moved = [];
+  try {
+    for (const file of files) {
+      const target = path.join(output, file);
+      if (fs.lstatSync(target, { throwIfNoEntry: false })) {
+        move(target, path.join(backup, file));
+        saved.push(file);
+      }
+    }
+    for (const file of files) {
+      move(path.join(stage, file), path.join(output, file));
+      moved.push(file);
+    }
+  } catch (error) {
+    const failures = [error];
+    const stuck = new Set();
+    for (const file of moved.reverse()) {
+      try { move(path.join(output, file), path.join(stage, file)); }
+      catch (cause) { stuck.add(file); failures.push(cause); }
+    }
+    for (const file of saved) {
+      if (stuck.has(file)) continue;
+      try { move(path.join(backup, file), path.join(output, file)); }
+      catch (cause) { failures.push(cause); }
+    }
+    if (failures.length > 1)
+      throw new AggregateError(failures, "Incomplete Mac rollback. Prior files retained at " + backup);
+    throw error;
+  }
 }
 
 /** Signs the app, then writes release/mac-arm64/NamiCut.app plus the zip, blockmap and latest-mac.yml in-app updates use. */
@@ -112,7 +142,7 @@ async function pack({ notarize = false, preflight = false, extra } = {}) {
   }
   console.log(notarize ? "Signed and notarized local app built. Nothing published." : "Signed local app built (not notarized). Nothing published.");
 }
-module.exports = { pack, notarizeBundle, signedConfig, appleAccess, promote };
+module.exports = { pack, notarizeBundle, signedConfig, appleAccess, promote, moveMacFiles };
 if (require.main !== module) return;
 pack({ notarize: process.argv.includes("--notarize"), preflight: process.argv.includes("--preflight") }).catch((error) => {
   console.error("Signed packaging failed:", error.message);

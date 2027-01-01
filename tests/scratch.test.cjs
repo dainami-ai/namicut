@@ -163,3 +163,25 @@ test("Mac browser recovery rejects an incorrect cache and download before replac
   await assert.rejects(bundle(output, () => file, async () => new Response("wrong zip")), /Unexpected export browser/);
   assert.equal(fs.readFileSync(file, "utf8"), "wrong bytes");
 });
+
+test("a failed Mac handoff restores all previous files and retains the new candidate", t => {
+  const { moveMacFiles } = require("../scripts/pack-signed.cjs");
+  const output = sandbox(t), stage = path.join(output, "stage");
+  const files = ["mac-arm64", "update.zip", "update.zip.blockmap", "latest-mac.yml"];
+  fs.mkdirSync(stage);
+  for (const name of files) {
+    fs.writeFileSync(path.join(stage, name), "new");
+    fs.writeFileSync(path.join(output, name), "previous");
+  }
+  for (const name of [...files].reverse()) {
+    const from = path.join(stage, name);
+    assert.throws(() => moveMacFiles(stage, output, files, (a, b) => {
+      if (a === from) throw Error("move failed");
+      fs.renameSync(a, b);
+    }), /move failed/);
+    for (const file of files) {
+      assert.equal(fs.readFileSync(path.join(stage, file), "utf8"), "new");
+      assert.equal(fs.readFileSync(path.join(output, file), "utf8"), "previous");
+    }
+  }
+});

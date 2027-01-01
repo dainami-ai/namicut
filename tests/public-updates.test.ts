@@ -190,7 +190,9 @@ test("a planned feature release checks version and notes without bypassing packa
   const lock = load("./package-lock.json");
   const notes = readFileSync("CHANGELOG.md", "utf8");
   const version = pkg.version;
-  assert.ok(plannedRelease(version, pkg, lock, notes));
+  const lf = notes.replaceAll("\r\n", "\n");
+  assert.ok(plannedRelease(version, pkg, lock, lf));
+  assert.equal(plannedRelease(version, pkg, lock, lf.replaceAll("\n", "\r\n")), plannedRelease(version, pkg, lock, lf));
   assert.throws(() => plannedRelease(version, pkg, { ...lock, version: "0.0.0" }, notes));
   assert.throws(() => plannedRelease(version, pkg, lock, notes + "\n" + notes));
   assert.throws(() => plannedRelease(version, pkg, lock, notes.replace("/tag/v" + version, "/tag/wrong")));

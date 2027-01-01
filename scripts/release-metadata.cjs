@@ -38,6 +38,7 @@ function plannedRelease(version, pkg, lock, notes) {
   if (!stable.test(version) || version === "99.0.0" || pkg.version !== version ||
       lock.version !== version || lock.packages?.[""]?.version !== version)
     throw Error("Expected matching stable versions in both manifests");
+  notes = notes.replaceAll("\r\n", "\n");
   const entry = require("./changelog.cjs").changelogEntry(notes, version);
   const sections = notes.split(/^## /m).slice(1);
   if (!entry?.title || !entry.items.length || !sections[0].startsWith(version + " — ") ||
