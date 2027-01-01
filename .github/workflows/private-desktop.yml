@@ -213,6 +213,7 @@ jobs:
           SIGNER: ${{ vars.WINDOWS_SIGNER }}
         run: |
           if ($env:NAMI_PREVIOUS_SHA256 -notmatch '^[0-9a-f]{64}$') { throw 'Invalid previous installer digest' }
+          # Exercise the same anonymous public feed available to installed clients.
           $prior = Invoke-RestMethod 'https://api.github.com/repos/dainami-ai/namicut/releases/latest'
           if ($prior.draft -or $prior.prerelease -or $prior.tag_name -cnotmatch '^v[0-9]+[.][0-9]+[.][0-9]+$') { throw 'Invalid baseline' }
           $tag = $prior.tag_name

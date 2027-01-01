@@ -76,7 +76,7 @@ test("a Windows release checks the same signed GitHub archive at preview and pub
       return { status: 0 };
     }
     assert.match(args[1], /private-desktop.yml.*branch=main&event=workflow_dispatch&head_sha=abc/);
-    return { status: 0, stdout: JSON.stringify({ workflow_runs: runs }) };
+    return { status: 0, stdout: JSON.stringify({ workflow_runs: runs, total_count: runs.length }) };
   };
   const find = (publish = false, preview = "approved notes") =>
     windowsFiles({ gh, repo: "o/r", head: "abc", version: "1.2.3", dir, publish, preview });
@@ -96,6 +96,11 @@ test("a Windows release checks the same signed GitHub archive at preview and pub
     { head_repository: { id: 4 } }, { event: "pull_request" }, { head_branch: "other" }, { path: "other.yml" }]) {
     runs = [{ ...run(4, "abc", "success"), ...override }];
     assert.throws(find, /no Windows build/);
+  }
+  for (const status of ["completed", "in_progress"]) {
+    runs = [run(4, "abc", "success"), { ...run(5, "abc", "failure", status), run_attempt: 2 }];
+    assert.throws(find, /no Windows build/);
+    assert.equal(downloads, 0);
   }
   runs = [run(4, "abc", "success"), run(5, "abc", "failure")];
   assert.throws(find, /failed/);

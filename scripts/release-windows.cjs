@@ -36,18 +36,18 @@ function checkWindowsFiles(dir, version) {
 function findArtifact(gh, repo, head) {
   const listed = gh(["api", `repos/${repo}/actions/workflows/${WORKFLOW}/runs?branch=main&event=workflow_dispatch&head_sha=${head}`]);
   if (listed.status !== 0) throw Error("GitHub could not list the Windows builds");
-  const runs = JSON.parse(listed.stdout).workflow_runs.filter(run =>
-    Number.isSafeInteger(run.id) && run.path === `.github/workflows/${WORKFLOW}` && run.event === "workflow_dispatch" &&
-    run.head_branch === "main" && run.head_sha === head && run.head_repository?.id === 1488683800 &&
-    run.actor?.id === 167511299 && run.triggering_actor?.id === 167511299 && run.run_attempt === 1);
-  // A failed or pending newer attempt must never silently fall back to an older success.
-  const latest = runs.sort((a, b) => b.id - a.id)[0];
-  const passed = latest?.status === "completed" && latest.conclusion === "success" ? latest : null;
-  if (!passed) {
-    if (runs.some(run => run.status !== "completed")) throw Error("the Windows build for this commit is still running");
-    throw Error(`${runs.length ? "the Windows build for this commit failed" : "there is no Windows build for this commit"}. ` +
-      `Run: gh workflow run ${WORKFLOW} --repo ${repo} --ref main`);
-  }
+  // Select the newest dispatch before checking eligibility. A rerun, failed or
+  // otherwise untrusted replacement must never expose an older success.
+  const { workflow_runs: runs, total_count: runCount } = JSON.parse(listed.stdout);
+  if (runCount !== runs.length || !runs.every(run => Number.isSafeInteger(run.id)))
+    throw Error("Incomplete Windows build listing");
+  const passed = runs.sort((a, b) => b.id - a.id)[0];
+  if (!passed || passed.path !== `.github/workflows/${WORKFLOW}` || passed.event !== "workflow_dispatch" ||
+      passed.head_branch !== "main" || passed.head_sha !== head || passed.head_repository?.id !== 1488683800 ||
+      passed.actor?.id !== 167511299 || passed.triggering_actor?.id !== 167511299 || passed.run_attempt !== 1)
+    throw Error(`there is no Windows build for this commit eligible for release. Run: gh workflow run ${WORKFLOW} --repo ${repo} --ref main`);
+  if (passed.status !== "completed") throw Error("the Windows build for this commit is still running");
+  if (passed.conclusion !== "success") throw Error("the Windows build for this commit failed");
   const run = String(passed.id);
   // A workflow whose guarded jobs were all skipped can still report success.
   const result = gh(["api", `repos/${repo}/actions/runs/${run}/attempts/1/jobs`]);
