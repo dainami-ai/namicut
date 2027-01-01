@@ -30,23 +30,8 @@ export function ActionIcon({ name, size = 15 }: { name: string; size?: number })
 export type MenuProject = { id: string; revision?: number; name: string; stage?: string; blocked?: string; unavailable?: string; missingFolder?: boolean };
 export type MenuAnchor = { rect: DOMRect; align: "left" | "right" } | { x: number; y: number };
 
-/**
- * The project menu: Rename, Show in Finder, Archive (or Unarchive) and Move to Trash. Used by the
- * Home card ⋯, right-click, the sidebar row ⋯ and the top-bar name. Opens under what was clicked.
- */
-export function ProjectMenu({
-  project, anchor, busy, send, onClose, onRename, onTrash, extra,
-}: {
-  project: MenuProject;
-  anchor: MenuAnchor;
-  busy?: boolean;
-  send: (m: string, a?: any) => Promise<any>;
-  onClose: () => void;
-  onRename: () => void;
-  /** Called once the user confirmed; the caller leaves the project if it is open, then trashes it. */
-  onTrash: () => void;
-  extra?: React.ReactNode;
-}) {
+/** The floating menu every project and folder menu uses: opens under what was clicked, closes on a click outside, Esc or blur. */
+export function MenuShell({ label, anchor, onClose, children }: { label: string; anchor: MenuAnchor; onClose: () => void; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<React.CSSProperties>({ visibility: "hidden" });
   useLayoutEffect(() => {
@@ -87,18 +72,12 @@ export function ProjectMenu({
       window.removeEventListener("blur", onClose);
     };
   }, [onClose]);
-  const archived = project.stage === "Archived";
-  const off = busy || !!project.unavailable;
-  const act = (fn: () => void) => () => {
-    onClose();
-    fn();
-  };
   return createPortal(
     <div
       ref={ref}
       className="project-menu"
       role="menu"
-      aria-label={`${project.name} options`}
+      aria-label={label}
       style={place}
       onMouseDown={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
@@ -110,6 +89,37 @@ export function ProjectMenu({
         items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
       }}
     >
+      {children}
+    </div>,
+    document.body,
+  );
+}
+
+/**
+ * The project menu: Rename, Show in Finder, Archive (or Unarchive) and Move to Trash. Used by the
+ * Home card ⋯, right-click, the sidebar row ⋯ and the top-bar name. Opens under what was clicked.
+ */
+export function ProjectMenu({
+  project, anchor, busy, send, onClose, onRename, onTrash, extra,
+}: {
+  project: MenuProject;
+  anchor: MenuAnchor;
+  busy?: boolean;
+  send: (m: string, a?: any) => Promise<any>;
+  onClose: () => void;
+  onRename: () => void;
+  /** Called once the user confirmed; the caller leaves the project if it is open, then trashes it. */
+  onTrash: () => void;
+  extra?: React.ReactNode;
+}) {
+  const archived = project.stage === "Archived";
+  const off = busy || !!project.unavailable;
+  const act = (fn: () => void) => () => {
+    onClose();
+    fn();
+  };
+  return (
+    <MenuShell label={`${project.name} options`} anchor={anchor} onClose={onClose}>
       {project.missingFolder ? extra : (<>
       {archived ? (
         <button role="menuitem" disabled={off} onClick={act(() => void send("projectAction", { type: "unarchive", id: project.id }))}>
@@ -139,8 +149,38 @@ export function ProjectMenu({
         </button>
       </span>
       </>)}
-    </div>,
-    document.body,
+    </MenuShell>
+  );
+}
+
+/** A row that opens more rows beside the menu (Change stage ▸, Move to folder ▸). */
+export function SubmenuItem({ icon, label, disabled, children }: { icon: string; label: string; disabled?: boolean; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const item = useRef<HTMLButtonElement>(null), sub = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<React.CSSProperties>({ visibility: "hidden" });
+  useLayoutEffect(() => {
+    if (!open) return;
+    const r = item.current!.getBoundingClientRect(), m = sub.current!.getBoundingClientRect();
+    // Beside the menu (5 px past its edge), flipped left when there is no room; top row lines up with this row.
+    const left = r.right + 9 + m.width <= window.innerWidth - 8 ? r.right + 9 : Math.max(8, r.left - m.width - 9);
+    const top = Math.max(8, Math.min(r.top - 5, window.innerHeight - m.height - 8));
+    setPlace({ left, top });
+  }, [open]);
+  return (
+    <div className="stage-menu-item" onMouseEnter={() => !disabled && setOpen(true)} onMouseLeave={() => setOpen(false)}>
+      <button ref={item} role="menuitem" aria-haspopup="menu" aria-expanded={open} disabled={disabled}
+        onClick={() => setOpen(true)}
+        onKeyDown={(e) => { if (e.key === "ArrowRight") { e.preventDefault(); setOpen(true); requestAnimationFrame(() => sub.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus()); } }}>
+        <ActionIcon name={icon} /><span>{label}</span>
+        <svg className="stage-menu-arrow" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4.5 3 3 3-3 3" /></svg>
+      </button>
+      {open && (
+        <div ref={sub} className="project-menu stage-submenu" role="menu" aria-label={label} style={place}
+          onKeyDown={(e) => { if (e.key === "ArrowLeft") { e.preventDefault(); e.stopPropagation(); setOpen(false); item.current?.focus(); } }}>
+          {children}
+        </div>
+      )}
+    </div>
   );
 }
 

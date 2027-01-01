@@ -861,7 +861,7 @@
 .app.narrow .workspace-home { padding: 24px 20px; }
 .app.narrow .home-start-actions { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
 .app.narrow .home-start-actions > button { padding: 14px 12px; gap: 10px; }
-.app.narrow .home-start-actions :is(strong, small) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.app.narrow .home-start-actions strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .app.narrow .home-projects.grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
 .app.narrow .project-home { padding: 20px; }
 .app.narrow .project-home-heading { flex-wrap: wrap; }
