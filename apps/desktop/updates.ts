@@ -144,6 +144,8 @@ export class Updates {
   private checking: Promise<void> | null = null;
   private writing: Promise<void> = Promise.resolve();
   private saved: Settings = { auto: true, lastChecked: null };
+  /** The settings file could not be read. It is left alone until the person sets automatic updates again. */
+  private damaged = false;
   constructor(
     private options: {
       version: string;
@@ -176,6 +178,7 @@ export class Updates {
     const found = await this.read(), version = this.options.version;
     // Nothing saved means a fresh install: nothing is new to this person.
     this.saved = found ?? { auto: true, lastChecked: null, version, seen: version };
+    if (this.damaged) this.saved.auto = false;
     this.set({ auto: this.saved.auto, lastChecked: this.saved.lastChecked });
     if (this.view.phase === "unsupported") return;
     if (this.saved.version !== version) {
@@ -193,6 +196,7 @@ export class Updates {
     this.timer = null;
   }
   async setAuto(auto: boolean) {
+    this.damaged = false;
     this.set({ auto });
     await this.write();
     this.schedule(auto ? Math.max(0, (this.view.lastChecked ?? 0) + SIX_HOURS - Date.now()) : -1);
@@ -326,18 +330,20 @@ export class Updates {
     this.view = { ...this.view, ...patch };
     this.options.emit(this.state());
   }
-  /** null when nothing was saved yet. An unreadable file falls back to the defaults. */
+  /** null when nothing was saved yet. An unreadable file never turns automatic updates on. */
   private async read(): Promise<Settings | null> {
     try {
       const s = JSON.parse(await fs.readFile(this.options.settingsFile, "utf8"));
+      if (typeof s.auto !== "boolean") throw new Error("No automatic updates setting");
       const text = (v: unknown) => (typeof v === "string" ? v : undefined);
       return {
-        auto: s.auto !== false, lastChecked: Number.isFinite(s.lastChecked) ? s.lastChecked : null,
+        auto: s.auto, lastChecked: Number.isFinite(s.lastChecked) ? s.lastChecked : null,
         version: text(s.version), later: text(s.later), seen: text(s.seen), starred: s.starred === true,
         starAskedAt: Number.isFinite(s.starAskedAt) ? s.starAskedAt : undefined,
       };
     } catch (e: any) {
-      return e?.code === "ENOENT" ? null : { auto: true, lastChecked: null };
+      this.damaged = e?.code !== "ENOENT";
+      return null;
     }
   }
   /** One write at a time: a closed card and a finished check can land together. */
@@ -345,6 +351,7 @@ export class Updates {
     return (this.writing = this.writing.catch(() => {}).then(() => this.writeNow()));
   }
   private async writeNow() {
+    if (this.damaged) return;
     Object.assign(this.saved, { auto: this.view.auto, lastChecked: this.view.lastChecked });
     const tmp = `${this.options.settingsFile}.${process.pid}.tmp`;
     await fs.mkdir(path.dirname(this.options.settingsFile), { recursive: true });

@@ -213,6 +213,24 @@ test("updates: with automatic updates off nothing is checked or downloaded", asy
   } finally { updates.stop(); await rm(dir, { recursive: true, force: true }); }
 });
 
+test("updates: damaged settings turn automatic updates off and are kept until the person chooses again", async () => {
+  for (const damaged of ['{"auto":fal', "null", '{"lastChecked":1}']) {
+    const { dir, updates, updater } = await setup();
+    const file = path.join(dir, "updates.json");
+    try {
+      await writeFile(file, damaged);
+      await updates.start(0);
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(updates.state().auto, false, damaged);
+      assert.equal(updater.feeds.length, 0, damaged);
+      await updates.check();
+      assert.equal(await readFile(file, "utf8"), damaged, "a check by hand leaves the file alone");
+      await updates.setAuto(true);
+      assert.equal((await savedSettings(dir)).auto, true);
+    } finally { updates.stop(); await rm(dir, { recursive: true, force: true }); }
+  }
+});
+
 test("updates: an update is ready only when the system can install it on close", async () => {
   let done = () => {}, broken = (_: Error) => {};
   const { dir, updates } = await setup({ prepared: () => new Promise<void>((yes, no) => { done = yes; broken = no; }) });
