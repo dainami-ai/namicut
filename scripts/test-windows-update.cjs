@@ -24,7 +24,8 @@ const powershell = (command, file = exe) => execFileSync("powershell.exe", ["-No
   { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, PSModulePath: "", TARGET_EXE: file } }).trim();
 const running = () => powershell("@(Get-Process NamiCut -ErrorAction SilentlyContinue | Where-Object Path -eq $env:TARGET_EXE).Count") !== "0";
 const stop = async () => {
-  powershell("Get-Process NamiCut -ErrorAction SilentlyContinue | Where-Object Path -eq $env:TARGET_EXE | Stop-Process -Force");
+  // PowerShell exits with 1 when nothing is running, as after --close. The loop below checks the result.
+  powershell("Get-Process NamiCut -ErrorAction SilentlyContinue | Where-Object Path -eq $env:TARGET_EXE | Stop-Process -Force; exit 0");
   for (let i = 0; i < 50 && running(); i++) await delay(200);
 };
 
