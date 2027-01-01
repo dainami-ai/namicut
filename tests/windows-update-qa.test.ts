@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -70,4 +71,58 @@ test("Windows upgrade QA checks the installed candidate against current, older a
   }
   assert.deepEqual(await simulate(), [version, previous, "99.0.0"]);
   for (const fault of ["downgrade", "accepted", "checksum", "cached"]) await assert.rejects(simulate(fault));
+});
+
+const load = createRequire(path.resolve("package.json"));
+const { installedProcess } = load("./scripts/windows-update-qa.cjs");
+
+test("updater cleanup accepts an absent app and detects a failed stop", async () => {
+  const fake = (count: string) => installedProcess(() => count, async () => {});
+  await fake("0").stop();
+  await assert.rejects(fake("1").stop(), /did not stop/);
+  await assert.rejects(fake("").stop(), /Could not check/);
+  await assert.rejects(installedProcess(() => { throw Error("access denied"); }).stop(), /access denied/);
+});
+
+if (process.platform === "win32") test("Windows cleanup stops only the temporary executable and can run twice", async t => {
+  const { copyFileSync, realpathSync } = await import("node:fs");
+  const { execFileSync, spawn } = await import("node:child_process");
+  const dir = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "update cleanup ")));
+  const exe = path.join(dir, "NamiCut.exe");
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  copyFileSync(process.execPath, exe);
+  const app = installedProcess((cmd: string) => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", cmd],
+    { env: { ...process.env, TARGET_EXE: exe }, encoding: "utf8", timeout: 15000 }).trim());
+  await app.stop();
+  const child = spawn(exe, ["-e", "setTimeout(()=>{},30000)"], { stdio: "ignore" });
+  try {
+    await once(child, "spawn");
+    assert.equal(app.running(), true);
+    await app.stop();
+    await app.stop();
+    assert.equal(app.running(), false);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+  }
+});
+
+test("tool replacement retries a busy folder and restores the old one on permanent failure", async t => {
+  const { rename, readFile } = await import("node:fs/promises");
+  const { replaceWindowsTools } = load("./scripts/replace-windows-tools.cjs");
+  const root = mkdtempSync(path.join(os.tmpdir(), "tool-swap-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const incoming = path.join(root, "incoming"), target = path.join(root, "target");
+  writeFileSync(target, "old");
+  writeFileSync(incoming, "new");
+  for (const [code, failures, expected] of [["EACCES", 1, 1], ["EPERM", 4, 4], ["EBUSY", 1, 2]] as const) {
+    let attempts = 0;
+    const task = replaceWindowsTools(incoming, target, async (a: string, b: string) => {
+      if (a === incoming && ++attempts <= failures) throw Object.assign(Error("busy"), { code });
+      await rename(a, b);
+    });
+    if (code === "EBUSY") await task;
+    else await assert.rejects(task, { code });
+    assert.equal(attempts, expected);
+    assert.equal(await readFile(target, "utf8"), code === "EBUSY" ? "new" : "old");
+  }
 });

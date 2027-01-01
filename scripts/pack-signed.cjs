@@ -6,7 +6,8 @@ const path = require("node:path");
 const { withScratch } = require("./scratch.cjs");
 const { execFileSync, spawnSync } = require("node:child_process");
 
-const { cleanRevision } = require("./release-assets.cjs");
+const fs = require("node:fs");
+const { verifyMacArchive, checkAsset, cleanRevision } = require("./release-assets.cjs");
 
 function findIdentity() {
   const out = spawnSync("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"], { encoding: "utf8" }).stdout || "";
@@ -41,37 +42,79 @@ function signedConfig({ revision, identity, notarize, notaryArgs, extra = {} }) 
   };
 }
 
+function appleAccess(args, execute = execFileSync) {
+  if (!args) throw Error("Configure a notarytool Keychain profile or App Store Connect API key to notarize.");
+  try {
+    execute("/usr/bin/xcrun", ["notarytool", "history", ...args, "--output-format", "json"],
+      { stdio: "ignore", timeout: 30000 });
+  } catch {
+    throw Error("Apple notarization unavailable. Check Keychain access, account permissions and connectivity before resuming the Mac build.");
+  }
+}
+
 function notarizeBundle(bundle, notaryArgs, execute = execFileSync) {
   return withScratch(async root => {
     const archive = path.join(root, "notary-input.zip");
     execute("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", bundle, archive], { stdio: "ignore" });
-    execute("/usr/bin/xcrun", ["notarytool", "submit", archive, ...notaryArgs, "--wait", "--timeout", "30m"], { stdio: "inherit" });
+    appleAccess(notaryArgs, execute);
+    let status;
+    try {
+      const result = execute("/usr/bin/xcrun", ["notarytool", "submit", archive, ...notaryArgs,
+        "--wait", "--timeout", "30m", "--output-format", "json", "--no-progress"],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      status = JSON.parse(result).status;
+    } catch {
+      throw Error("Apple submission failed or did not return a decision. Check notarization history before retrying.");
+    }
+    if (status !== "Accepted") throw Error("Apple did not accept this build.");
     execute("/usr/bin/xcrun", ["stapler", "staple", bundle], { stdio: "inherit" });
   });
 }
 
+// Only expose files produced by this invocation. Keep the previous unpacked app on replacement.
+function promote(stage, output, revision) {
+  const { version } = require("../package.json");
+  const name = `NamiCut-${version}-arm64-mac.zip`;
+  const zip = path.join(stage, name);
+  checkAsset(path.join(stage, "latest-mac.yml"), zip, version);
+  verifyMacArchive(zip, version, revision);
+  const unpacked = path.join(output, "mac-arm64");
+  if (fs.existsSync(unpacked)) fs.renameSync(unpacked, path.join(stage, "previous-mac-arm64"));
+  for (const file of ["mac-arm64", name, name + ".blockmap", "latest-mac.yml"])
+    fs.renameSync(path.join(stage, file), path.join(output, file));
+}
+
 /** Signs the app, then writes release/mac-arm64/NamiCut.app plus the zip, blockmap and latest-mac.yml in-app updates use. */
-async function pack({ notarize = false, extra } = {}) {
+async function pack({ notarize = false, preflight = false, extra } = {}) {
   const revision = cleanRevision();
-  for (const task of ["build:transcription", "build:export-browser", "build:icons", "build:native", "build"])
-    execFileSync("npm", ["run", task], { cwd: path.join(__dirname, ".."), stdio: "inherit" });
-  if (cleanRevision() !== revision) throw Error("The source commit changed during the Mac build.");
   const notaryArgs = process.env.NAMI_NOTARY_PROFILE
     ? ["--keychain-profile", process.env.NAMI_NOTARY_PROFILE]
     : process.env.APPLE_API_KEY && process.env.APPLE_API_KEY_ID && process.env.APPLE_API_ISSUER
       ? ["--key", process.env.APPLE_API_KEY, "--key-id", process.env.APPLE_API_KEY_ID, "--issuer", process.env.APPLE_API_ISSUER]
       : null;
-  if (notarize && !notaryArgs) throw Error("Configure a notarytool Keychain profile or App Store Connect API key to notarize.");
+  if (notarize) appleAccess(notaryArgs);
   // package.json sets identity: null for unsigned dev packs, so the identity must be named explicitly here.
   const identity = process.env.NAMI_SIGNING_IDENTITY || findIdentity();
-  console.log(`Signing with: ${identity}`);
-  // The zip target also leaves the signed app in release/mac-arm64; it is zipped after afterSign, so it carries the staple.
-  await build({ config: signedConfig({ revision, identity, notarize, notaryArgs, extra }), targets: Platform.MAC.createTarget(["zip"], Arch.arm64), publish: "never" });
+  if (preflight) return;
+  for (const task of ["build:transcription", "build:export-browser", "build:icons", "build:native", "build"])
+    execFileSync("npm", ["run", task], { cwd: path.join(__dirname, ".."), stdio: "inherit" });
+  if (cleanRevision() !== revision) throw Error("The source commit changed during the Mac build.");
+  const config = signedConfig({ revision, identity, notarize, notaryArgs, extra });
+  const output = path.resolve(__dirname, "..", config.directories?.output || "release");
+  if (notarize) {
+    fs.mkdirSync(output, { recursive: true });
+    config.directories = { ...config.directories, output: fs.mkdtempSync(path.join(output, ".candidate-")) };
+  }
+  await build({ config, targets: Platform.MAC.createTarget(["zip"], Arch.arm64), publish: "never" });
+  if (notarize) {
+    if (cleanRevision() !== revision) throw Error("Source moved while signing.");
+    promote(config.directories.output, output, revision);
+  }
   console.log(notarize ? "Signed and notarized local app built. Nothing published." : "Signed local app built (not notarized). Nothing published.");
 }
-module.exports = { pack, notarizeBundle, signedConfig };
+module.exports = { pack, notarizeBundle, signedConfig, appleAccess, promote };
 if (require.main !== module) return;
-pack({ notarize: process.argv.includes("--notarize") }).catch((error) => {
+pack({ notarize: process.argv.includes("--notarize"), preflight: process.argv.includes("--preflight") }).catch((error) => {
   console.error("Signed packaging failed:", error.message);
   process.exitCode = 1;
 });
