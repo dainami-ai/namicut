@@ -1,6 +1,7 @@
 import "./release-text.test";
 import "./public-updates.test";
 import "./release-windows.test";
+import "./windows-update-qa.test";
 import "./windows-files.test";
 import "./release-dependencies.test";
 import "./platform-words.test";

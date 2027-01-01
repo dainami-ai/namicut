@@ -12,7 +12,8 @@ const path = require("node:path");
 const os = require("node:os");
 const { changelogEntry } = require("./changelog.cjs");
 const { cleanRevision, checkMacBuild, checkFeed, checkBundle, checkAsset } = require("./release-assets.cjs");
-const { windowsFiles } = require("./release-windows.cjs");
+const { windowsFiles, hashFiles } = require("./release-windows.cjs");
+const yaml = require("node:module").createRequire(require.resolve("electron-updater"))("js-yaml");
 
 const root = path.join(__dirname, "..");
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
@@ -39,7 +40,11 @@ const zip = `NamiCut-${version}-arm64-mac.zip`;
 const files = [zip, `${zip}.blockmap`, "latest-mac.yml"].map((name) => path.join(release, name));
 
 for (const file of files) if (!fs.existsSync(file)) fail(`missing ${path.relative(root, file)}. Run npm run pack:signed -- --notarize first.`);
-try { checkAsset(files[2], files[0], version); } catch (error) { fail(error.message); }
+let macHashes;
+try {
+  macHashes = hashFiles(files);
+  checkAsset(files[2], files[0], version);
+} catch (error) { fail(error.message); }
 
 const changelog = fs.existsSync(path.join(root, "CHANGELOG.md")) ? fs.readFileSync(path.join(root, "CHANGELOG.md"), "utf8") : "";
 const entry = changelogEntry(changelog, version);
@@ -92,11 +97,14 @@ if (run("gh", ["release", "view", tag, "--repo", repo]).status === 0) fail(`${ta
 const windowsDir = path.join(release, "windows-signed");
 let windows = null;
 if (!macOnly) try {
-  windows = windowsFiles({ gh: (list) => run("gh", list), repo, head, version, dir: windowsDir });
+  windows = windowsFiles({
+    gh: (list, options) => run("gh", list, options), repo, head, version, dir: windowsDir, publish: yes,
+    preview: { title, body, macHashes, visibility: target.visibility },
+  });
   process.once("exit", () => fs.rmSync(windows.dir, { recursive: true, force: true }));
   files.push(...windows.files);
 } catch (error) {
-  fail(`${error.message}. To release only the Mac app, add --mac-only.`);
+  fail(error.message);
 }
 console.log(`Repository: ${repo} (${target.visibility})`);
 console.log(target.visibility === "private"
@@ -106,17 +114,30 @@ console.log(`Release:    ${tag} (new, tag on ${head.slice(0, 7)})`);
 console.log(`Title:      NamiCut ${version} — ${title}`);
 console.log(`Files:      ${files.map((f) => path.basename(f)).join(", ")}`);
 console.log(`Windows:    ${windows ? `signed build ${windows.run}, tested from this commit` : "not included (--mac-only)"}`);
+if (windows) console.log(`Windows archive: ${windows.digest}`);
 console.log(`Notes:\n${body}`);
 if (!yes) {
   console.log("Dry run. Nothing uploaded. Add -- --yes to publish.");
   process.exit(0);
 }
-// In-app notes: the same entry, kept in latest-mac.yml and latest.yml (not part of any checksum).
-for (const file of files.filter((f) => f.endsWith(".yml"))) {
-  const feedFile = fs.readFileSync(file, "utf8");
-  if (!/^releaseNotes:/m.test(feedFile))
-    fs.writeFileSync(file, feedFile.trimEnd() + "\nreleaseNotes: |\n" + body.split("\n").map((l) => "  " + l).join("\n") + "\n");
-}
+// Attach the approved notes to scratch copies only. Keep the original feeds immutable.
+const feeds = fs.mkdtempSync(path.join(os.tmpdir(), "namicut-feeds-"));
+process.once("exit", () => fs.rmSync(feeds, { recursive: true, force: true }));
+try {
+  if (cleanRevision() !== head || api(`repos/${repo}/branches/main`).commit.sha !== head)
+    fail("main moved during release verification.");
+  const expected = macHashes.concat(windows?.hashes ?? []);
+  if (hashFiles(files).some((hash, i) => hash !== expected[i])) fail("release files changed during verification.");
+  for (const [i, file] of files.entries()) {
+    if (!file.endsWith(".yml")) continue;
+    const feedFile = fs.readFileSync(file, "utf8");
+    const content = /^releaseNotes:/m.test(feedFile) ? feedFile :
+      feedFile.trimEnd() + "\nreleaseNotes: |\n" + body.split("\n").map((l) => "  " + l).join("\n") + "\n";
+    if (yaml.load(content).releaseNotes?.trim() !== body) fail("in-app notes differ from the approved release.");
+    files[i] = path.join(feeds, path.basename(file));
+    fs.writeFileSync(files[i], content, { flag: "wx" });
+  }
+} catch (error) { fail(error.message); }
 const notes = ["--notes", body];
 const result = run("gh", ["release", "create", tag, ...files, "--repo", repo, "--title", `NamiCut ${version} — ${title}`, "--target", head, ...notes], { stdio: "inherit" });
 if (result.status !== 0) fail("gh could not upload the release.");
