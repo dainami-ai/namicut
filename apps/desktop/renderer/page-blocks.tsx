@@ -164,10 +164,14 @@ export function useSaved<T extends { version: number }, Op>(projectId: string, k
    * `ops` may be a function of the latest document. Edits with the same `group` within 1.5 s undo as one step (typing).
    */
   function edit(ops: Op[] | ((doc: T) => Op[]), group?: string) {
-    if (!local.current) return false;
+    return transform(before => kind.apply(before, typeof ops === "function" ? ops(before) : ops), group);
+  }
+  /** File pickers can finish after another edit. Apply to the latest document with the same undo and save rules. */
+  function transform(change: (current: T) => T, group?: string) {
+    if (!local.current || project.current !== projectId) return false;
     try {
       const before = local.current;
-      const after = kind.apply(before, typeof ops === "function" ? ops(before) : ops);
+      const after = change(before);
       const last = past.current.at(-1), now = Date.now();
       if (group && last?.group === group && now - last.at < 1500) { last.after = after; last.at = now; }
       else past.current = [...past.current.slice(-99), { before, after, group, at: now }];
@@ -214,7 +218,7 @@ export function useSaved<T extends { version: number }, Op>(projectId: string, k
     }
     setConflict(null);
   }
-  return { doc, status, error, setError, conflict, resolve, edit, replace, projectId, undo: () => history("undo"), redo: () => history("redo"), flush: save };
+  return { doc, status, error, setError, conflict, resolve, edit, transform, replace, projectId, undo: () => history("undo"), redo: () => history("redo"), flush: save };
 }
 
 const PAGE_KIND: DocKind<Page, PageOp> = {

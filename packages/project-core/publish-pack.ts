@@ -207,6 +207,17 @@ export function addCover(p: Pack, path: string): Pack {
   if (p.covers.length >= 3) throw new Error("A pack holds up to 3 covers. Remove one first.");
   return validatePack({ ...p, covers: [...p.covers, { id: pid(), path, picked: !p.covers.some((c) => c.picked) }] });
 }
+/** A replacement keeps its position and selection, but the new file gets its own identity. */
+export function replaceCover(p: Pack, id: string, path: string): Pack {
+  const index = p.covers.findIndex(c => c.id === id);
+  if (index < 0) throw new Error("That cover has changed. Choose a cover again.");
+  const covers = p.covers.slice();
+  const replacement = { id: pid(), path, picked: covers[index].picked };
+  covers[index] = replacement;
+  // Account-specific picks follow the slot, including rows currently switched off.
+  const apps = p.apps.map(row => row.coverId === id ? { ...row, coverId: replacement.id } : row);
+  return validatePack({ ...p, covers, apps });
+}
 /** Applies edits in order, all or nothing. Block edits work like the Page's. */
 export function applyPackOps(p: Pack, ops: PackOp[], author: Author, exportIds?: string[]): Pack {
   if (!Array.isArray(ops) || !ops.length || ops.length > 200) throw new Error("Send 1 to 200 pack edits");

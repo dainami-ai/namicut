@@ -21,7 +21,7 @@
 /* Narrow windows: the pack goes under the video, and the video is a small picture beside Video and Cover (its size: Stage), so Posts shows without scrolling. */
 @container (max-width: 780px) {
   .post-grid { grid-template-columns: minmax(0, 670px); width: auto; }
-  .post-left { position: static; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: start; margin-bottom: 24px; }
+  .post-left { --post-compact: 1; position: static; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: start; margin-bottom: 24px; }
   .post-left > .post-stage { grid-row: 1 / span 2; }
   .post-left > .post-sec { grid-column: 2; margin-top: 0; }
   /* The small picture keeps only its play button. */
@@ -116,7 +116,18 @@ textarea.post-field { height: auto; padding: 8px 12px; line-height: 1.5; resize:
 .post-thumb > video { display: block; width: 100%; height: 100%; object-fit: cover; }
 .post-export-select .post-muted { color: var(--gray-21); }
 
-/* Up to 3 covers on one row, never wider than the 360 px column (tile sizes: coverTile). */
+@container (width > 780px) {
+  .post-left.portrait:not(.fits) { position: static; }
+  /* Portrait uses the same 360 px column. The heading and three 84 × 149 covers line up with the player. */
+  .post-left.portrait { display: grid; grid-template-columns: 264px 84px; grid-template-rows: 30px auto auto; column-gap: 12px; align-items: start; }
+  .post-left.portrait .post-stage { grid-area: 2 / 1; }
+  .post-left.portrait .post-video-sec { display: contents; }
+  .post-left.portrait .post-video-sec h3 { grid-area: 1 / 1; }
+  .post-left.portrait .post-export-row { grid-area: 3 / 1 / 4 / -1; margin-top: 14px; flex-wrap: wrap; }
+  .post-left.portrait .post-cover-sec { grid-area: 1 / 2 / 3 / 3; margin-top: 0; }
+  .post-left.portrait .post-covers { flex-direction: column; gap: 11px; }
+}
+
 .post-covers { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 12px; }
 .post-cover { position: relative; flex: none; border-radius: 8px; background: var(--post-surface); }
 .post-cover-pick { width: 100%; height: 100%; padding: 0; border: 0; border-radius: 8px; background: transparent; overflow: hidden; display: block; }
