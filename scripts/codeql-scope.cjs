@@ -1,6 +1,6 @@
 // Only ordinary files outside the native build can use the shorter PR matrix.
-const { execFileSync } = require("node:child_process");
-const { check } = require("./release-metadata.cjs");
+const { execFileSync, spawnSync } = require("node:child_process");
+const metadata = require.resolve("./release-metadata.cjs");
 const linux = ["actions", "c-cpp", "csharp", "javascript-typescript", "python"];
 const safe = /^(?:(?:apps\/desktop|packages)\/[\w./-]+\.(?:ts|tsx|css)|tests\/[\w./-]+\.test\.ts|scripts\/test-windows-update\.cjs|README\.md|docs\/[\w-]+\.md)$/;
 
@@ -19,7 +19,8 @@ function languages(event, base, head) {
       // Both parents must match the event and the proposed merge must match the scanned head.
       if (git("rev-parse", "HEAD^1", "HEAD^2") === base + "\n" + head + "\n" &&
           git("rev-parse", "HEAD^{tree}") === git("rev-parse", head + "^{tree}") &&
-          (unrelated(git("diff", "--raw", "--no-renames", "-z", base, "HEAD", "--")) || check(base))) {
+          (unrelated(git("diff", "--raw", "--no-renames", "-z", base, "HEAD", "--")) ||
+           spawnSync(process.execPath, [metadata, base]).status === 0)) {
         return linux;
       }
     } catch {
