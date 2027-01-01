@@ -184,3 +184,16 @@ test("unsigned packaging exception requires only a synchronized stable bump and 
     { "CHANGELOG.md": before["CHANGELOG.md"] },
   ]) assert.equal(metadataOnly(before, { ...next, ...extra }), false);
 });
+
+test("a planned feature release checks version and notes without bypassing packaging", () => {
+  const { plannedRelease } = load("./scripts/release-metadata.cjs");
+  const lock = load("./package-lock.json");
+  const notes = readFileSync("CHANGELOG.md", "utf8");
+  const version = pkg.version;
+  const lf = notes.replaceAll("\r\n", "\n");
+  assert.ok(plannedRelease(version, pkg, lock, lf));
+  assert.equal(plannedRelease(version, pkg, lock, lf.replaceAll("\n", "\r\n")), plannedRelease(version, pkg, lock, lf));
+  assert.throws(() => plannedRelease(version, pkg, { ...lock, version: "0.0.0" }, notes));
+  assert.throws(() => plannedRelease(version, pkg, lock, notes + "\n" + notes));
+  assert.throws(() => plannedRelease(version, pkg, lock, notes.replace("/tag/v" + version, "/tag/wrong")));
+});

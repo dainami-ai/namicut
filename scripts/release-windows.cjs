@@ -134,4 +134,19 @@ function windowsFiles({ gh, repo, head, version, dir, publish = false, preview }
   }
 }
 
+// Read-only resume check. Do not download, dispatch, or select an older attempt.
+if (require.main === module) {
+  try {
+    const head = require("./release-assets.cjs").cleanRevision();
+    const gh = args => require("node:child_process").spawnSync("gh", args, { encoding: "utf8" });
+    const repo = "dainami-ai/namicut";
+    const live = gh(["api", "repos/" + repo + "/git/ref/heads/main", "--jq", ".object.sha"]);
+    if (live.status !== 0 || live.stdout.trim() !== head) throw Error("Expected current main");
+    const artifact = findArtifact(gh, repo, head);
+    console.log("Windows QA verified for", head, "run", artifact.run, "expires", artifact.expires);
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}
 module.exports = { windowsFiles, checkWindowsFiles, hasSignature, hashFiles };

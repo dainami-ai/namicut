@@ -68,4 +68,20 @@ async function verifyInstalled({ call, version, previous, real, changed, readPre
   }
 }
 
-module.exports = { pair, metadata, refuseChanged, verifyInstalled };
+// The installation path is unique to this test. Never stop other copies of the editor.
+function installedProcess(powershell, delay = require("node:timers/promises").setTimeout) {
+  const select = 'Get-Process -ErrorAction Stop | Where-Object { $_.Path -eq $env:TARGET_EXE }';
+  const running = () => {
+    const count = powershell(`@(${select}).Count`);
+    assert.match(count, /^\d+$/, "Could not check the installed app");
+    return count !== "0";
+  };
+  async function stop() {
+    powershell(`${select} | Stop-Process -Force -ErrorAction Stop`);
+    for (let i = 0; i < 50 && running(); i++) await delay(200);
+    assert.equal(running(), false, "The installed app did not stop");
+  }
+  return { running, stop };
+}
+
+module.exports = { installedProcess, pair, metadata, refuseChanged, verifyInstalled };
