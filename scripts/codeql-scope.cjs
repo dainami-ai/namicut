@@ -2,7 +2,7 @@
 const { execFileSync, spawnSync } = require("node:child_process");
 const metadata = require.resolve("./release-metadata.cjs");
 const linux = ["actions", "c-cpp", "csharp", "javascript-typescript", "python"];
-const safe = /^(?:(?:apps\/desktop|packages)\/[\w./-]+\.(?:ts|tsx|css)|tests\/[\w./-]+\.test\.ts|scripts\/test-windows-update\.cjs|README\.md|docs\/[\w-]+\.md)$/;
+const safe = /^(?:(?:apps\/desktop|packages)\/[\w./-]+\.(?:ts|tsx|css)|tests\/[\w./-]+\.test\.ts|scripts\/test-(?:desktop|windows-update)\.cjs|README\.md|docs\/[\w-]+\.md)$/;
 
 function unrelated(raw) {
   const fields = raw.split("\0");

@@ -12,12 +12,13 @@ test("the shorter CodeQL matrix only covers ordinary, known non-native files", (
   const row = (name: string, mode = "100644") => ":100644 " + mode + " abc def M\0" + name + "\0";
   const ui = row("apps/desktop/renderer/settings.tsx");
   for (const file of ["README.md", "docs/updates.md", "packages/project-core/posting.ts",
-    "apps/desktop/renderer/app.css", "tests/portable.test.ts", "scripts/test-windows-update.cjs"]) {
+    "apps/desktop/renderer/app.css", "tests/portable.test.ts", "scripts/test-windows-update.cjs", "scripts/test-desktop.cjs"]) {
     assert.ok(unrelated(ui + row(file)), file);
   }
   for (const file of ["native/capture-macos/Capture.swift", "native/clone-macos/Clone.swift", "tests/capture-start.swift",
     "Package.swift", "Package.resolved", ".github/workflows/security.yml", "scripts/build-native.mjs",
-    "scripts/codeql-scope.cjs", "package-lock.json", "package.json", "apps/desktop/a.ts\nb.ts", "unknown"]) {
+    "scripts/test-native.cjs", "scripts/test-desktop.cjs.bak", "scripts/codeql-scope.cjs",
+    "package-lock.json", "package.json", "apps/desktop/a.ts\nb.ts", "unknown"]) {
     assert.equal(unrelated(ui + row(file)), false, file);
   }
   for (const raw of ["", ui.slice(0, -1), row("README.md", "120000"), row("README.md", "100755"),
