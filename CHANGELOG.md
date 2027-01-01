@@ -4,6 +4,16 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.17.0 — 2027-01-01 — Easier posting and better covers for vertical videos
+
+1. Connect your Blotato accounts from the Post tab and choose a title, cover and publishing options for each account.
+2. Keep vertical videos and their cover choices side by side when there is room, and keep your account selections when replacing a cover.
+3. Retry failed posts without resending successful ones, and check the scheduled post before changing it.
+4. Control optional usage analytics in Settings → General → Privacy independently of update checks.
+5. Read update notes with punctuation and special characters displayed correctly.
+
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.17.0)
+
 ## 0.16.1 — 2026-12-29 — A first edit with your agent and easier updates
 
 1. Try your first edit with a connected agent using the included sample images and a prompt you can copy.
