@@ -1,7 +1,7 @@
 // Disposable hosted Windows runner only: install the signed app, offer it a changed file, then a real update.
 const assert = require("node:assert/strict");
 const { spawn, execFileSync } = require("node:child_process");
-const { createHash } = require("node:crypto");
+const { pair, metadata, refuseChanged, verifyInstalled } = require("./windows-update-qa.cjs");
 const fs = require("node:fs");
 const http = require("node:http");
 const os = require("node:os");
@@ -10,36 +10,42 @@ const { setTimeout: delay } = require("node:timers/promises");
 if (process.env.GITHUB_ACTIONS !== "true" || process.platform !== "win32") throw Error("Requires a hosted Windows test job");
 
 const [installers, next] = process.argv.slice(2).map(p => path.resolve(p));
-const setup = folder => {
-  const files = fs.readdirSync(folder).filter(f => f.endsWith("-setup.exe"));
-  assert.equal(files.length, 1);
-  return path.join(folder, files[0]);
-};
 // Windows lists a running program by its full path, and the temp folder can be a short RUNNER~1 name.
 const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "NamiCut update ")));
 const target = path.join(root, "Installed app"), exe = path.join(target, "NamiCut.exe");
 const profile = path.join(root, "Profile"), workspace = path.join(root, "Workspace");
 fs.mkdirSync(profile);
 fs.mkdirSync(workspace);
-const powershell = command => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command],
-  { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, PSModulePath: "", TARGET_EXE: exe } }).trim();
+const powershell = (command, file = exe) => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command],
+  { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, PSModulePath: "", TARGET_EXE: file } }).trim();
 const running = () => powershell("@(Get-Process NamiCut -ErrorAction SilentlyContinue | Where-Object Path -eq $env:TARGET_EXE).Count") !== "0";
 const stop = async () => {
   powershell("Get-Process NamiCut -ErrorAction SilentlyContinue | Where-Object Path -eq $env:TARGET_EXE | Stop-Process -Force");
   for (let i = 0; i < 50 && running(); i++) await delay(200);
 };
 
-const real = fs.readFileSync(setup(next));
+const { previous, candidate } = pair(installers, next, process.env, file => {
+  powershell(`$s = Get-AuthenticodeSignature -LiteralPath $env:TARGET_EXE -ErrorAction Stop
+    if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -cne $env:SIGNER -or !$s.TimeStamperCertificate) {
+      throw 'Invalid installer signature'
+    }`, file);
+});
+const real = fs.readFileSync(candidate.file);
 const changed = Buffer.concat([real, Buffer.from("changed")]);
-let offered = changed;
+let offered = { version: candidate.version, bytes: changed };
+let checks = 0;
 const server = http.createServer((request, response) => {
+  response.setHeader("cache-control", "no-store");
+  response.setHeader("X-Content-Type-Options", "nosniff");
   if (request.url.startsWith("/latest.yml")) {
-    const sha512 = createHash("sha512").update(offered).digest("base64");
-    return response.end(`version: 99.0.0\nfiles:\n  - url: setup.exe\n    sha512: ${sha512}\n    size: ${offered.length}\npath: setup.exe\nsha512: ${sha512}\nreleaseDate: '2026-01-01T00:00:00.000Z'\n`);
+    response.setHeader("Content-Type", "text/plain; charset=utf-8");
+    checks++;
+    return response.end(metadata(offered));
   }
   if (request.url.startsWith("/setup.exe") && !request.url.includes("blockmap")) {
-    response.setHeader("content-length", offered.length);
-    return response.end(offered);
+    response.setHeader("Content-Type", "application/octet-stream");
+    response.setHeader("content-length", offered.bytes.length);
+    return response.end(offered.bytes);
   }
   response.statusCode = 404;
   response.end();
@@ -83,7 +89,7 @@ async function open(feed) {
 }
 
 async function run() {
-  execFileSync(setup(installers), ["/S", "/D=" + target], { windowsVerbatimArguments: true });
+  execFileSync(previous.file, ["/S", "/D=" + target], { windowsVerbatimArguments: true });
   assert.ok(fs.existsSync(exe), "Not installed");
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const feed = "http://127.0.0.1:" + server.address().port + "/";
@@ -96,39 +102,43 @@ async function run() {
   const { project, projectDirectory } = await app.call("create", { name: "Kept project" });
   const imported = await app.call("import", { revision: project.revision, files: [clip], mode: "copy" });
   const media = path.join(projectDirectory, imported.project.assets.find(a => a.kind === "video").path);
+  const canvas = { width: 640, height: 360 };
+  await app.call("edit", { revision: imported.project.revision, command: { type: "canvas", value: canvas } });
   const before = (await app.call("updateState")).version;
-  assert.notEqual(before, "99.0.0");
+  assert.equal(before, previous.version);
+  await refuseChanged(app.call, candidate.version);
+  console.log("Refused a changed file");
+
+  offered = { version: candidate.version, bytes: real };
   let view = await app.call("updateCheck");
   assert.equal(view.phase, "available", JSON.stringify(view));
-  view = await app.call("updateDownload");
-  assert.equal(view.phase, "error", "A changed file was accepted: " + JSON.stringify(view));
-  assert.match(view.message, /signature could not be verified/);
-  console.log("Refused a changed file:", view.message);
-
-  offered = real;
-  view = await app.call("updateCheck");
-  assert.equal(view.phase, "available", JSON.stringify(view));
+  assert.equal(view.next?.version, candidate.version);
   view = await app.call("updateDownload");
   assert.equal(view.phase, "ready", JSON.stringify(view));
   app.call("updateInstall").catch(() => {});
   const version = () => { try { return powershell("(Get-Item -LiteralPath $env:TARGET_EXE -ErrorAction Stop).VersionInfo.ProductVersion"); } catch { return ""; } };
   let updated = false;
-  for (let i = 0; i < 90 && !updated; i++, await delay(1000)) updated = version().startsWith("99.0.0") && running();
+  for (let i = 0; i < 90 && !updated; i++, await delay(1000)) updated = version().split(".").slice(0, 3).join(".") === candidate.version && running();
   app.socket.close();
   if (!updated) console.error(powershell("Get-Process NamiCut -ErrorAction SilentlyContinue | Format-List Id,Path,StartTime | Out-String"));
   assert.ok(updated, "Did not update and reopen. Version " + version() + ", running " + running());
-  console.log("Updated", before, "to 99.0.0 and reopened");
+  console.log("Updated", before, "to", candidate.version, "and reopened");
   await stop();
 
   app = await open(feed);
-  view = await app.call("updateCheck");
-  assert.equal(view.version, "99.0.0");
-  assert.equal(view.phase, "latest", JSON.stringify(view));
+  await verifyInstalled({
+    call: app.call, version: candidate.version, previous: previous.version, real, changed,
+    readPrevious: () => fs.readFileSync(previous.file), offer: data => { offered = data; }, count: () => checks,
+  });
+  const reopened = (await app.call("open", { id: project.id })).project;
+  assert.equal(reopened.id, project.id);
+  assert.equal(reopened.canvas.width, canvas.width);
+  assert.equal(reopened.canvas.height, canvas.height);
   app.socket.close();
   const saved = JSON.parse(fs.readFileSync(path.join(projectDirectory, "project.nami.json"), "utf8"));
   assert.equal(saved.id, project.id);
   assert.deepEqual(fs.readFileSync(media), fs.readFileSync(clip));
-  console.log("The project and its clip are still there and the app says it is up to date");
+  console.log("Preserved edits and media. Refused downgrade and verified current version");
 }
 run().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {
   await stop();

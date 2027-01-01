@@ -2,6 +2,8 @@
 // Publishes nothing. scripts/release.cjs uploads the returned files together with the Mac ones.
 const { checkAsset } = require("./release-assets.cjs");
 const fs = require("node:fs");
+const { createHash } = require("node:crypto");
+const AdmZip = require("adm-zip");
 const path = require("node:path");
 
 const WORKFLOW = "private-desktop.yml";
@@ -18,47 +20,118 @@ function hasSignature(bytes) {
   }
 }
 
-function checkWindowsFiles(dir, version) {
+function names(version) {
   const setup = `NamiCut-${version}-windows-x64-setup.exe`;
-  const files = [setup, `${setup}.blockmap`, "latest.yml"].map(name => path.join(dir, name));
+  return [setup, `${setup}.blockmap`, "latest.yml"];
+}
+
+function checkWindowsFiles(dir, version) {
+  const files = names(version).map(name => path.join(dir, name));
   for (const file of files) if (!fs.existsSync(file)) throw Error(`the Windows build has no ${path.basename(file)}`);
   const bytes = checkAsset(files[2], files[0], version);
-  if (!hasSignature(bytes)) throw Error(`${setup} is not signed`);
+  if (!hasSignature(bytes)) throw Error(`${path.basename(files[0])} is not signed`);
   return files;
 }
 
-/** gh(args) returns { status, stdout, stderr }. */
-function windowsFiles({ gh, repo, head, version, dir }) {
+function findArtifact(gh, repo, head) {
   const listed = gh(["api", `repos/${repo}/actions/workflows/${WORKFLOW}/runs?branch=main&event=workflow_dispatch&head_sha=${head}`]);
   if (listed.status !== 0) throw Error("GitHub could not list the Windows builds");
-  const runs = JSON.parse(listed.stdout).workflow_runs.filter(run =>
-    run.path === `.github/workflows/${WORKFLOW}` && run.event === "workflow_dispatch" &&
-    run.head_branch === "main" && run.head_sha === head && run.head_repository?.id === 1488683800 &&
-    run.actor?.id === 167511299 && run.triggering_actor?.id === 167511299 && run.run_attempt === 1);
-  const passed = runs.find(run => run.status === "completed" && run.conclusion === "success");
-  if (!passed) {
-    if (runs.some(run => run.status !== "completed")) throw Error("the Windows build for this commit is still running");
-    throw Error(`${runs.length ? "the Windows build for this commit failed" : "there is no Windows build for this commit"}. ` +
-      `Run: gh workflow run ${WORKFLOW} --repo ${repo} --ref main`);
-  }
+  // Select the newest dispatch before checking eligibility. A rerun, failed or
+  // otherwise untrusted replacement must never expose an older success.
+  const { workflow_runs: runs, total_count: runCount } = JSON.parse(listed.stdout);
+  if (runCount !== runs.length || !runs.every(run => Number.isSafeInteger(run.id)))
+    throw Error("Incomplete Windows build listing");
+  const passed = runs.sort((a, b) => b.id - a.id)[0];
+  if (!passed || passed.path !== `.github/workflows/${WORKFLOW}` || passed.event !== "workflow_dispatch" ||
+      passed.head_branch !== "main" || passed.head_sha !== head || passed.head_repository?.id !== 1488683800 ||
+      passed.actor?.id !== 167511299 || passed.triggering_actor?.id !== 167511299 || passed.run_attempt !== 1)
+    throw Error(`there is no Windows build for this commit eligible for release. Run: gh workflow run ${WORKFLOW} --repo ${repo} --ref main`);
+  if (passed.status !== "completed") throw Error("the Windows build for this commit is still running");
+  if (passed.conclusion !== "success") throw Error("the Windows build for this commit failed");
   const run = String(passed.id);
   // A workflow whose guarded jobs were all skipped can still report success.
   const result = gh(["api", `repos/${repo}/actions/runs/${run}/attempts/1/jobs`]);
   const jobs = result.status === 0 ? JSON.parse(result.stdout).jobs : [];
-  if (!["package", "mac", "install", "return"].every(name =>
-    jobs.some(job => job.name === name && job.conclusion === "success")))
+  if (jobs.length !== 4 || !["package", "mac", "install", "return"].every(name =>
+    jobs.some(job => job.name === name && job.conclusion === "success" && job.head_sha === head && job.run_id === passed.id)))
     throw Error("Missing or unsuccessful Windows signing, installation or project exchange job");
-  // Only the CI copy has been verified by the signing and installation jobs.
-  fs.mkdirSync(dir, { recursive: true });
-  const fresh = fs.mkdtempSync(path.join(dir, `${run}-`));
+  const signing = jobs.find(job => job.name === "package").steps;
+  if (!signing?.some(step => step.name === "Check every program is signed by us" && step.conclusion === "success"))
+    throw Error("Missing Windows signer verification");
+  const response = gh(["api", `repos/${repo}/actions/runs/${run}/artifacts`]);
+  if (response.status !== 0) throw Error("Cannot check the Windows artifact");
+  const { artifacts, total_count } = JSON.parse(response.stdout);
+  const matches = artifacts.filter(item => item.name === "private-windows-x64");
+  const artifact = matches[0];
+  if (total_count !== artifacts.length || matches.length !== 1 ||
+      !Number.isSafeInteger(artifact.id) || artifact.workflow_run?.id !== passed.id ||
+      artifact.workflow_run.head_sha !== head || artifact.workflow_run.repository_id !== 1488683800 ||
+      artifact.expired !== false || !(Date.parse(artifact.expires_at) > Date.now()) ||
+      !/^sha256:[a-f0-9]{64}$/.test(artifact.digest))
+    throw Error("Missing, expired or unverified Windows artifact. Preview a fresh signed build");
+  return { run, id: artifact.id, digest: artifact.digest, expires: artifact.expires_at };
+}
+
+const digest = bytes => "sha256:" + createHash("sha256").update(bytes).digest("hex");
+
+function hashFiles(files) {
+  return files.map(file => {
+    if (!fs.lstatSync(file).isFile()) throw Error("Expected a regular release file");
+    return digest(fs.readFileSync(file));
+  });
+}
+
+// Keep only the original ZIP between invocations. The local receipt never establishes trust.
+// Re-read GitHub's digest and check the exact bytes before parsing on both paths.
+function windowsFiles({ gh, repo, head, version, dir, publish = false, preview }) {
+  if (!/^\d+\.\d+\.\d+$/.test(version) || !preview) throw Error("Missing release preview details");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!fs.lstatSync(dir).isDirectory()) throw Error("Unsafe Windows staging directory");
+  const archive = path.join(dir, `preview-${version}.zip`);
+  const receipt = path.join(dir, `preview-${version}.json`);
+  const fresh = fs.mkdtempSync(path.join(dir, "verified-"));
   try {
-    const got = gh(["run", "download", run, "--repo", repo, "--name", "private-windows-x64", "--dir", fresh]);
-    if (got.status !== 0) throw Error("the Windows build could not be downloaded. GitHub keeps it for one day; run the build again");
-    return { run, files: checkWindowsFiles(fresh, version), dir: fresh };
+    const approved = publish && fs.lstatSync(receipt, { throwIfNoEntry: false })?.isFile()
+      ? fs.readFileSync(receipt, "utf8") : null;
+    fs.rmSync(receipt, { force: true });
+    if (publish && !approved) throw Error("Run the release preview first");
+    if (!publish) fs.rmSync(archive, { force: true });
+    const artifact = findArtifact(gh, repo, head);
+    if (!publish) {
+      const fd = fs.openSync(archive, "wx", 0o600);
+      try {
+        const download = gh(["api", `repos/${repo}/actions/artifacts/${artifact.id}/zip`], { stdio: ["ignore", fd, "pipe"] });
+        if (download.status !== 0) throw Error("Cannot download the signed Windows artifact");
+      } finally { fs.closeSync(fd); }
+    }
+    if (!fs.lstatSync(archive).isFile()) throw Error("Unsafe Windows archive");
+    const bytes = fs.readFileSync(archive);
+    if (digest(bytes) !== artifact.digest) throw Error("Windows archive differs from the GitHub digest");
+    const entries = new AdmZip(bytes).getEntries();
+    const expected = names(version);
+    if (entries.length !== expected.length) throw Error("Unexpected Windows archive contents");
+    for (const name of expected) {
+      const entry = entries.find(item => item.entryName === name);
+      const type = (entry?.attr >>> 16) & 0o170000;
+      if (!entry || entry.isDirectory || (type && type !== 0o100000)) throw Error("Unsafe Windows archive entry");
+      // Never use an archive-provided path or restore a link.
+      fs.writeFileSync(path.join(fresh, name), entry.getData(), { flag: "wx", mode: 0o600 });
+    }
+    const files = checkWindowsFiles(fresh, version);
+    const hashes = hashFiles(files);
+    const record = JSON.stringify({ repo, head, version, artifact, hashes, preview });
+    if (publish) {
+      if (record !== approved) throw Error("Release changed since preview. Preview again");
+      fs.unlinkSync(archive);
+    } else {
+      fs.writeFileSync(receipt, record, { flag: "wx", mode: 0o600 });
+    }
+    return { run: artifact.run, files, dir: fresh, hashes, digest: artifact.digest };
   } catch (error) {
     fs.rmSync(fresh, { recursive: true, force: true });
+    fs.rmSync(archive, { force: true });
     throw error;
   }
 }
 
-module.exports = { windowsFiles, checkWindowsFiles, hasSignature };
+module.exports = { windowsFiles, checkWindowsFiles, hasSignature, hashFiles };
