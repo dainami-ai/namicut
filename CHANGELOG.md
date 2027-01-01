@@ -4,6 +4,17 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.18.0 — 2027-01-01 — Updates that show themselves
+
+1. New versions download in the background, and one click on Restart to update installs them.
+2. See the download progress on Home, and what changed after each update.
+3. Close NamiCut while an update is ready and it installs by itself.
+4. Automatic updates stay off if you turned them off in Settings.
+
+Known limits — Versions 0.17.0 and earlier do not show this update by themselves. Open Settings → About and check for updates once to get it.
+
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.18.0)
+
 ## 0.17.0 — 2027-01-01 — Easier posting and better covers for vertical videos
 
 1. Connect your Blotato accounts from the Post tab and choose a title, cover and publishing options for each account.

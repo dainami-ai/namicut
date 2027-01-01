@@ -1,4 +1,5 @@
 // Disposable hosted Windows runner only: install the signed app, offer it a changed file, then a real update.
+// With --close the app downloads the update by itself and installs it when its window is closed.
 const assert = require("node:assert/strict");
 const { spawn, execFileSync } = require("node:child_process");
 const { pair, metadata, refuseChanged, verifyInstalled } = require("./windows-update-qa.cjs");
@@ -9,13 +10,16 @@ const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 if (process.env.GITHUB_ACTIONS !== "true" || process.platform !== "win32") throw Error("Requires a hosted Windows test job");
 
-const [installers, next] = process.argv.slice(2).map(p => path.resolve(p));
+const closing = process.argv.includes("--close");
+const [installers, next] = process.argv.slice(2).filter(a => a !== "--close").map(p => path.resolve(p));
 // Windows lists a running program by its full path, and the temp folder can be a short RUNNER~1 name.
 const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "NamiCut update ")));
 const target = path.join(root, "Installed app"), exe = path.join(target, "NamiCut.exe");
 const profile = path.join(root, "Profile"), workspace = path.join(root, "Workspace");
 fs.mkdirSync(profile);
 fs.mkdirSync(workspace);
+// The app's own background download would race the steps below, so only the --close run leaves it on.
+fs.writeFileSync(path.join(profile, "updates.json"), JSON.stringify({ auto: closing, lastChecked: null }));
 const powershell = (command, file = exe) => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command],
   { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, PSModulePath: "", TARGET_EXE: file } }).trim();
 const running = () => powershell("@(Get-Process NamiCut -ErrorAction SilentlyContinue | Where-Object Path -eq $env:TARGET_EXE).Count") !== "0";
@@ -32,7 +36,7 @@ const { previous, candidate } = pair(installers, next, process.env, file => {
 });
 const real = fs.readFileSync(candidate.file);
 const changed = Buffer.concat([real, Buffer.from("changed")]);
-let offered = { version: candidate.version, bytes: changed };
+let offered = { version: candidate.version, bytes: closing ? real : changed };
 let checks = 0;
 const server = http.createServer((request, response) => {
   response.setHeader("cache-control", "no-store");
@@ -83,7 +87,7 @@ async function open(feed) {
       socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
     });
     await evaluate(`new Promise(resolve => {const ready=()=>window.nami && document.querySelector("#root button") ? resolve(true) : setTimeout(ready,100);ready()})`);
-    return { socket, call: (name, args = {}) => evaluate("window.nami.call(" + JSON.stringify(name) + "," + JSON.stringify(args) + ")") };
+    return { socket, close: () => void evaluate("window.close()").catch(() => {}), call: (name, args = {}) => evaluate("window.nami.call(" + JSON.stringify(name) + "," + JSON.stringify(args) + ")") };
   }
   throw Error("No editor window");
 }
@@ -106,27 +110,50 @@ async function run() {
   await app.call("edit", { revision: imported.project.revision, command: { type: "canvas", value: canvas } });
   const before = (await app.call("updateState")).version;
   assert.equal(before, previous.version);
-  await refuseChanged(app.call, candidate.version);
-  console.log("Refused a changed file");
-
-  offered = { version: candidate.version, bytes: real };
-  let view = await app.call("updateCheck");
-  assert.equal(view.phase, "available", JSON.stringify(view));
-  assert.equal(view.next?.version, candidate.version);
-  view = await app.call("updateDownload");
-  assert.equal(view.phase, "ready", JSON.stringify(view));
-  app.call("updateInstall").catch(() => {});
+  let view;
+  if (closing) {
+    for (let i = 0; i < 180; i++, await delay(1000)) {
+      view = await app.call("updateState");
+      if (view.phase === "ready" || view.phase === "error") break;
+    }
+    assert.equal(view.phase, "ready", JSON.stringify(view));
+    assert.equal(view.next?.version, candidate.version);
+    console.log("Downloaded by itself");
+    // The window's own close button. A runner without a visible window closes it from the page.
+    let pressed = "";
+    try { pressed = powershell("(Get-Process NamiCut -ErrorAction Stop | Where-Object { $_.Path -eq $env:TARGET_EXE -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1).CloseMainWindow()"); } catch {}
+    console.log("Closing by", pressed === "True" ? "window button" : "page");
+    if (pressed !== "True") app.close();
+  } else {
+    await refuseChanged(app.call, candidate.version);
+    console.log("Refused a changed file");
+    offered = { version: candidate.version, bytes: real };
+    view = await app.call("updateCheck");
+    assert.equal(view.phase, "available", JSON.stringify(view));
+    assert.equal(view.next?.version, candidate.version);
+    view = await app.call("updateDownload");
+    assert.equal(view.phase, "ready", JSON.stringify(view));
+    app.call("updateInstall").catch(() => {});
+  }
   const version = () => { try { return powershell("(Get-Item -LiteralPath $env:TARGET_EXE -ErrorAction Stop).VersionInfo.ProductVersion"); } catch { return ""; } };
+  // electron-updater starts the installer with --updated. The app must stay closed after --close, so wait for setup instead.
+  const installing = () => powershell("@(Get-CimInstance Win32_Process | Where-Object { $_.Name -ne 'powershell.exe' -and $_.CommandLine -like '*--updated*' }).Count") !== "0";
   let updated = false;
-  for (let i = 0; i < 90 && !updated; i++, await delay(1000)) updated = version().split(".").slice(0, 3).join(".") === candidate.version && running();
+  for (let i = 0; i < 90 && !updated; i++, await delay(1000))
+    updated = version().split(".").slice(0, 3).join(".") === candidate.version && (closing ? !installing() : running());
   app.socket.close();
   if (!updated) console.error(powershell("Get-Process NamiCut -ErrorAction SilentlyContinue | Format-List Id,Path,StartTime | Out-String"));
-  assert.ok(updated, "Did not update and reopen. Version " + version() + ", running " + running());
-  console.log("Updated", before, "to", candidate.version, "and reopened");
+  assert.ok(updated, "Did not update" + (closing ? "" : " and reopen") + ". Version " + version() + ", running " + running());
+  if (closing) {
+    await delay(5000);
+    assert.equal(running(), false, "Reopened without being asked");
+  }
+  console.log("Updated", before, "to", candidate.version, closing ? "on close and stayed closed" : "and reopened");
   await stop();
 
   app = await open(feed);
-  await verifyInstalled({
+  if (closing) assert.equal((await app.call("updateState")).version, candidate.version);
+  else await verifyInstalled({
     call: app.call, version: candidate.version, previous: previous.version, real, changed,
     readPrevious: () => fs.readFileSync(previous.file), offer: data => { offered = data; }, count: () => checks,
   });
@@ -138,7 +165,7 @@ async function run() {
   const saved = JSON.parse(fs.readFileSync(path.join(projectDirectory, "project.nami.json"), "utf8"));
   assert.equal(saved.id, project.id);
   assert.deepEqual(fs.readFileSync(media), fs.readFileSync(clip));
-  console.log("Preserved edits and media. Refused downgrade and verified current version");
+  console.log("Preserved edits and media" + (closing ? "" : ". Refused downgrade and verified current version"));
 }
 run().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {
   await stop();

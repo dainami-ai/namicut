@@ -129,10 +129,12 @@ jobs:
           "sha256=$hash" >> $env:GITHUB_OUTPUT
           "Signed installer $($file[0].Name) · SHA256 $hash" >> $env:GITHUB_STEP_SUMMARY
       # Public repository artifacts are downloadable. Never upload the artificial 99.0.0 installer.
-      - name: Refuse a changed file, then update the installed app and reopen it
+      - name: Refuse a changed file, then update the installed app by button and by closing it
         run: |
           Remove-Item Env:ACTIONS_ID_TOKEN_REQUEST_TOKEN,Env:ACTIONS_ID_TOKEN_REQUEST_URL -ErrorAction SilentlyContinue
           node scripts/test-windows-update.cjs product/release/windows product/release/windows-next
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/test-windows-update.cjs product/release/windows product/release/windows-next --close
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: private-windows-x64
