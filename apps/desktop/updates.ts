@@ -1,4 +1,5 @@
-// In-app updates: check, download with progress, restart to install. Never installs or restarts on its own.
+// In-app updates: check and download in the background, then install on "Restart to update" or when the app closes.
+// Never restarts on its own.
 // Public packages use GitHub anonymously. Only an explicitly private feed may consult the GitHub CLI.
 import { parseHTML } from "linkedom";
 import { moveFile } from "../../packages/project-core/files";
@@ -19,7 +20,12 @@ export type UpdateView = {
   message?: string;
   /** Why "Restart to update" is off right now (recording or exporting), else empty. */
   blocked: string;
+  /** The ready card was closed for this update. */
+  later: boolean;
+  /** What changed in this version, until its card is closed. star: also ask for a GitHub star. */
+  news?: { items: string[]; star: boolean };
 };
+export type NoticeAction = "later" | "news" | "star";
 /** The part of electron-updater's autoUpdater this controller uses. */
 export type Updater = {
   autoDownload: boolean;
@@ -35,6 +41,8 @@ export type Updater = {
 };
 
 export const SIX_HOURS = 6 * 60 * 60 * 1000;
+/** Releases can be days apart, so the star is not asked for with each one. */
+const STAR_EVERY = 14 * 24 * 60 * 60 * 1000;
 export const SIGN_IN = "Sign in with the GitHub CLI (gh auth login) to get updates.";
 
 /** The feed to use. A loopback URL in NAMI_UPDATE_FEED switches to a local test feed; anything else is ignored. */
@@ -115,7 +123,18 @@ export function scrub(text: string, secrets: string[] = []): string {
   return out.replace(/\b(gh[opsur]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, "[hidden]");
 }
 
-type Settings = { auto: boolean; lastChecked: number | null };
+type Settings = {
+  auto: boolean;
+  lastChecked: number | null;
+  /** The version that last ran. Missing in files from 0.17.0 and older. */
+  version?: string;
+  /** The version whose ready card was closed. */
+  later?: string;
+  /** The version whose news card was closed, or that was installed fresh. */
+  seen?: string;
+  starred?: boolean;
+  starAskedAt?: number;
+};
 
 export class Updates {
   private view: UpdateView;
@@ -123,6 +142,10 @@ export class Updates {
   private token = "";
   private updater: Updater | null = null;
   private checking: Promise<void> | null = null;
+  private writing: Promise<void> = Promise.resolve();
+  private saved: Settings = { auto: true, lastChecked: null };
+  /** The settings file could not be read. It is left alone until the person sets automatic updates again. */
+  private damaged = false;
   constructor(
     private options: {
       version: string;
@@ -133,20 +156,39 @@ export class Updates {
       loadUpdater: () => Updater;
       token?: () => Promise<string | null>;
       blocked: () => string;
+      /** This version's main changes, for the card after an update. */
+      news?: string[];
+      /** Remove the download this version was installed from. */
+      clearDownload?: () => Promise<void>;
+      now?: () => number;
+      /** Mac unpacks and verifies a finished download itself. Called before a download, settles when that is done. */
+      prepared?: (signal: AbortSignal) => Promise<unknown>;
       emit: (view: UpdateView) => void;
       log?: (line: string) => void;
     },
   ) {
-    this.view = { version: options.version, phase: options.supported && options.feed ? "idle" : "unsupported", auto: true, lastChecked: null, blocked: "" };
+    this.view = { version: options.version, phase: options.supported && options.feed ? "idle" : "unsupported", auto: true, lastChecked: null, blocked: "", later: false };
     if (this.view.phase === "unsupported") this.view.message = process.platform === "win32" ? "Windows beta: install each new version by hand." : "Updates work in the installed app.";
   }
   state(): UpdateView {
-    return { ...this.view, blocked: this.options.blocked() };
+    return { ...this.view, blocked: this.options.blocked(), later: !!this.view.next && this.saved.later === this.view.next.version };
   }
   /** Settings come from disk; the first automatic check waits so launch is never slowed. */
   async start(firstDelay = 15_000) {
-    const saved = await this.read();
-    this.set({ auto: saved.auto, lastChecked: saved.lastChecked });
+    const found = await this.read(), version = this.options.version;
+    // Nothing saved means a fresh install: nothing is new to this person.
+    this.saved = found ?? { auto: true, lastChecked: null, version, seen: version };
+    if (this.damaged) this.saved.auto = false;
+    this.set({ auto: this.saved.auto, lastChecked: this.saved.lastChecked });
+    if (this.view.phase === "unsupported") return;
+    if (this.saved.version !== version) {
+      await this.options.clearDownload?.().catch((e) => this.options.log?.(`[updates] warn: ${scrub(String(e))}`));
+      this.saved.version = version;
+    }
+    const items = this.options.news ?? [];
+    if (items.length && this.saved.seen !== version)
+      this.set({ news: { items, star: !this.saved.starred && this.now() - (this.saved.starAskedAt ?? 0) >= STAR_EVERY } });
+    await this.write();
     this.schedule(firstDelay);
   }
   stop() {
@@ -154,10 +196,27 @@ export class Updates {
     this.timer = null;
   }
   async setAuto(auto: boolean) {
+    this.damaged = false;
     this.set({ auto });
     await this.write();
     this.schedule(auto ? Math.max(0, (this.view.lastChecked ?? 0) + SIX_HOURS - Date.now()) : -1);
     return this.state();
+  }
+  /** A card was answered: "later" closes the ready card, "news" closes the news card, "star" opened GitHub. */
+  async notice(action: NoticeAction) {
+    const { next, news } = this.view;
+    if (action === "later" && next) this.saved.later = next.version;
+    if (action === "news" && news) {
+      this.saved.seen = this.options.version;
+      if (news.star) this.saved.starAskedAt = this.now();
+    }
+    if (action === "star") this.saved.starred = true;
+    this.set({ news: !news || action === "news" ? undefined : action === "star" ? { ...news, star: false } : news });
+    await this.write();
+    return this.state();
+  }
+  private now() {
+    return (this.options.now ?? Date.now)();
   }
   /** Re-send the state (recording or exporting started or stopped). */
   refresh() {
@@ -174,12 +233,18 @@ export class Updates {
   async download(): Promise<UpdateView> {
     if (this.view.phase !== "available" || !this.updater) return this.state();
     this.set({ phase: "downloading", percent: 0, message: undefined });
+    const waiting = new AbortController();
     try {
+      // Closing the app before the system is done would skip the update, so it is not ready until then.
+      const prepared = this.options.prepared?.(waiting.signal);
+      prepared?.catch(() => {});
       await this.updater.downloadUpdate();
-      // "update-downloaded" moves the state to ready; this covers updaters that resolve without the event.
+      await prepared;
       if ((this.view.phase as UpdatePhase) === "downloading") this.set({ phase: "ready", percent: 100 });
     } catch (e) {
       this.fail(e);
+    } finally {
+      waiting.abort();
     }
     return this.state();
   }
@@ -230,8 +295,8 @@ export class Updates {
     if (this.updater) return this.updater;
     const u = this.options.loadUpdater();
     u.autoDownload = false;
-    // No silent installs: the update is only applied when the user clicks "Restart to update".
-    u.autoInstallOnAppQuit = false;
+    // A downloaded update is installed by "Restart to update", or when the app closes.
+    u.autoInstallOnAppQuit = true;
     u.allowPrerelease = false;
     u.allowDowngrade = false;
     const say = (level: string) => (message: unknown) => this.options.log?.(`[updates] ${level}: ${scrub(String(message), [this.token])}`);
@@ -240,11 +305,8 @@ export class Updates {
       const percent = Math.max(0, Math.min(100, Math.round(p?.percent ?? 0)));
       if (this.view.phase === "downloading" && percent !== this.view.percent) this.set({ percent });
     });
-    u.on("update-downloaded", (info: { version?: string }) => {
-      if (this.view.phase === "downloading") this.set({ phase: "ready", percent: 100, next: this.view.next ?? { version: info?.version ?? "", notes: "" } });
-    });
     u.on("error", (e: unknown) => {
-      if (this.view.phase === "installing" || this.view.phase === "downloading") this.fail(e);
+      if (["downloading", "ready", "installing"].includes(this.view.phase)) this.fail(e);
     });
     this.updater = u;
     return u;
@@ -257,26 +319,43 @@ export class Updates {
   private schedule(ms: number) {
     this.stop();
     if (ms < 0 || !this.view.auto || this.view.phase === "unsupported") return;
-    this.timer = setTimeout(() => void this.check(), ms);
+    this.timer = setTimeout(async () => {
+      await this.check();
+      // Still on: the person may have switched it off during the check.
+      if (this.view.auto) await this.download();
+    }, ms);
     this.timer.unref?.();
   }
   private set(patch: Partial<UpdateView>) {
     this.view = { ...this.view, ...patch };
     this.options.emit(this.state());
   }
-  private async read(): Promise<Settings> {
+  /** null when nothing was saved yet. An unreadable file never turns automatic updates on. */
+  private async read(): Promise<Settings | null> {
     try {
       const s = JSON.parse(await fs.readFile(this.options.settingsFile, "utf8"));
-      return { auto: s.auto !== false, lastChecked: Number.isFinite(s.lastChecked) ? s.lastChecked : null };
-    } catch {
-      return { auto: true, lastChecked: null };
+      if (typeof s.auto !== "boolean") throw new Error("No automatic updates setting");
+      const text = (v: unknown) => (typeof v === "string" ? v : undefined);
+      return {
+        auto: s.auto, lastChecked: Number.isFinite(s.lastChecked) ? s.lastChecked : null,
+        version: text(s.version), later: text(s.later), seen: text(s.seen), starred: s.starred === true,
+        starAskedAt: Number.isFinite(s.starAskedAt) ? s.starAskedAt : undefined,
+      };
+    } catch (e: any) {
+      this.damaged = e?.code !== "ENOENT";
+      return null;
     }
   }
-  private async write() {
-    const s: Settings = { auto: this.view.auto, lastChecked: this.view.lastChecked };
+  /** One write at a time: a closed card and a finished check can land together. */
+  private write() {
+    return (this.writing = this.writing.catch(() => {}).then(() => this.writeNow()));
+  }
+  private async writeNow() {
+    if (this.damaged) return;
+    Object.assign(this.saved, { auto: this.view.auto, lastChecked: this.view.lastChecked });
     const tmp = `${this.options.settingsFile}.${process.pid}.tmp`;
     await fs.mkdir(path.dirname(this.options.settingsFile), { recursive: true });
-    await fs.writeFile(tmp, JSON.stringify(s));
+    await fs.writeFile(tmp, JSON.stringify(this.saved));
     await moveFile(tmp, this.options.settingsFile);
   }
 }

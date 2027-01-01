@@ -10,6 +10,7 @@ const { execFileSync, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
+const { changelogEntry } = require("./changelog.cjs");
 const { cleanRevision, checkMacBuild, checkFeed, checkBundle, checkAsset } = require("./release-assets.cjs");
 const { windowsFiles, hashFiles } = require("./release-windows.cjs");
 const yaml = require("node:module").createRequire(require.resolve("electron-updater"))("js-yaml");
@@ -45,12 +46,10 @@ try {
   checkAsset(files[2], files[0], version);
 } catch (error) { fail(error.message); }
 
-// "## <version> — <date> — <title>" then the body up to the next entry; the self-link line is not part of the notes.
 const changelog = fs.existsSync(path.join(root, "CHANGELOG.md")) ? fs.readFileSync(path.join(root, "CHANGELOG.md"), "utf8") : "";
-const entry = changelog.split(/^## /m).slice(1).find((e) => e.startsWith(`${version} `));
+const entry = changelogEntry(changelog, version);
 if (!entry) fail(`CHANGELOG.md has no entry for ${version}. Add it in the version commit first.`);
-const title = entry.split("\n")[0].split(" — ").slice(2).join(" — ").trim();
-const body = entry.split("\n").slice(1).filter((l) => !/^\[Full release on GitHub\]/.test(l.trim())).join("\n").trim();
+const { title, body } = entry;
 if (!title || !body) fail(`the CHANGELOG.md entry for ${version} needs a title and a list of changes.`);
 
 // Check the app inside the actual download. A valid app beside an old ZIP is insufficient.

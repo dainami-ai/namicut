@@ -528,13 +528,13 @@ function GeneralPane({
           <h3>Updates</h3>
         </div>
         <div className="sx-row">
-          <b>Check automatically</b>
+          <b>Update automatically</b>
           <div className="sx-right">
             <button
               className={`nami-settings-switch ${updates?.auto !== false ? "on" : ""}`}
               role="switch"
               aria-checked={updates?.auto !== false}
-              aria-label="Check for updates automatically"
+              aria-label="Update automatically"
               disabled={!updates}
               onClick={toggleAutoUpdates}
             />
@@ -1075,6 +1075,8 @@ export type UpdateView = {
   percent?: number;
   message?: string;
   blocked: string;
+  later: boolean;
+  news?: { items: string[]; star: boolean };
 };
 
 let updateView: UpdateView | null = null;

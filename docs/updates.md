@@ -1,6 +1,8 @@
 # Updating NamiCut
 
-Open **Settings → About** and click the refresh icon (**Check for updates**). Choose **Update to** followed by the new version number, then **Restart to update** after saving your work and finishing recordings and exports. Public builds need no GitHub account or GitHub CLI. The app checks after launch and every six hours unless you turn off **Check automatically** under **Settings → General → Updates**. You choose when to download and restart.
+NamiCut checks for a new version after launch and every six hours, and downloads it in the background. When it is ready, click **Restart to update** on Home or **Update** in the top bar. NamiCut never restarts by itself. If you don't click, the update installs when you close NamiCut. Finish recordings and exports first. The next start shows what changed.
+
+To choose each update yourself, turn off **Update automatically** under **Settings → General → Updates**. Then open **Settings → About**, click the refresh icon (**Check for updates**) and choose **Update to** followed by the new version number. Public builds need no GitHub account or GitHub CLI.
 
 ## Moving from a private build
 

@@ -53,6 +53,7 @@ import { SettingsDialog, UpdateDot, type SettingsTab } from "./settings-ui";
 import { LibraryBrowser, type LibraryOpen } from "./library-browser";
 import { StyleChip, StyleNext, undoStyle } from "./library-use";
 import { Toast, toast } from "./toast";
+import { UpdateButton, UpdateCard } from "./update-notice";
 import { TimelineMenu } from "./timeline-menu";
 import { seamNear, type Seam } from "../../../packages/project-core/seams";
 import { footageAt, mainFootageTrack } from "../../../packages/project-core/pinned";
@@ -2210,7 +2211,10 @@ function App() {
           onWorkspace={chooseWorkspace}
         />
       )}
-      {!sharing && !settingsTab && state.mcpEnabled && <RequestNotice workspace={state.workspace} open={setSharing}/>}
+      {!sharing && !settingsTab && <div className="corner-notices">
+        {state.mcpEnabled && <RequestNotice workspace={state.workspace} open={setSharing}/>}
+        {loaded && home && state.workspace && !state.capturing && <UpdateCard />}
+      </div>}
       {sharing && <ProjectSharing key={state.workspace+sharing.id} workspace={state.workspace} project={sharing} enabled={state.mcpEnabled}
         close={()=>setSharing(undefined)} connect={()=>{setInviteProject(sharing.id);setSharing(undefined);setSettingsTab("agents")}}/>}
       <header className={`topbar ${home ? "is-home" : "is-project"}`}>
@@ -2264,6 +2268,7 @@ function App() {
           {state.busy && (
             <span className="saved" role="status">{state.busy}</span>
           )}
+          {!state.capturing && <UpdateButton />}
           {p && !home && !overview && !record && (
             <div className="view-more panels-menu">
               <button className="home-button" aria-label="Panels" aria-haspopup="menu" aria-expanded={panelsMenu}

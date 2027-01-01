@@ -38,7 +38,7 @@ export function setAgentLight(on: boolean) {
 const onSetting = (fn: () => void) => { settingListeners.add(fn); return () => { settingListeners.delete(fn); }; };
 export const useAgentLightOn = () => useSyncExternalStore(onSetting, lightOn);
 
-/** Settings row: one switch, same look as "Check automatically". */
+/** Settings row: one switch, same look as "Update automatically". */
 export function AgentLightSetting() {
   const on = useAgentLightOn();
   return (
