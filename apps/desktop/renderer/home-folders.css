@@ -1,0 +1,68 @@
+/* Start cards once there are videos: the same three cards in one row, photo beside the name. */
+#root .app .home-start-actions.start-cards.start-row { margin: 18px auto 28px; }
+#root .app .start-cards.start-row > .start-card { flex-direction: row; align-items: center; justify-content: flex-start; gap: 16px; min-height: 0; height: 92px; padding: 10px; }
+#root .app .start-row .start-card-pic { flex: none; height: 70px; width: auto; aspect-ratio: 2.1 / 1; }
+#root .app .start-cards.start-row strong { min-width: 0; margin: 0; }
+#root .app.tight .start-cards.start-row > .start-card { min-height: 0; height: 64px; gap: 10px; padding: 8px; }
+#root .app.tight .start-row .start-card-pic { height: 48px; aspect-ratio: 1.6 / 1; }
+#root .app.tight .start-cards.start-row strong { font-size: 13px; }
+
+/* Section heads: the same 15 px heading as the Projects toolbar. 26 px under each section, 12 px under each head. */
+#root .app .home-row-head { display: flex; align-items: center; gap: 8px; height: 34px; margin-bottom: 12px; }
+#root .app .home-row-head h2 { display: flex; align-items: center; margin: 0 auto 0 0; font-size: 15px; font-weight: 550; }
+#root .app .home-row-head h2 .count-pill { margin-left: 8px; font-size: 11px; color: var(--gray-24); }
+#root .app .home-new-folder { padding: 0 12px 0 10px; gap: 8px; }
+/* The words end on the cards' right edge; the hover box reaches 10 px past them. */
+#root .app .home-see-all { height: 28px; min-height: 0; margin-right: -10px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--gray-24); font-size: 12px; }
+#root .app .home-see-all:hover { background: var(--white-a7); color: var(--gray-29); }
+/* One row: cards that do not fit are not shown. */
+#root .app .home-recent { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); grid-template-rows: auto; grid-auto-rows: 0; column-gap: 18px; row-gap: 0; overflow: hidden; margin-bottom: 26px; }
+#root .app .home-recent > .home-project-card { min-height: 0; }
+#root .app .home-loose.drop { border-radius: 12px; box-shadow: 0 0 0 8px var(--fill-selected); }
+
+/* Folder piles */
+#root .app .home-piles { display: grid; grid-template-columns: repeat(auto-fill, minmax(166px, 1fr)); gap: 22px 18px; margin-bottom: 26px; }
+#root .app .home-pile { display: block; min-width: 0; min-height: 0; height: auto; margin: 0; padding: 0; border: 0; border-radius: 12px; background: none; color: inherit; font: inherit; text-align: left; }
+.home-pile-stage { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 10.4; border: 1px solid var(--white-a6); border-radius: 12px; background: var(--gray-4); color: var(--gray-18); transition: border-color 0.15s, background 0.15s; }
+.home-pile:hover .home-pile-stage { border-color: var(--white-a16); }
+.home-pile.drop .home-pile-stage { border-color: var(--border-selected); background: var(--fill-selected); }
+.home-pile-pic { position: absolute; left: 20%; top: 25%; width: 60%; border: 1px solid var(--white-a14); border-radius: 7px; overflow: hidden; box-shadow: 0 6px 16px var(--black-a47); transition: transform 0.3s cubic-bezier(0.2, 0.9, 0.25, 1.1); }
+.home-pile-pic .home-picture { background: var(--gray-10); }
+.home-pile-pic .home-picture-icon { width: 20px; height: 20px; }
+.home-pile-pic .home-picture img.whole { top: 0; height: 100%; border-radius: 0; }
+.home-pile-pic.p0 { transform: translateY(5%); }
+.home-pile-pic.p1 { transform: translate(13%, -4%) rotate(6deg); }
+.home-pile-pic.p2 { transform: translate(-13%, -7%) rotate(-7deg); }
+.home-pile:is(:hover, :focus-visible, .drop) .p0 { transform: translateY(5%) scale(1.03); }
+.home-pile:is(:hover, :focus-visible, .drop) .p1 { transform: translate(26%, -1%) rotate(11deg); }
+.home-pile:is(:hover, :focus-visible, .drop) .p2 { transform: translate(-26%, -1%) rotate(-11deg); }
+@media (prefers-reduced-motion: reduce) { .home-pile-pic { transition: none; } .home-pile:is(:hover, :focus-visible, .drop) .p0 { transform: translateY(5%); } .home-pile:is(:hover, :focus-visible, .drop) .p1 { transform: translate(13%, -4%) rotate(6deg); } .home-pile:is(:hover, :focus-visible, .drop) .p2 { transform: translate(-13%, -7%) rotate(-7deg); } }
+.home-pile-name { display: flex; align-items: center; height: 20px; margin: 10px 2px 0; color: var(--gray-28); font-size: 13px; font-weight: 550; line-height: 20px; }
+.home-pile-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-pile-name .count-pill { flex: none; }
+#root .app .home-pile input { box-sizing: border-box; width: 100%; height: 26px; margin-top: 6px; padding: 0 8px; border: 1px solid var(--accent); border-radius: 6px; background: var(--gray-8); color: var(--gray-29); font-size: 13px; outline: 0; }
+
+/* The folder a video is in: All projects and search only. */
+.home-project-detail > small { display: flex; align-items: center; }
+.home-in-folder { display: inline-flex; align-items: center; gap: 5px; min-width: 0; margin-left: 10px; }
+.home-in-folder > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-in-folder .action-icon { flex: none; }
+.home-date { flex: none; white-space: nowrap; }
+/* List: folder and date are columns, so stages, folders and dates line up down the page. */
+#root .app .home-projects.list .home-project-detail > small { width: auto; flex: none; flex-direction: row-reverse; gap: 16px; }
+#root .app .home-projects.list .home-date { width: 76px; }
+#root .app .home-projects.list .home-in-folder { width: 140px; margin: 0; }
+#root .app .home-projects.list.in-folders .home-project-detail > small { width: 232px; justify-content: flex-start; }
+#root .app.tight .home-projects.list .home-in-folder { width: 100px; }
+#root .app.tight .home-projects.list.in-folders .home-project-detail > small { width: 192px; }
+
+/* Search */
+#root .app .home-search-field { display: flex; align-items: center; gap: 12px; height: 48px; margin: 8px auto 26px; padding: 0 8px 0 16px; border: 1px solid var(--gray-13); border-radius: 12px; background: var(--gray-6); color: var(--gray-22); }
+#root .app .home-search-field:focus-within { border-color: var(--border-selected); }
+#root .app .home-search-field input { flex: 1; min-width: 0; height: 40px; padding: 0; border: 0; background: none; box-shadow: none; outline: 0; color: var(--gray-29); font-size: 16px; }
+#root .app .home-search-field button { display: grid; place-items: center; width: 32px; height: 32px; min-height: 0; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--gray-22); }
+#root .app .home-search-field button:hover { background: var(--white-a8); color: var(--gray-28); }
+
+#root .app .home-crumb button.drop { color: var(--accent); }
+.stage-submenu { max-width: min(420px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: hidden auto; }
+.stage-submenu button > span { overflow: hidden; text-overflow: ellipsis; }

@@ -1032,12 +1032,13 @@ async function exercise(win) {
     showHome({});
     await waitFor('document.querySelector(".sb-new:not(:disabled)")');
     assert.equal(await evaluate('document.querySelector(".sb-new").ariaExpanded'), "false");
-    assert.equal(await evaluate('document.querySelector(".sb-search") === null'), true);
+    assert.equal(await evaluate('document.querySelector(".home-search-field") === null'), true);
     assert.equal(await key("k", { altKey: true }), false);
     assert.equal(await key("k"), true);
-    await waitFor('document.activeElement.matches(".sb-search input")');
-    await evaluate('document.querySelector(".sb-search button").click()');
-    await waitFor('!document.querySelector(".sb-search")');
+    await waitFor('document.activeElement.matches(".home-search-field input")');
+    // Esc goes back to where search was opened from.
+    await evaluate('document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })), true');
+    await waitFor('!document.querySelector(".home-search-field") && document.querySelector(".sb-home.on")');
     assert.equal(await key("\\"), true);
     await waitFor('!document.querySelector(".sb-main")');
     assert.equal(await key("n"), true);

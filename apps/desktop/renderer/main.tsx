@@ -62,6 +62,9 @@ const SEAM_HIT_PX = 8;
 /** The needs-sync badge hides on graphics too narrow to show it beside their name. */
 const SYNC_BADGE_MIN_PX = 64;
 import { ProjectNavigation } from "./project-navigation";
+import { useFolders } from "./use-folders";
+import { useHomePlace } from "./home-place";
+import { noteOpened } from "./home-memory";
 import { PostsPage, usePostsWaiting } from "./posts-page";
 import { MediaPanel } from "./media-panel";
 
@@ -489,9 +492,16 @@ function App() {
   const [layoutCursor, setLayoutCursor] = useState(0);
   const [home, setHome] = useState(true);
   // Home shows the Posts page instead of the projects (sidebar Posts); postShown = a post to open in its review sheet.
-  const [homeView,setHomeView] = useState<"projects"|"posts"|"library">("projects");
-  const postsPage = homeView === "posts", libraryPage = homeView === "library";
-  const setPostsPage = (posts:boolean) => setHomeView(posts ? "posts" : "projects");
+  const nav = useHomePlace({
+    home,
+    show: () => { setHome(true); setPlaying(false); if (tight) setSidebarOverlay(false); },
+    // Search was opened from a video's page. An empty draft is gone by now: stay on Home then.
+    reopen: async (id) => {
+      const v = await window.nami.call("open", { id }).catch(() => null);
+      if (v?.project) { accept(v); enterProject(v); }
+    },
+  });
+  const postsPage = nav.view === "posts", libraryPage = nav.view === "library";
   const [postShown, setPostShown] = useState<string | null>(null);
   const postsWaiting = usePostsWaiting();
   type ProjectTab = "edit" | "page" | "publish";
@@ -674,10 +684,7 @@ function App() {
     localStorage.setItem("projectsCollapsed", String(next));
   }
   useEffect(() => { if (!tight) setSidebarOverlay(false); }, [tight]);
-  const [homeFolder, setHomeFolder] = useState<{ id: string; name: string; projectIds: string[] } | null>(null);
-  const [homeStage, setHomeStage] = useState("All stages");
   const [newMenu, setNewMenu] = useState(false);
-  const [sidebarSearch, setSidebarSearch] = useState(false);
   function showSidebar() {
     if (tight) setSidebarOverlay(true);
     else if (sidebarHidden) { setSidebarHidden(false); localStorage.setItem("projectsCollapsed", "false"); }
@@ -1600,7 +1607,7 @@ function App() {
         if (e.projectId === stateRef.current.project?.id) { setShowLibrary(null); setSettingsTab(null); setHome(false); showTab("publish", e.projectId); }
         void connectAccounts();
       }
-      if (e.type === "showPost") { setHome(true); setPostsPage(true); setPostShown(e.reviewId); setPlaying(false); }
+      if (e.type === "showPost") { nav.openView("posts"); setPostShown(e.reviewId); }
       // A recorded Material: back to its Record window, the clip listed there (nothing on the timeline).
       // Only this window's own clips: one from an earlier window is saved and placed, but not adopted here.
       const mine = clipForWindow(recordMaterialRef.current, stateRef.current.project?.id, e);
@@ -2091,7 +2098,7 @@ function App() {
       const k = e.key.toLowerCase();
       if (k === "\\") { e.preventDefault(); toggleSidebar(); }
       else if (!home) return;
-      else if (k === "k" && state.workspace) { e.preventDefault(); showSidebar(); setSidebarSearch(true); }
+      else if (k === "k" && state.workspace) { e.preventDefault(); nav.search(); }
       else if (k === "n" && state.workspace && !busy) { e.preventDefault(); showSidebar(); setNewMenu(true); }
     };
     window.addEventListener("keydown", key);
@@ -2122,6 +2129,22 @@ function App() {
     if (v && v.workspace !== state.workspace) setProjects([]);
     return v;
   }
+  // Folders: read once for Home and the sidebar. A folder that is gone leaves you on the front page.
+  const liveProjects = useMemo(() => projects.filter((row) => row.stage !== "Archived"), [projects]);
+  const folders = useFolders(state.workspace, liveProjects, home || overview, send);
+  const folderOpen = nav.place.page === "folder" && folders.tree.get(nav.place.id) ? nav.place.id : null;
+  const onHomeList = home && nav.view === "projects" && nav.stage !== "Archived";
+  function newVideoIn(id: string) {
+    nav.go({ page: "folder", id });
+    showSidebar();
+    setNewMenu(true);
+  }
+  /** Its projects and folders move up one level; if you were in it, so do you. */
+  async function removeFolder(id: string) {
+    const parent = folders.tree.get(id)?.parentId;
+    if (await folders.remove(id) && folderOpen === id && parent) nav.go({ page: "folder", id: parent });
+  }
+  useEffect(() => { if (!home && p?.id && state.workspace) noteOpened(state.workspace, p.id); }, [home, p?.id, state.workspace]);
   async function beginNew(kind: string, folderId: string | null = null) {
     if (starting.current) return;
     starting.current = true;
@@ -2129,7 +2152,7 @@ function App() {
       if (!state.workspace) return;
       const v = await send("create");
       if (!v?.project) return;
-      if (folderId) await send("organize", { type: "moveProject", id: v.project.id, parentId: folderId });
+      if (folderId) await folders.file(v.project.id, folderId);
       showTab(kind === "page" ? "page" : "edit", v.project.id);
       setHome(false);
       recordFromHome.current = kind === "record";
@@ -2235,7 +2258,7 @@ function App() {
                       <PillIcon name="sidebar" />
                     </button>
                   )}
-                  <button className="pill-button" aria-label="All projects" data-tip="All projects" disabled={busy}
+                  <button className="pill-button" aria-label="Home" data-tip="Home" disabled={busy}
                     onClick={() => { setHome(true); setPlaying(false); }}>
                     <PillIcon name="back" />
                   </button>
@@ -2334,7 +2357,8 @@ function App() {
         {(home || overview) && (
           <ProjectNavigation
             workspace={state.workspace}
-            projects={projects.filter((row) => row.stage !== "Archived")}
+            projects={liveProjects}
+            folders={folders}
             agents={state.agents || []}
             current={home ? undefined : p?.id}
             busy={busy}
@@ -2350,23 +2374,26 @@ function App() {
             onToggle={toggleSidebar}
             withPill={home}
             fullScreen={!!state.fullScreen}
-            folderId={homeFolder?.id ?? null}
+            folderId={folderOpen}
+            onFolder={(id) => nav.go({ page: "folder", id })}
+            onNewVideoIn={newVideoIn}
+            onNewFolderIn={nav.nameFolderIn}
+            onRemoveFolder={(id) => void removeFolder(id)}
             libraryOn={home && libraryPage}
-            onLibrary={() => { setHomeView("library"); setHomeFolder(null); setHome(true); setPlaying(false); }}
-            projectsOn={home && !libraryPage && !postsPage && !homeFolder && homeStage !== "Archived"}
-            onProjects={() => { setPostsPage(false); setHomeFolder(null); if (homeStage === "Archived") setHomeStage("All stages"); if (!home) { setHome(true); setPlaying(false); } }}
+            onLibrary={() => nav.openView("library")}
+            homeOn={onHomeList && !folderOpen && nav.place.page !== "search"}
+            onHome={() => nav.go({ page: "home" })}
             postsOn={home && postsPage}
             postsWaiting={postsWaiting}
-            onPosts={() => { setPostsPage(true); setHomeFolder(null); if (!home) { setHome(true); setPlaying(false); } }}
-            onFolder={(folder) => { setPostsPage(false); setHomeFolder(folder); if (folder && homeStage === "Archived") setHomeStage("All stages"); if (!home) { setHome(true); setPlaying(false); } }}
+            onPosts={() => nav.openView("posts")}
             archivedCount={projects.filter((row) => row.stage === "Archived").length}
-            archived={home && !libraryPage && homeStage === "Archived"}
-            onArchived={() => { setPostsPage(false); setHomeStage(homeStage === "Archived" ? "All stages" : "Archived"); setHomeFolder(null); if (!home) { setHome(true); setPlaying(false); } }}
+            archived={home && nav.view === "projects" && nav.stage === "Archived"}
+            onArchived={() => home && nav.view === "projects" && nav.stage === "Archived" ? nav.go({ page: "home" }) : nav.go({ page: "all" }, "Archived")}
             onTrash={(row) => setTrashing({ id: row.id, name: row.name, revision:row.revision, workspace:state.workspace })}
             newMenu={newMenu}
             setNewMenu={setNewMenu}
-            searching={sidebarSearch}
-            setSearching={setSidebarSearch}
+            searching={onHomeList && nav.place.page === "search"}
+            onSearch={() => nav.search(home ? undefined : p?.id)}
           />
         )}
         <div className={"document-area" + (layout.timeline ? "" : " timeline-hidden")}>
@@ -2421,7 +2448,7 @@ function App() {
               edit={async (id) => { const v = await send("open", { id }); if (v?.project) { enterProject(v); showTab("publish", v.project.id); } }} />
           )}
           {home && libraryPage && <LibraryBrowser embedded projects={projects} suspended={!!showLibrary} connectAgent={!state.mcpEnabled ? ()=>openSettings("agents") : undefined} key={state.workspace} project={null} time={0} trackId={overlayTrack}
-            workspace={state.workspace} onClose={()=>setHomeView("projects")} onUsed={libraryUsed} onState={accept} />}
+            workspace={state.workspace} onClose={()=>nav.go({page:"home"})} onUsed={libraryUsed} onState={accept} />}
           {home && !postsPage && !libraryPage && (
             <WorkspaceHome
               key={state.workspace}
@@ -2443,10 +2470,11 @@ function App() {
               rename={(id, name) => send("projectAction", { type: "rename", id, name })}
               send={send}
               onTrash={(row) => setTrashing({ id: row.id, name: row.name, revision:row.revision, workspace:state.workspace })}
-              stage={homeStage}
-              setStage={setHomeStage}
-              folder={homeFolder}
-              clearFolder={() => setHomeFolder(null)}
+              folders={folders}
+              nav={nav}
+              newVideoIn={newVideoIn}
+              removeFolder={(id) => void removeFolder(id)}
+              listed={listed.current}
             />
           )}
           {!home && overview && p && (
