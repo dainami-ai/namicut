@@ -50,5 +50,30 @@ function checkAsset(metadata, file, version) {
   return bytes;
 }
 
-module.exports = { cleanRevision, checkMacBuild, checkFeed, checkBundle, checkAsset };
+// Check the app inside the actual download. A valid app beside an old ZIP is insufficient.
+function verifyMacArchive(zip, version, head) {
+  const { execFileSync, spawnSync } = require("node:child_process");
+  const run = (cmd, args) => spawnSync(cmd, args, { encoding: "utf8" });
+  const os = require("node:os");
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "namicut-release-"));
+  try {
+    execFileSync("/usr/bin/ditto", ["-x", "-k", zip, scratch]);
+    const app = path.join(scratch, "NamiCut.app");
+    const plist = path.join(app, "Contents", "Info.plist");
+    checkMacBuild(key => {
+      const value = run("/usr/bin/defaults", ["read", plist, key]);
+      return value.status === 0 ? value.stdout.trim() : null;
+    }, version, head);
+    if (run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]).status !== 0) throw Error("the archived app's signature does not verify.");
+    const identity = run("/usr/bin/codesign", ["-dv", "--verbose=2", app]);
+    if (identity.status !== 0 || !/^Identifier=ai\.nami\.editor$/m.test(identity.stderr) ||
+        !/^TeamIdentifier=ZACFGA7QG6$/m.test(identity.stderr) || !/^Authority=Developer ID Application:/m.test(identity.stderr) ||
+        !identity.stderr.includes("(runtime)")) throw Error("unexpected Mac app identity, signing team or hardened runtime.");
+    if (run("/usr/bin/xcrun", ["stapler", "validate", app]).status !== 0) throw Error("the archived app has no valid notarization ticket.");
+    checkBundle(path.join(app, "Contents", "Resources", "app-update.yml"));
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+module.exports = { verifyMacArchive, cleanRevision, checkMacBuild, checkFeed, checkBundle, checkAsset };
 if (require.main === module) checkBundle(process.argv[2], process.env.WINDOWS_PUBLISHER_NAME || "");

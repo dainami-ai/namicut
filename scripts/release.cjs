@@ -6,12 +6,12 @@
 // Release notes come from the matching CHANGELOG.md entry: the GitHub release body and title, and the short
 // notes NamiCut shows in Settings → Version (written into latest-mac.yml and latest.yml).
 // Never overwrites existing assets and never creates pre-releases (the app only installs full releases).
-const { execFileSync, spawnSync } = require("node:child_process");
+const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const { changelogEntry } = require("./changelog.cjs");
-const { cleanRevision, checkMacBuild, checkFeed, checkBundle, checkAsset } = require("./release-assets.cjs");
+const { cleanRevision, verifyMacArchive, checkFeed, checkAsset } = require("./release-assets.cjs");
 const { windowsFiles, hashFiles } = require("./release-windows.cjs");
 const yaml = require("node:module").createRequire(require.resolve("electron-updater"))("js-yaml");
 
@@ -52,32 +52,10 @@ if (!entry) fail(`CHANGELOG.md has no entry for ${version}. Add it in the versio
 const { title, body } = entry;
 if (!title || !body) fail(`the CHANGELOG.md entry for ${version} needs a title and a list of changes.`);
 
-// Check the app inside the actual download. A valid app beside an old ZIP is insufficient.
-function verifyMacArchive(head) {
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "namicut-release-"));
-  try {
-    execFileSync("/usr/bin/ditto", ["-x", "-k", files[0], scratch]);
-    const app = path.join(scratch, "NamiCut.app");
-    const plist = path.join(app, "Contents", "Info.plist");
-    checkMacBuild(key => {
-      const value = run("/usr/bin/defaults", ["read", plist, key]);
-      return value.status === 0 ? value.stdout.trim() : null;
-    }, version, head);
-    if (run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]).status !== 0) throw Error("the archived app's signature does not verify.");
-    const identity = run("/usr/bin/codesign", ["-dv", "--verbose=2", app]);
-    if (identity.status !== 0 || !/^Identifier=ai\.nami\.editor$/m.test(identity.stderr) ||
-        !/^TeamIdentifier=ZACFGA7QG6$/m.test(identity.stderr) || !/^Authority=Developer ID Application:/m.test(identity.stderr) ||
-        !identity.stderr.includes("(runtime)")) throw Error("unexpected Mac app identity, signing team or hardened runtime.");
-    if (run("/usr/bin/xcrun", ["stapler", "validate", app]).status !== 0) throw Error("the archived app has no valid notarization ticket.");
-    checkBundle(path.join(app, "Contents", "Resources", "app-update.yml"));
-  } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
-  }
-}
 let head;
 try {
   head = cleanRevision();
-  verifyMacArchive(head);
+  verifyMacArchive(files[0], version, head);
 } catch (error) { fail(error.message); }
 
 // Publisher authentication and repository visibility are independent of app authentication.

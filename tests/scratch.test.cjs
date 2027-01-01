@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { withScratch } = require("../scripts/scratch.cjs");
-const { notarizeBundle } = require("../scripts/pack-signed.cjs");
+const { appleAccess, promote, notarizeBundle } = require("../scripts/pack-signed.cjs");
 
 function sandbox(t) {
   const base = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "run-test-"));
@@ -100,7 +100,7 @@ test("notary input survives failures and is removed only after stapling", async 
   const files = ["notary-input.zip", "NamiCut.app", "update.zip", "update.zip.blockmap", "latest-mac.yml"];
   for (const file of files)
     fs.writeFileSync(path.join(release, file), "keep");
-  for (const fail of ["submit", "staple", null]) {
+  for (const fail of ["history", "submit", "invalid", "staple", null]) {
     let archive;
     const calls = [];
     const result = notarizeBundle(bundle, [], (tool, args) => {
@@ -113,15 +113,75 @@ test("notary input survives failures and is removed only after stapling", async 
       }
       calls.push(args[1]);
       assert.equal(fs.readFileSync(archive, "utf8"), "temporary");
-      assert.equal(args[2], args[1] === "submit" ? archive : bundle);
+      if (args[1] !== "history") assert.equal(args[2], args[1] === "submit" ? archive : bundle);
       if (args[1] === fail) throw Error("mock failure");
+      if (args[1] === "submit") return JSON.stringify({ status: fail === "invalid" ? "Invalid" : "Accepted" });
     });
-    if (fail) await assert.rejects(result, /mock failure/);
+    if (fail) await assert.rejects(result, /mock failure|Apple/);
     else await result;
-    assert.deepEqual(calls, fail === "submit" ? ["submit"] : ["submit", "staple"]);
+    assert.deepEqual(calls, fail === "history" ? ["history"] : ["submit", "invalid"].includes(fail)
+      ? ["history", "submit"] : ["history", "submit", "staple"]);
     assert.equal(fs.existsSync(archive), !!fail);
     assert.equal(fs.existsSync(path.dirname(archive)), !!fail);
   }
   for (const file of files)
     assert.equal(fs.readFileSync(path.join(release, file), "utf8"), "keep");
+});
+
+test("Mac preflight refuses missing or inaccessible Apple credentials without exposing diagnostics", () => {
+  assert.throws(() => appleAccess(null), /Configure/);
+  assert.throws(() => appleAccess([], () => { throw Error("private example"); }),
+    e => /Apple notarization unavailable/.test(e.message) && !e.message.includes("private example"));
+});
+
+test("a failed Mac build cannot reuse a previous ZIP or promote a corrupt one", t => {
+  const output = sandbox(t);
+  const stage = path.join(output, "empty");
+  fs.mkdirSync(stage);
+  const version = require("../package.json").version;
+  const name = `NamiCut-${version}-arm64-mac.zip`;
+  fs.writeFileSync(path.join(output, name), "prior");
+  assert.throws(() => promote(stage, output, "a".repeat(40)), /ENOENT/);
+  const bytes = Buffer.from("corrupt");
+  const sha512 = require("node:crypto").createHash("sha512").update(bytes).digest("base64");
+  fs.writeFileSync(path.join(stage, name), bytes);
+  fs.writeFileSync(path.join(stage, name + ".blockmap"), "stub");
+  fs.writeFileSync(path.join(stage, "latest-mac.yml"), JSON.stringify({
+    version, path: name, sha512, files: [{ url: name, sha512, size: bytes.length }],
+  }));
+  assert.throws(() => promote(stage, output, "a".repeat(40)), /ditto|archive/i);
+  assert.equal(fs.readFileSync(path.join(output, name), "utf8"), "prior");
+});
+
+test("Mac browser recovery rejects an incorrect cache and download before replacement", async t => {
+  const { bundle } = await import("../scripts/bundle-export-browser.mjs");
+  const output = sandbox(t);
+  const folder = path.join(output, "chrome-headless-shell-mac-arm64");
+  fs.mkdirSync(folder);
+  const file = path.join(folder, "chrome-headless-shell");
+  fs.writeFileSync(file, "wrong bytes");
+  await assert.rejects(bundle(output, () => file, async () => new Response("wrong zip")), /Unexpected export browser/);
+  assert.equal(fs.readFileSync(file, "utf8"), "wrong bytes");
+});
+
+test("a failed Mac handoff restores all previous files and retains the new candidate", t => {
+  const { moveMacFiles } = require("../scripts/pack-signed.cjs");
+  const output = sandbox(t), stage = path.join(output, "stage");
+  const files = ["mac-arm64", "update.zip", "update.zip.blockmap", "latest-mac.yml"];
+  fs.mkdirSync(stage);
+  for (const name of files) {
+    fs.writeFileSync(path.join(stage, name), "new");
+    fs.writeFileSync(path.join(output, name), "previous");
+  }
+  for (const name of [...files].reverse()) {
+    const from = path.join(stage, name);
+    assert.throws(() => moveMacFiles(stage, output, files, (a, b) => {
+      if (a === from) throw Error("move failed");
+      fs.renameSync(a, b);
+    }), /move failed/);
+    for (const file of files) {
+      assert.equal(fs.readFileSync(path.join(stage, file), "utf8"), "new");
+      assert.equal(fs.readFileSync(path.join(output, file), "utf8"), "previous");
+    }
+  }
 });
