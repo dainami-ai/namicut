@@ -67,6 +67,8 @@ h3.pub-title { display: flex; align-items: center; gap: 10px; }
 /* One line of whole logos: the ones that do not fit wrap out of sight, none is cut in half. */
 .sx-posts-to { display: inline-flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; height: 18px; margin-left: 4px; overflow: hidden; }
 .sx-posts-to .pack-pic { flex: none; width: 18px; height: 18px; border-radius: 5px; }
+/* Which connection a row is, when a service has several. */
+.sx-svc .sx-which { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sx-chan .sx-right { gap: 14px; }
 .sx-svc .sx-right { gap: 10px; }
 .sx-chan .sx-state { color: var(--gray-22); }

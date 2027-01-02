@@ -11,7 +11,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { PAGE_APPS, APP_NAMES, type PageApp } from "../../packages/project-core/page";
 import type { ReviewPayload, PostStatus } from "../../packages/project-core/posts";
-import type { ConnectionInfo } from "../../packages/project-core/posting";
+import { accountName, type ConnectionInfo } from "../../packages/project-core/posting";
 import { PROVIDERS, PROVIDER_APPS, PROVIDER_NAME, NEEDS_PAGE, connect, providerBase, targetId, type ProviderKind, type Target, type Found } from "./providers";
 
 export type SenderKind = "custom" | "webhook" | ProviderKind;
@@ -36,8 +36,6 @@ export type Sender = {
 /** A saved sender as Settings → Integrations's channels see it: each app's ticked accounts, by id and name. */
 export const connectionInfo = (s: Sender): ConnectionInfo => ({ id: s.id, kind: s.kind, name: s.name, apps: s.apps, ...(s.keyDead ? { keyDead: true } : {}),
   ...(s.targets ? { targets: Object.fromEntries(Object.entries(s.targets).map(([app, list]) => [app, (list ?? []).map((t) => ({ id: targetId(t), label: accountName(t), ...(t.unavailable || s.gone?.includes(t.account) ? { gone: true } : {}) }))])) } : {}) });
-/** "@sample.creator" from "Sample Creator (@sample.creator)"; a Facebook Page or board by its own name. */
-export const accountName = (t: Target) => t.pageLabel ?? /\(?(@[^\s()]+)\)?$/.exec(t.label)?.[1] ?? t.label;
 /** What the screen and agents may see: never the key. */
 export type SenderView = Sender & { hasKey: boolean };
 /** Can NamiCut post with it by itself? Blotato needs a key that works; Webhook and Your own API only their address. */
@@ -126,6 +124,8 @@ export function cleanSender(s: any): Sender {
     ...(s.lastTest ? { lastTest: s.lastTest } : {}),
   };
 }
+/** A saved key only goes where it was saved for: the same service at the same web address (any page of it). */
+const sameHome = (a: Sender, b: Pick<Sender, "kind" | "url">) => a.kind === b.kind && (isProvider(a.kind) || new URL(a.url).origin === new URL(b.url).origin);
 /** A fingerprint of everything a test proves: where it goes, how it signs in, and the key. */
 const fingerprint = (s: Sender, key: string) => createHash("sha256").update(JSON.stringify(isProvider(s.kind) ? [s.kind, providerBase(s.kind), key] : [s.kind, s.url, s.authKind, s.headerName ?? "", key])).digest("hex");
 
@@ -319,6 +319,13 @@ export class SenderStore {
     if (!this.vault.available()) throw new Error(`The ${words.keys} isn't available, so the key can't be read.`);
     return this.vault.decrypt(Buffer.from(enc, "base64"));
   }
+  /** The saved key for these settings ("" when none is saved or readable). Refused when they point somewhere else. */
+  private async savedKey(s: Pick<Sender, "id" | "kind" | "url">): Promise<string> {
+    const before = (await this.readAll()).find((x) => x.id === s.id);
+    if (!before || !(await this.readSecrets())[s.id]) return "";
+    if (!sameHome(before, s)) throw new Error("The saved key belongs to another address. Paste the key for this one.");
+    return this.key(s.id).catch(() => "");
+  }
   /** Remembers that Blotato refused this connection's saved key (dead) or took it (not dead). */
   async markKey(id: string, dead: boolean) {
     const all = await this.readAll();
@@ -348,7 +355,7 @@ export class SenderStore {
       // Blotato: check the key and load the accounts. Read only: nothing is posted.
       const r = raw as any;
       const saved = newKey === undefined && ID.test(String(r.id ?? ""));
-      const key = newKey ?? (saved ? await this.key(r.id).catch(() => "") : "");
+      const key = newKey ?? (saved ? await this.savedKey({ id: r.id, kind: r.kind, url: "" }) : "");
       if (!key) throw new Error("Paste the key first.");
       const c = await this.connectProvider(r.kind, key);
       if (saved && (c.ok || keyRefused(c.status))) await this.markKey(r.id, !c.ok);
@@ -357,7 +364,7 @@ export class SenderStore {
       return { ok: c.ok, status: c.status, ms: c.ms, posts: [], ...(c.error ? { error: c.error } : {}), sample: "", found: { accounts: c.accounts } };
     }
     const s = cleanSender(raw);
-    const key = newKey ?? (await this.key(s.id).catch(() => ""));
+    const key = newKey ?? (s.authKind === "none" ? "" : await this.savedKey(s));
     if (s.authKind !== "none" && !key) throw new Error("Add the key first.");
     const payload = testPayload(s);
     const r = await this.send(s, key, payload, {}, { timeoutMs: TEST_TIMEOUT_MS });
@@ -372,7 +379,7 @@ export class SenderStore {
     const all = await this.readAll();
     const secrets = await this.readSecrets();
     const before = all.find((x) => x.id === s.id);
-    const key = newKey ?? (secrets[s.id] && this.vault.available() ? this.vault.decrypt(Buffer.from(secrets[s.id], "base64")) : "");
+    const key = newKey ?? (s.authKind === "none" ? "" : await this.savedKey(s));
     if (s.authKind !== "none" && !key) throw new Error("Add the key first.");
     const changed = !before || fingerprint(before, key) !== fingerprint(s, key) || newKey !== undefined;
     const pass = this.passed.get(fingerprint(s, key));

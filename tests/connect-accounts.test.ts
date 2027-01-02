@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server.edge";
-import { Accounts, Steps, placesOf, rowKey, rowsOf, targetsOf, type FoundAccount } from "../apps/desktop/renderer/connect-accounts";
+import { Accounts, Steps, placesOf, rowKey, rowsOf, targetsOf, connectionNames, keyMoved, type FoundAccount, type Sender } from "../apps/desktop/renderer/connect-accounts";
 
 const found: FoundAccount[] = [
   { app: "x", id: "9", label: "Calvin (@calvinhia_ai)", handle: "@calvinhia_ai" },
@@ -134,4 +134,21 @@ test("an off page that disappears cannot take a sibling’s place or its switch"
   assert.deepEqual(targetsOf(again), { facebook: [saved.facebook[1]] });
   const html = renderToStaticMarkup(React.createElement(Accounts, { rows: again, onSwitch: () => {}, onPlace: () => {} }));
   assert.match(html, /aria-checked="true" aria-label="Post to Facebook/);
+});
+
+test("Several connections of one service are told apart; the only one keeps the service's name", () => {
+  const blotato = (id: string, targets: Sender["targets"]): Sender => ({ id, kind: "blotato", name: "Blotato", url: "", authKind: "header", apps: [], targets, hasKey: true });
+  const at = (label: string) => ({ account: label, label });
+  const studio = blotato("a", { tiktok: [at("Studio (@sample.studio)")], youtube: [at("Studio (@sample.studio)")], x: [at("@sample.creator")] });
+  const shop = blotato("b", { youtube: [at("Shop (@client.shop)")] });
+  const hook: Sender = { id: "w", kind: "webhook", name: "My webhook", url: "https://example.com", authKind: "none", apps: ["x"], hasKey: false };
+  assert.deepEqual(connectionNames([studio, hook]), { a: "Blotato", w: "Webhook" });
+  assert.deepEqual(connectionNames([studio, shop, { ...shop, id: "c" }]), { a: "@sample.studio +1", b: "@client.shop", c: "@client.shop (2)" });
+  assert.deepEqual(connectionNames([hook, { ...hook, id: "v", name: "Other" }]), { w: "My webhook", v: "Other" });
+});
+
+test("A saved key counts as set only at the web address it was saved for", () => {
+  assert.equal(keyMoved("https://a.example/publish", "https://a.example/other?x=1"), false);
+  assert.equal(keyMoved("https://a.example/publish", "https://b.example/publish"), true);
+  assert.equal(keyMoved("https://a.example/publish", "https://a.example:8443/publish"), true);
 });

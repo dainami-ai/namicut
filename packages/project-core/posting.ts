@@ -7,6 +7,8 @@ import type { DeliveryManifest, ExportRecord } from "./delivery";
 
 /** A saved sender as Settings → Integrations sees it: a connection with the apps it can post to, and each app's ticked accounts. */
 export type ConnectionInfo = { id: string; kind: string; name: string; apps: PageApp[]; keyDead?: boolean; targets?: Partial<Record<PageApp, { id: string; label: string; gone?: boolean }[]>> };
+/** "@sample.creator" from "Sample Creator (@sample.creator)"; a Facebook Page or board by its own name. */
+export const accountName = (t: { label: string; pageLabel?: string }) => t.pageLabel ?? /\(?(@[^\s()]+)\)?$/.exec(t.label)?.[1] ?? t.label;
 /**
  * One account on one app through one connection. `account` is the connection's id for it (none for a webhook or your
  * own API, which post wherever they post); `handle` is its name when the connection knows it.
