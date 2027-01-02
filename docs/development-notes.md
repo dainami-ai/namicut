@@ -340,7 +340,7 @@ and `editor_create` pin a session to a project without changing the user's scree
 tool then targets that project even while the user looks at another one. Project tools accept
 an optional `projectId`; one that differs from the pin is refused instead of silently switching.
 A session that never names a project is pinned once to the project on screen at its first project call.
-`editor_show` opens Page, Edit (default) or Post only on request. The desktop confirms navigation and reports focus separately. It leaves window arrangement to the OS. Older reveal requests open Edit, and the old Library placement flag is ignored. There is no edit
+`editor_show` opens Page, Edit (default) or Post only on request. The desktop checks that the requested view opened and reports focus separately. It leaves window arrangement to the OS. Older reveal requests open Edit, and the old Library placement flag is ignored. There is no edit
 lock: many agents and the user edit one project at once, and writes still run one at a time per
 project. Every revision bump gets a receipt (`change-touch.ts`): the objects it touched by kind and
 id, the timeline seconds, and a ripple when a cut or insert moved the timeline (items that only
@@ -837,7 +837,7 @@ Pause closes the current interval. Finish aligns each source to the active inter
 
 Settings → AI models manages app-owned Whisper files and the U²-Net person model. The first integrity check reads each installed file. Readiness and actual use require a matching digest. The editor can reuse verified HyperFrames speech files but cannot remove them. Demucs remains externally managed. Removing an idle model leaves project captions and rendered masks intact. New work needs a verified local copy.
 
-A paired Full agent calling `editor_cutout` gets `awaitingApproval` while the desktop asks for consent. Use the same session, project and asset to check progress. Stop on denial. A later request after a terminal result needs fresh consent. This permission does not allow managing model storage.
+A paired Editor calling `editor_cutout` can reuse an existing cutout or run an installed person model without a prompt. Only a required model download or repair sets `awaitingApproval` while the desktop asks for consent. Poll with the same session, project and asset. Stop on denial. This permission does not allow managing model storage.
 
 The Mac and Windows packages filter foreign ONNX binaries. Keep target runtime aliases and provider libraries until verified with signed builds on each platform. When packaging, inspect the archive root as well as the native modules. An exclusion-only platform override can accidentally include development files.
 

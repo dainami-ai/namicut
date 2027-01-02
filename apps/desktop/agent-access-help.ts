@@ -5,7 +5,6 @@ import { TOOL_METHODS } from "../../packages/mcp/tools";
 
 // Only these fixed messages can cross the paired bridge. Never include arguments or paths.
 const problems = {
-  showCancelled: ["denied", "The user declined switching views. Leave the window alone and continue any requested background edit. Do not ask again."],
   showBusy: ["failed", "NamiCut is busy or a dialog is open. Leave the window alone and continue any requested background edit. The user can open the project from Home."],
   unknown: ["unsupported", "Tool unavailable. Refresh the tool list and call editor_discover."],
   select: ["invalid_input", "No video selected. Call editor_projects, then editor_open with an approved ID."],
@@ -16,6 +15,7 @@ const problems = {
   create: ["denied", "Choose an existing video or ask the owner to allow new videos in Manage access."],
   library: ["denied", "Use project media or ask the owner to enable connected styles and instructions in Manage access."],
   posting: ["denied", "Publishing requests are off. Prepare a local draft with editor_publish_write. The owner controls destinations and delivery."],
+  styleVideo: ["denied", "Choose a video in media/ or the shared source/ folder, or give the exportId of a finished video from the open project."],
   source: ["denied", "Use an available project file under media/ or an approved source/ file. For a local draft cover use cover.add with pick:true."],
   review: ["blocked", "A publishing review is waiting. Have the owner resolve it in Post, then read editor_publish_read again."],
   stale: ["changed", "Draft changed. Read editor_publish_read and review the current version before saving."],

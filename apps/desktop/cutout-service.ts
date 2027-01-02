@@ -7,6 +7,12 @@ import { binary, run } from "../../packages/project-core/store";
 import { cachedCutout, cutoutPath, framePlan, sourceKey, workingSize, type CutoutJob } from "../../packages/project-core/cutout";
 import type { Asset, Project } from "../../packages/project-core/index";
 
+type Model = {
+  ready(): Promise<boolean>;
+  confirmDownload(requestedBy?: string): Promise<boolean>;
+  download(progress: (percent: number) => void): Promise<void>;
+};
+
 /** What the service needs from the open project (ProjectStore). */
 export type CutoutStore = {
   snapshot(): Project | null;
@@ -33,9 +39,10 @@ export class CutoutService {
     for (const [id, task] of this.pending) if (!projectId || id.startsWith(projectId + ":")) task.callers.delete(owner);
   }
   // Polling reads only this session's authorized job. Never re-prompt or start work on a poll.
-  private requests = new WeakMap<object, Map<string, { job: CutoutJob; awaiting: boolean; denied?: boolean }>>();
+  private requests = new WeakMap<object, Map<string, { job: CutoutJob }>>();
+  private downloadDecision = new WeakMap<CutoutJob, "waiting" | "declined">();
   request(session: object, version: number, store: CutoutStore, assetId: string, owner: string,
-    confirm: () => Promise<void>, verify: () => void) {
+    requestedBy: string, verify: () => void) {
     verify();
     const project = store.snapshot();
     if (!project?.assets.some(a => a.id === assetId && a.kind === "video")) throw Error("Choose a video to cut out");
@@ -45,29 +52,24 @@ export class CutoutService {
     this.requests.set(session, requests);
     let receipt = requests.get(key);
     if (!receipt) {
-      const entry = { job: { projectId, assetId, state: "queued", progress: 0 } as CutoutJob, awaiting: true, denied: false };
+      const entry = { job: { projectId, assetId, state: "queued", progress: 0 } as CutoutJob };
       requests.set(key, entry);
       receipt = entry;
-      void confirm().then(async () => {
-        verify();
-        if (store.snapshot()?.id !== projectId) throw Error("Project changed");
-        entry.awaiting = false;
-        const result = await operationScope.run({ check: verify }, () => this.start(store, assetId, false, owner));
+      void operationScope.run({ check: verify }, () => this.start(store, assetId, false, owner, requestedBy)).then(result => {
         verify();
         entry.job = result.state === "queued" || result.state === "running"
           ? this.jobs.get(projectId + ":" + assetId) ?? result : result;
       }).catch(() => {
-        entry.denied = entry.awaiting;
-        entry.awaiting = false;
-        entry.job = { ...entry.job, state: "failed", error: entry.denied ? "Cut-out approval declined or expired" : "Could not start cut-out" };
+        entry.job = { ...entry.job, state: "failed", error: "Could not start cut-out" };
       });
     }
-    const job: CutoutJob = { ...receipt.job };
+    const { job } = receipt;
     if (job.state === "ready" || job.state === "failed") requests.delete(key);
-    return { job, awaitingApproval: receipt.awaiting, denied: !!receipt.denied };
+    const decision = this.downloadDecision.get(job);
+    return { job: { ...job }, awaitingApproval: decision === "waiting", denied: decision === "declined" };
   }
   private queue: Promise<unknown> = Promise.resolve();
-  constructor(private o: { slots?: MediaSlots; prepareModel?: (agent: boolean, progress: (percent: number) => void) => Promise<void>; executable: string; workerPath: string; modelDir: string; scratch: string; onChange: () => void }) {}
+  constructor(private o: { slots?: MediaSlots; model?: Model; executable: string; workerPath: string; modelDir: string; scratch: string; onChange: () => void }) {}
   list(projectId?: string) {
     return [...this.jobs.values()].filter((j) => !projectId || j.projectId === projectId);
   }
@@ -76,7 +78,7 @@ export class CutoutService {
     this.o.onChange();
   }
   /** Starts (or returns) the cut-out of `assetId`. Resolves at once with the job; the work runs in the background. */
-  async start(store: CutoutStore, assetId: string, fast = false, owner?: string): Promise<CutoutJob> {
+  async start(store: CutoutStore, assetId: string, fast = false, owner?: string, requestedBy?: string): Promise<CutoutJob> {
     const p = store.snapshot();
     if (!p) throw new Error("Open a project first");
     const asset = p.assets.find((a) => a.id === assetId);
@@ -101,7 +103,7 @@ export class CutoutService {
       if (!callers.size) throw Error("Cut-out cancelled");
     };
     // Reserve the source before the first file lookup, including cache registration.
-    const ready = operationScope.run({ check }, () => this.prepare(store, p, asset, id, fast, !!owner));
+    const ready = operationScope.run({ check }, () => this.prepare(store, p, asset, id, fast, requestedBy));
     this.pending.set(id, { fast, callers, ready });
     let job: CutoutJob | undefined;
     try {
@@ -113,7 +115,7 @@ export class CutoutService {
       if (!job || job.state === "ready" || job.state === "failed") this.pending.delete(id);
     }
   }
-  private async prepare(store: CutoutStore, p: Project, asset: Asset, id: string, fast: boolean, agent: boolean) {
+  private async prepare(store: CutoutStore, p: Project, asset: Asset, id: string, fast: boolean, requestedBy?: string) {
     const assetId = asset.id;
     const file = await store.assetPath(assetId);
     const key = (fast ? "fast-" : "edge5-") + sourceKey(asset, await fs.stat(file));
@@ -126,9 +128,13 @@ export class CutoutService {
     const job: CutoutJob = { projectId: p.id, assetId, fast, progress: 0, state: "queued" };
     this.jobs.set(id, job);
     this.o.onChange();
-    const work = () => this.run(store, job, asset, file, output, agent);
-    this.queue = this.queue.then(() => this.o.slots ? this.o.slots.run(work) : work())
-      .catch(e => this.set(job, { state: "failed", error: String(e) }))
+    const work = () => this.run(store, job, asset, file, output);
+    this.queue = this.queue.then(async () => {
+      // Serialize model checks, but leave media slots free while a dialog is open.
+      await this.ensureModel(job, requestedBy);
+      checkOperation();
+      return this.o.slots ? this.o.slots.run(work) : work();
+    }).catch(e => this.set(job, { state: "failed", error: String(e?.message || e) }))
       .finally(() => this.pending.delete(id));
     return job;
   }
@@ -146,12 +152,26 @@ export class CutoutService {
     await store.commit({ type: "import", assets: [made], insert: false }, p.revision, { projectId, directory: store.directory });
     return { projectId, assetId, progress: 1, state: "ready", resultId: made.id };
   }
-  private async run(store: CutoutStore, job: CutoutJob, asset: Asset, source: string, output: string, agent: boolean) {
+  private async ensureModel(job: CutoutJob, requestedBy?: string) {
+    checkOperation();
+    const model = this.o.model;
+    if (!model || await model.ready()) return;
+    checkOperation();
+    this.downloadDecision.set(job, "waiting");
+    let approved: boolean;
+    try { approved = await model.confirmDownload(requestedBy); }
+    finally { this.downloadDecision.delete(job); }
+    if (!approved) {
+      this.downloadDecision.set(job, "declined");
+      throw Error("Model download cancelled");
+    }
+    checkOperation();
+    await model.download(percent => this.set(job, { progress: percent / 1000 }));
+  }
+  private async run(store: CutoutStore, job: CutoutJob, asset: Asset, source: string, output: string) {
     this.set(job, { state: "running" });
     const dir = path.join(this.o.scratch, `${job.projectId}-${job.assetId}`.replace(/[^\w.-]/g, "_"));
     try {
-      checkOperation();
-      await this.o.prepareModel?.(agent, percent => this.set(job, { progress: percent / 1000 }));
       checkOperation();
       const probe = JSON.parse(await run(binary("ffprobe"), ["-v", "error", "-select_streams", "v:0", "-show_streams", "-of", "json", source]));
       const s = probe.streams?.[0] ?? {};
@@ -183,8 +203,6 @@ export class CutoutService {
       if (result.error) throw new Error(result.error);
       Object.assign(job, await this.register(store, job.projectId, job.assetId, output));
       this.o.onChange();
-    } catch (e: any) {
-      this.set(job, { state: "failed", error: String(e?.message || e) });
     } finally {
       await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
     }

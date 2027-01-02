@@ -49,8 +49,8 @@ From Home, choose **Connect agent**, then **Try an edit** on a Ready or Connecte
 agent with **Editor** and **Make new projects**. From Home, the example opens
 after you first grant that access. Watch the sample, then choose **Copy prompt**
 and paste it into a new chat in that agent. If the agent cannot see NamiCut, restart
-the agent app and open a new chat. Choose **Allow once** to watch the timeline.
-If you decline or another dialog is open, the agent can keep editing in the
+the agent app and open a new chat. The timeline opens in NamiCut.
+If another dialog is open, the agent can keep editing in the
 background. Open **Hush One** from Home when you're ready.
 
 The agent creates a separate project when you send the prompt. The three
@@ -164,8 +164,12 @@ setup owns its export jobs. Changing a single project leaves other projects runn
 the overall approval can stop unfinished exports. Removing access ends the approval. Stopping a
 session keeps it. Switching off agent access pauses the workspace.
 
-Showing the video, taking over another session, changing shared preferences and
-running cut-out can require a separate decision. Publishing requests always wait
+An Editor can show Page, Edit or Post and run local cut-out without a second prompt.
+A missing or damaged Person cutout model requires approval to download 176 MB.
+With Library access, agents can show styles and attach a sample from the open
+project or a shared source folder when creating or updating a private style.
+Taking over another session, changing shared preferences and removing a Library
+item still require confirmation. Publishing requests always wait
 for a human to review the destinations and content. Local production needs no
 provider key. Paid generation is outside these roles. The host may send project
 content to its model provider and may have separate file or network access.

@@ -475,6 +475,26 @@ async function checkPermissions(call, project, evaluate) {
     await permit("cli","workspace",{library:true,posting:true});
     console.log("Browser import, actions, scoped focus, stale refusal, role changes and cross-client retry verified");
 
+    // A sample and an inline scene use different sources. Saving must return
+    // the Library digest so the next edit can use it immediately.
+    const styleProject = (await run(manual, "editor_create", { name: "Style preview" })).project;
+    const title = await run(manual, "editor_add_motion", {
+      revision: styleProject.revision, start: 0, duration: 1000000,
+      source: '<!doctype html><html><body><main data-composition-id="main" data-duration="1" data-width="320" data-height="180">Title</main><script>window.__timelines={main:{seek(){}}}</script></body></html>',
+    });
+    const style = { action: "draft", revision: title.project.revision, spec: {
+      name: "Sample style", look: "Bold type", workflow: "Start with a title",
+      components: [{ clipId: title.project.clips[0].id, name: "Title", when: "At the start", kind: "graphic" }],
+      sample: { path: "source/sample.mp4" },
+    } };
+    await run(manual, "editor_pack", { ...style, spec: { ...style.spec, sample: { path: process.env.TEST_CLIP } } }, true);
+    const draftStyle = await run(manual, "editor_pack", style);
+    assert.ok(draftStyle.files.some(f => f.path.endsWith("preview.mp4")));
+    const savedStyle = await run(manual, "editor_pack", { ...style, action: "save", digest: draftStyle.review });
+    await run(manual, "editor_library_edit", { action: "draft", id: savedStyle.id, digest: savedStyle.digest,
+      changes: { sample: style.spec.sample } });
+    console.log("Shared style video and follow-up edit verified");
+
     // Posting through an agent: every field of a row, one set by its key and read back. With nothing connected a
     // NamiCut send gets the plain connect answer and NamiCut opens Connect accounts.
     await run(manual, "editor_open", { id: demo.id });

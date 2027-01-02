@@ -6,6 +6,7 @@ import { binary, confined, run, type ProjectStore } from "../project-core/store"
 import { readDelivery, resolveExportPath } from "../project-core/delivery";
 import { privatePackDirectory, resolveLibraryItem } from "./catalogue";
 import { approvedFile, assetRoots } from "../project-core/asset-roots";
+import { operationScope } from "../project-core/operation-scope";
 import { graphicSettings } from "../project-core/graphic-matches";
 import type { Motion } from "../project-core";
 import { loadSourcePackage, validateVariables, type Variable } from "./source-package";
@@ -68,7 +69,7 @@ async function readyScenes(store: ProjectStore, choices: Choice[], temp: string)
   const projectImages = new Set(p.assets.filter(a => a.kind === "image").map(a => a.id));
   for (const c of choices) {
     const clip = p.clips.find(v => v.id === c?.clipId), motion = p.motions.find(v => v.id === clip?.motionId);
-    if (!motion || !["graphic","scene","transition"].includes(c.kind)) throw new Error("Choose a graphic, scene or transition clip.");
+    if (!motion || !["graphic","scene","transition"].includes(c.kind)) throw new Error("Choose a graphic, scene or transition clip. Use sample for a video preview.");
     if (clip?.bindings?.length || motion.media?.length) throw new Error("Remove footage and media bindings from the reusable graphic.");
     const name = prose(c.name,100), when = prose(c.when,240);
     if (names.has(name)) throw new Error("Give each component a unique name.");
@@ -144,7 +145,7 @@ async function probe(file: string) {
 async function readySample(file: string, temp: string) {
   const { seconds, picture, sound } = await probe(file);
   if (/\.mp4$/i.test(file) && picture.codec_name === "h264" && picture.pix_fmt === "yuv420p" && (!sound || sound.codec_name === "aac") && (await fs.stat(file)).size <= SAMPLE) return { file, data: await fs.readFile(file) };
-  const out = path.join(temp, "sample.mp4"), rate = Math.floor(Math.min(3_000_000, SAMPLE * 0.88 * 8 / Math.max(1, seconds) - 128_000)), long = "This video is too long. Choose one under 7 minutes.";
+  const out = path.join(temp, "sample.mp4"), rate = Math.floor(Math.min(3_000_000, SAMPLE * 0.88 * 8 / Math.max(1, seconds) - 128_000)), long = "The style preview must fit in 24 MB. Choose a shorter clip under 7 minutes.";
   if (rate < 250_000) throw new Error(long);
   await run(binary("ffmpeg"), ["-v","error","-nostdin","-y","-i",file,"-map","0:V:0","-map","0:a:0?","-vf","scale=w=1280:h=1280:force_original_aspect_ratio=decrease:force_divisible_by=2",
     "-c:v","libx264","-preset","veryfast","-b:v",String(rate),"-maxrate",String(rate),"-bufsize",String(rate),"-pix_fmt","yuv420p","-c:a","aac","-b:a","128k","-ac","2","-movflags","+faststart",out]);
@@ -168,7 +169,13 @@ const FIELDS = ["name","description","category","needs","text","look","workflow"
 export async function readyChanges(store: ProjectStore, r: RequestedChanges, itemId: string | undefined, temp: string, agent = true): Promise<Changes> {
   if (!r || typeof r !== "object" || Array.isArray(r) || Object.keys(r).some(k => !FIELDS.includes(k))) throw new Error("Use only these changes: " + FIELDS.join(", ") + ".");
   const { addScenes, addSounds, sample, cover, ...words } = r, ready: Changes = { ...words };
-  if (addScenes) ready.addScenes = await readyScenes(store, addScenes, temp);
+  if (addScenes) {
+    // Inline graphics and their validation copies use their own isolated roots.
+    // The agent's shared folders apply to the sample, never to graphic dependencies.
+    const scope = operationScope.getStore();
+    const scenes = () => readyScenes(store, addScenes, temp);
+    ready.addScenes = await (scope?.inputs ? operationScope.run({ check: scope.check }, scenes) : scenes());
+  }
   if (addSounds) ready.addSounds = await readySounds(store, addSounds);
   const film = sample && await readySample(await filmFile(store, sample, agent), temp);
   if (film) ready.sample = film.data;
@@ -234,7 +241,7 @@ export async function authorPack(store: ProjectStore, request: Parameters<typeof
       return { purpose: main.description as string | undefined, choices, audio, retainedSounds: audio.map(s => s.name).filter(n => !heard.has(n)) };
     } });
     if (!save) current();
-    return { ...result, id: result.id!, look, workflow, review, digest: review,
+    return { ...result, id: result.id!, look, workflow, review, digest: result.digest ?? review,
       scope: "Includes source text, embedded artwork and listed files. Review private material and source-only designs before saving. Personal rules stay on their original version. No timeline changes." };
   });
 }

@@ -1,3 +1,4 @@
+import { operationScope } from "../packages/project-core/operation-scope";
 import { authorPack } from "../packages/motion/author-style";
 import { encodeCommunityArchive, installCommunity } from "../packages/motion/community";
 import { grantInstructionDestination } from "../packages/motion/write-folder";
@@ -411,7 +412,7 @@ test("private styles package inline designs without instance copy and retain off
   await commit({type:"import",takeId:"tap",assets:[{id:"tap",takeId:"tap",name:"Tap",kind:"audio",duration:ticks(1),hasAudio:true,path:"media/tap.wav"}]});
   const original = store.snapshot()!;
   const initial = {revision:original.revision,spec:{...spec,components:[pair,art],sounds:[{name:"Tap",assetId:"tap",when:"On entry"}]}};
-  const draft = await authorPack(store,initial);
+  const draft = await operationScope.run({ check() {}, inputs: [] }, () => authorPack(store,initial));
   assert.ok("choices" in draft);
   assert.deepEqual(draft.choices[0].defaults,{left:"Before",right:"After",accent:"#ee6600"});
   assert.deepEqual(draft.choices[0].controls.map(c=>c.id),["left","right","accent"]);
@@ -422,6 +423,7 @@ test("private styles package inline designs without instance copy and retain off
   assert.equal((await listLibrary(root,{kind:"style",query:"Reusable"})).items.length,0);
   assert.ok(!(await fs.readdir(path.join(root,".nami-editor"))).some(p=>p.startsWith(".namicut-draft-")));
   const saved = await authorPack(store,{...initial,digest:draft.review},true);
+  assert.equal(saved.digest, (await readLibraryStyle(root, saved.id)).digest);
   assert.deepEqual(store.snapshot(),original);
   await store.create("Second");
   const replacement = choice(await inline(html("Updated")));

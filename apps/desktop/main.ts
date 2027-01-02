@@ -702,19 +702,21 @@ const audioProcessing = new AudioProcessing(slots);
 /** Make cut-out jobs (person model → see-through file), one at a time in a worker process. */
 const cutouts = new CutoutService({ slots, executable: process.execPath, workerPath: path.join(__dirname, "cutout-worker.cjs"),
   modelDir: path.join(app.getPath("userData"), "models"), scratch: path.join(app.getPath("temp"), "namicut-cutouts"),
-  async prepareModel(agent, progress) {
-    const models = localModels();
-    if (await models.location("person")) return;
-    if (!agent) {
+  model: {
+    ready: async () => !!await localModels().location("person"),
+    async confirmDownload(requestedBy) {
       const answer = await dialog.showMessageBox(win, {
         type: "question", message: "Download Person cutout (176 MB)?",
-        detail: "Background removal runs on this computer. The model will be available offline.",
+        detail: (requestedBy ? requestedBy + "\n" : "") +
+          "Background removal runs on this computer. The model will be available offline.",
         buttons: ["Cancel", "Download"], defaultId: 1, cancelId: 0,
       });
-      if (answer.response !== 1) throw Error("Model download cancelled");
-    }
-    try { await models.download("person", progress, operationScope.getStore()?.check); }
-    catch { throw Error("Person cutout unavailable. Retry in Settings → AI models."); }
+      return answer.response === 1;
+    },
+    async download(progress) {
+      try { await localModels().download("person", progress, operationScope.getStore()?.check); }
+      catch { throw Error("Person cutout unavailable. Retry in Settings → AI models."); }
+    },
   },
   onChange: () => emit({ type: "cutouts", jobs: cutouts.list() }) });
 const runExport = desktopExportRunner(process.execPath,path.join(__dirname,"export-worker.cjs"),resources);
@@ -5843,12 +5845,6 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
       return jobReceipt(exportJobs.get(owned.id, store.root));
     }
     if (name === "editor_show_styles") {
-      const response = await dialog.showMessageBox(win, {
-        type: "question", message: "Show styles in My Library?", detail: row.name,
-        buttons: ["Cancel", "Allow once"], cancelId: 0, defaultId: 0,
-      });
-      check();
-      if (response.response !== 1) return reject();
       return showStyles(session, a, check, id => includesProject(grant, id));
     }
     if (["editor_library_list", "editor_library_get", "editor_library_edit", "editor_library_manage"].includes(name) && !proof.target.projectId) {
@@ -5967,16 +5963,12 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
           buttons: ["Cancel", "Allow once"], cancelId: 0, defaultId: 0,
         });
         verify();
-        if (response.response !== 1) {
-          if (method === "show") throw new AccessProblem("showCancelled");
-          reject();
-        }
+        if (response.response !== 1) reject();
       };
       const perform = async () => {
         verify();
         if (method === "show") {
           const tab: "edit" | "page" | "post" = a.tab ?? "edit";
-          await confirm(`Show ${revealLabels[tab]} in NamiCut?`);
           const result = await reveal({ tab, projectId }, pairs.workspace, verify, row.id);
           if (requested !== name) result.message += " NamiCut no longer arranges windows.";
           return { shownProjectId: projectId, tab, ...result };
@@ -5997,9 +5989,9 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         }
         if (method === "cutout") {
           const result = cutouts.request(session, grant.version, view, args.assetId, row.id,
-            () => confirm("Run local cut-out? First use downloads the 176 MB person model."), verify);
+            row.name + " · " + s.project.name, verify);
           const asset = s.project.assets.find(a => a.id === result.job.resultId);
-          const hint = result.awaitingApproval ? "Waiting for Allow once in NamiCut. Call editor_cutout again with this assetId."
+          const hint = result.awaitingApproval ? "Waiting for the Person cutout download decision in NamiCut. Call editor_cutout again with this assetId."
             : result.job.state === "failed" ? result.job.error
             : asset ? "Use this asset as a file mask. Read the new revision first."
             : "Call editor_cutout again with this assetId to check progress.";
@@ -6057,8 +6049,9 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
         if (method === "pageWrite" && a.ops?.some((op: any) => op.block?.path !== undefined || op.patch?.path !== undefined)) return reject();
 
         // No implicit access to the workspace's settings or other project folders.
+        const sample = method === "privatePack" ? args.spec?.sample : method === "libraryEdit" ? args.changes?.sample : undefined;
         const inputs = ["import", "materialsImport", "motion", "motionRefresh", "motionProject",
-          "replaceMedia", "transcriptImport", "pageWrite", "publishWrite"].includes(method) || method === "libraryEdit" && args.changes?.sample?.path !== undefined
+          "replaceMedia", "transcriptImport", "pageWrite", "publishWrite"].includes(method) || sample?.path !== undefined
           ? await inputRoots(view.directory, row, store.root, app.getPath("userData"), method === "import" ? s.project.library?.style : undefined) : undefined;
         verify();
         if (method === "import" && inputs && !args.browser && Array.isArray(args.files)) {
@@ -6188,7 +6181,7 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
   };
   const result = await run().catch(error => {
     if (error instanceof Error && /^(Folder access required for |Use a (visible )?file in a shared source folder|File unavailable:|Expected a file:|Select a source folder in Manage access)/.test(error.message))
-      throw new AccessProblem("source");
+      throw new AccessProblem(name === "editor_pack" || name === "editor_library_edit" ? "styleVideo" : "source");
     throw error;
   });
   check();

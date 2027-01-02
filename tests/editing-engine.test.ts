@@ -873,34 +873,72 @@ test("captions count all contiguous pieces of a word without combining separate 
   assert.throws(()=>edit(p,{type:"captions"}),/short word fragments/);
 });
 
-test("cutout polling is scoped, prompts once and never submits after revocation", async () => {
-  const p = fixture();
-  const service = new CutoutService({workerPath:"",executable:"",scratch:"",modelDir:"",onChange(){}});
-  const store = {snapshot:()=>p} as Parameters<typeof service.start>[0];
-  let prompts = 0, starts = 0, valid = true;
-  service.start = async () => {
-    starts++;
-    return { state:"ready", resultId:"matte", assetId:"v", projectId:p.id, progress:1 };
-  };
-  const session = {}, second = {};
-  const poll = (caller:object, allow=true) => service.request(caller, 1, store, "v", "owner", async () => {
-    prompts++;
-    if (!allow) throw Error("declined");
-  }, () => { if (!valid) throw Error("revoked"); });
-  assert.ok(poll(session).awaitingApproval);
-  assert.ok(poll(session).awaitingApproval);
-  assert.equal(prompts, 1);
-  assert.ok(poll(second,false).awaitingApproval);
-  await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(poll(second).denied, true);
-  assert.equal(poll(session).job.resultId, "matte");
-  assert.equal(prompts, 2);
-  assert.equal(starts, 1);
-  assert.ok(poll(session).awaitingApproval);
-  valid = false;
-  await new Promise(resolve=>setImmediate(resolve));
-  assert.throws(()=>poll(session), /revoked/);
-  assert.equal(starts,1);
+test("cutout polls share one download decision and recheck access before downloading", { timeout: 10000 }, async t => {
+  const p = fixture(), dir = await fs.mkdtemp(path.join(os.tmpdir(), "model-check-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "source");
+  await fs.writeFile(file, "source");
+  const store = { directory: dir, snapshot: () => p, assetPath: async () => file,
+    async readMedia() { throw Error("unexpected import"); }, async commit() {} };
+  for (const decision of ["cancel", "revoke", "allow", "installed"]) {
+    let prompts = 0, downloads = 0, checks = 0, valid = true;
+    let decide!: (answer: boolean) => void, prompted!: () => void, failed!: () => void;
+    const answering = new Promise<boolean>(resolve => { decide = resolve; });
+    const shown = new Promise<void>(resolve => { prompted = resolve; });
+    const stopped = new Promise<void>(resolve => { failed = resolve; });
+    const slots = new MediaSlots();
+    const service = new CutoutService({ slots, workerPath: "", executable: "", scratch: dir, modelDir: dir,
+      onChange() { if (service.list()[0].state === "failed") failed(); },
+      model: {
+        async ready() { checks++; return decision === "installed"; },
+        async confirmDownload() { prompts++; prompted(); return answering; },
+        async download() { downloads++; throw Error("simulated network failure"); },
+      },
+    });
+    const session = {};
+    const poll = (caller = session) => service.request(caller, 1, store, "v", "owner", "Test agent", () => {
+      if (!valid) throw Error("revoked");
+    });
+    assert.equal(poll().awaitingApproval, false);
+    const other = {};
+    assert.equal(poll(other).denied, false);
+    if (decision !== "installed") {
+      await shown;
+      assert.ok(poll().awaitingApproval);
+      assert.ok(poll(other).awaitingApproval);
+      await slots.run(async () => {}); // A pending decision cannot block unrelated work.
+      assert.equal(downloads, 0);
+      valid = decision !== "revoke";
+      decide(decision !== "cancel");
+    }
+    // The installed case reaches the invalid fixture's media probe without a download.
+    await stopped;
+    assert.equal(checks, 1);
+    assert.equal(prompts, decision === "installed" ? 0 : 1);
+    assert.equal(downloads, decision === "allow" ? 1 : 0);
+    if (valid) {
+      const result = poll();
+      assert.equal(result.job.state, "failed");
+      assert.equal(result.awaitingApproval, false);
+      assert.equal(result.denied, decision === "cancel");
+      assert.equal(poll(other).denied, result.denied);
+    } else assert.throws(() => poll(), /revoked/);
+  }
+});
+
+test("a cached cutout skips even the model readiness check", async t => {
+  const p = fixture(), dir = await fs.mkdtemp(path.join(os.tmpdir(), "cached-matte-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const asset = p.assets[0], file = path.join(dir, "source");
+  await fs.writeFile(file, "source");
+  const cached = cutoutPath(asset, "edge5-" + sourceKey(asset, await fs.stat(file)));
+  p.assets.push({ ...asset, id: "cached", path: cached, cutoutFor: asset.id });
+  const service = new CutoutService({ workerPath: "", executable: "", scratch: dir, modelDir: dir,
+    onChange() {}, model: { async ready() { throw Error("unexpected model check"); },
+      async confirmDownload() { throw Error("unexpected prompt"); }, async download() { throw Error("unexpected download"); } } });
+  const store = { directory: dir, snapshot: () => p, assetPath: async () => file,
+    async readMedia() { throw Error("unexpected import"); }, async commit() {} };
+  assert.equal((await service.start(store, "v", false, "owner")).resultId, "cached");
 });
 
 test("a textured target can turn, grow and reappear after two missing frames", () => {

@@ -4,6 +4,14 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.19.3 — 2027-01-02 — Fewer interruptions while editing with an agent
+
+1. Run local cutouts without repeated prompts once the model is installed.
+2. Ask your agent to show a video, script, post draft or style without another confirmation.
+3. Use your own video from a shared folder as a style preview and keep editing the style after saving.
+
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.19.3)
+
 ## 0.19.2 — 2027-01-02 — Disconnect any posting account
 
 1. Disconnect any posting connection, and its saved key is deleted from your computer.
