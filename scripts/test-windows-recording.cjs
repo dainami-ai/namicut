@@ -103,6 +103,13 @@ module.exports = async function testRecording(call, evaluate, ffprobe, ffmpeg, w
         assert.ok(pixel[0] < 60 && pixel[1] > 190 && pixel[2] < 60, "Expected generated green window");
       }
       const originals = fs.readdirSync(take).filter(name => name.endsWith(".webm"));
+      // Screen plus camera on a small PC is the only recording that uses H.264.
+      const small = require("node:os").cpus().length < 8 && roles.includes("screen") && roles.includes("camera");
+      for (const name of originals.filter(name => /^(screen|camera)-/.test(name))) {
+        const { stdout: codec } = await run(ffprobe, ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name",
+          "-of", "default=nw=1:nk=1", path.join(take, name)], { windowsHide: true });
+        assert.equal(codec.trim(), small ? "h264" : "vp8", name);
+      }
       const sizes = () => originals.map(name => fs.statSync(path.join(take, name)).size);
       const before = sizes();
       // Exercise the standalone CLI without blocking the editor during take import.
@@ -118,6 +125,32 @@ module.exports = async function testRecording(call, evaluate, ffprobe, ffmpeg, w
       assert.equal(require("electron").BrowserWindow.getAllWindows().length, 1, "Recorder windows still open");
       console.log("Recording verified", roles.join(", "), lengths, "seconds excluding pause");
     };
+    // The recorder window dies mid-recording: the take is still saved and the editor is free again.
+    const crash = async options => {
+      await evaluate("window.recordingTest.length = 0");
+      await call("create", { name: "Crash test" });
+      await call("capture", { ...options, fps: 30, countdownSeconds: 0 });
+      await wait("recording");
+      await delay(3000);
+      const { webContents } = require("electron");
+      const recorder = webContents.getAllWebContents().find(wc => wc.getURL().includes("windows-media.html"));
+      assert.ok(recorder, "Recorder window not found");
+      recorder.forcefullyCrashRenderer();
+      let events = [];
+      for (let i = 0; i < 450 && !events.some(e => e.type === "takeReady"); i++) {
+        await delay(100);
+        events = await evaluate("window.recordingTest");
+      }
+      assert.ok(events.some(e => e.type === "takeReady"), "Crashed recording was not saved");
+      assert.ok(events.some(e => /closed unexpectedly.*saved/.test(e.message || "")), "Missing crash message");
+      const { project, projectDirectory } = await call("state");
+      for (const s of project.takes.at(-1).capture.sources) {
+        const { stdout } = await run(ffprobe, ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1",
+          path.join(projectDirectory, project.assets.find(a => a.id === s.assetId).path)], { windowsHide: true });
+        assert.ok(Number(stdout) > 1.5 && Number(stdout) < 4.5, s.role + " length " + stdout);
+      }
+      console.log("Crashed recorder kept its take");
+    };
     if (!windowOnly) {
       const sources = await call("sources");
       const camera = sources.cameras.find(d => /fake/i.test(d.name));
@@ -125,6 +158,7 @@ module.exports = async function testRecording(call, evaluate, ffprobe, ffmpeg, w
       assert.ok(camera && mic, "Missing Chromium test devices");
       const options = { kind: "camera", cameraId: camera.id, microphone: true, microphoneId: mic.id };
       await record(options, ["camera", "microphone"]);
+      await crash(options);
       // Quit with a live preview as well as with a closed studio in the window phase.
       await evaluate("window.recordingTest.length = 0");
       await call("preview", { ...options, sessionId: "quit-check" });
@@ -160,6 +194,9 @@ module.exports = async function testRecording(call, evaluate, ffprobe, ffmpeg, w
     }
     assert.ok(source && child.exitCode === null, "Generated window missing from picker");
     await record({ kind: "window", sourceId: source.id }, ["screen"]);
+    const fake = (await call("sources")).cameras.find(d => /fake/i.test(d.name));
+    assert.ok(fake, "Missing Chromium test camera");
+    await record({ kind: "window", sourceId: source.id, cameraId: fake.id }, ["camera", "screen"]);
     // A window on top of the recorded one keeps its pointer and clicks out of the recording.
     const { BrowserWindow } = require("electron");
     const x = Math.round(source.x + source.logicalWidth / 2), y = Math.round(source.y + source.logicalHeight / 2);

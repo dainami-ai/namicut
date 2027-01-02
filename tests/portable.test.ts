@@ -184,7 +184,9 @@ test("failed Windows tool replacement restores the previous tools and allows a r
   }
 });
 
-import { segmentName, trackArgs } from "../apps/desktop/windows-tracks";
+import { runInNewContext } from "node:vm";
+import { readFileSync } from "node:fs";
+import { needsH264, RecordingWatch, segmentName, trackArgs } from "../apps/desktop/windows-tracks";
 test("Windows capture segments stay confined and use a shared pause-free timeline", () => {
   assert.equal(segmentName("system", 1), "system-1.webm");
   assert.throws(() => segmentName("../screen" as any, 0));
@@ -199,6 +201,59 @@ test("Windows capture segments stay confined and use a shared pause-free timelin
     assert.match(filter, audio ? /end_sample=60000\b/ : /end_frame=38\b/);
     assert.match(filter, audio ? /end_sample=38400\b/ : /end_frame=24\b/);
     assert.match(filter, /concat=n=2/);
+  }
+});
+test("only screen plus camera beyond what a Windows PC can do in VP8 records H.264", () => {
+  const hd = 1920 * 1080, uhd = 3840 * 2160, both = new Set(["screen", "camera"] as const);
+  assert.equal(needsH264(new Set(["screen", "camera", "microphone"]), 4, hd), true);
+  assert.equal(needsH264(both, 8, hd), false);
+  assert.equal(needsH264(both, 8, 2560 * 1440), false);
+  assert.equal(needsH264(both, 8, uhd), true);
+  assert.equal(needsH264(both, 16, uhd), false);
+  assert.equal(needsH264(new Set(["screen", "microphone"]), 4, uhd), false);
+  assert.equal(needsH264(new Set(["camera"]), 2, 0), false);
+});
+test("the Windows recorder is rescued when stuck, never for a hiccup, silence or a pause", () => {
+  const ticks = (watch: RecordingWatch, limit = 100) => { for (let i = 1; i <= limit; i++) if (watch.tick()) return i; return 0; };
+  const watch = new RecordingWatch();
+  assert.equal(ticks(watch), 0, "before recording");
+  watch.recording(["screen", "camera", "microphone"]);
+  watch.wrote("microphone"); watch.wrote("screen");
+  assert.equal(ticks(watch), 10, "the camera never started");
+  watch.recording(["screen", "camera"]);
+  for (let i = 0; i < 20; i++) { watch.wrote("screen"); watch.wrote("camera"); assert.equal(ticks(watch, 29), 0, "a hiccup"); }
+  assert.equal(ticks(watch), 1, "one video silent for 30 seconds");
+  watch.idle();
+  assert.equal(ticks(watch), 0, "paused");
+  watch.recording(["microphone", "system"]);
+  assert.equal(ticks(watch), 0, "sound only, silent");
+  watch.ending();
+  assert.equal(ticks(watch, 29), 0);
+  watch.wrote("microphone");
+  assert.equal(ticks(watch), 30, "Stop hangs");
+  watch.recording(["screen", "microphone"]);
+  watch.ending();
+  let waited = 1;
+  while (!watch.tick() && waited < 500) { waited++; watch.wrote("microphone"); if (waited === 60) watch.ending(); }
+  assert.equal(waited, 120, "sound keeps coming while the video hangs");
+});
+test("a Windows H.264 picture fits the encoder and other recordings keep their size", () => {
+  const scope: any = { require: () => ({ ipcRenderer: { on() {}, send() {} }, contextBridge: { exposeInMainWorld() {} } }) };
+  runInNewContext(readFileSync("apps/desktop/windows-media.cjs", "utf8"), scope);
+  const size = (w: number, h: number, h264: boolean, fps = 30) => [...scope.pictureSize(w, h, 3840, h264, fps)];
+  assert.deepEqual(size(1366, 768, false), [1366, 768]);
+  assert.deepEqual(size(5120, 2881, false), [3840, 2160]);
+  assert.deepEqual(size(1920, 1080, true), [1920, 1080]);
+  assert.deepEqual(size(3840, 2160, true), [3840, 2160]);
+  assert.deepEqual(size(3840, 2160, true, 60), [2688, 1512]);
+  assert.deepEqual(size(2560, 1440, true, 60), [2560, 1440]);
+  assert.deepEqual(size(3840, 2160, false, 60), [3840, 2160]);
+  for (const [w, h] of [[1366, 768], [3840, 2560], [3000, 6000], [5120, 1440], [1283, 719], [50, 51], [2, 2]]) {
+    const [width, height] = size(w, h, true);
+    assert.equal(width % 16, 0);
+    assert.equal(height % 2, 0);
+    assert.ok(height <= 4096 && width / 16 * Math.ceil(height / 16) <= 36864, width + "x" + height);
+    if (w > 50) assert.ok(Math.abs(width / height / (w / h) - 1) < 0.003, "shape kept: " + width + "x" + height);
   }
 });
 import "./cutout.test";

@@ -2,13 +2,14 @@ import { app, BrowserWindow, desktopCapturer, screen, session } from "electron";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { promises as fs } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { PassThrough, Writable } from "node:stream";
 import { validRegion } from "../../packages/project-core/capture-selection";
 import type { CursorFileV2 } from "../../packages/project-core/cursor-data";
 import { run } from "../../packages/project-core/store";
-import { finishTrack, segmentName, type Track } from "./windows-tracks";
+import { finishTake, needsH264, RecordingWatch, segmentName, type Track } from "./windows-tracks";
 
 function geometry() {
   return path.join(app.isPackaged ? path.join(process.resourcesPath, "app.asar.unpacked", "dist") : __dirname, "nami-geometry.exe");
@@ -122,7 +123,10 @@ export class WindowsRecorder extends EventEmitter {
       const message = JSON.parse(chunk.toString());
       if (message.action === "start") void this.start(message).catch(error => this.fail(error));
       else if (message.action === "stop" && !this.ready) this.kill();
-      else this.window?.webContents.send("recorder:control", message);
+      else if (!this.finishing) {
+        this.window?.webContents.send("recorder:control", message);
+        if (message.action === "pause" || message.action === "stop") this.ending?.(message.action);
+      }
       done();
     } catch (error) { done(error as Error); }
   } });
@@ -131,6 +135,8 @@ export class WindowsRecorder extends EventEmitter {
   private ready = false;
   private pointer?: ReturnType<typeof pointer>;
   private finishing = false;
+  private ending?: (action: "pause" | "stop") => void;
+  private timer?: ReturnType<typeof setInterval>;
   private send(event: object) { this.stdout.write(JSON.stringify(event) + "\n"); }
   private fail(error: unknown) {
     if (this.exitCode !== null) return;
@@ -141,6 +147,7 @@ export class WindowsRecorder extends EventEmitter {
     if (this.exitCode !== null) return false;
     this.exitCode = 0;
     this.pointer?.stop();
+    clearInterval(this.timer);
     if (active === this.window) { active = undefined; selected = undefined; loopback = false; }
     if (this.window && !this.window.isDestroyed()) this.window.destroy();
     this.stdout.end();
@@ -189,16 +196,71 @@ export class WindowsRecorder extends EventEmitter {
     // Preview closes stdin with the stop command. Let the media window release
     // its devices and meters before destroying it. stopPreview bounds this wait.
     if (!preview) this.stdin.once("finish", () => this.kill());
-    wc.once("render-process-gone", () => this.fail("Recorder closed unexpectedly"));
+    const watch = new RecordingWatch();
+    // The part being recorded, on this process's own clock. The recorder window may be too busy to answer.
+    let part: { start: number; written: number; end: number } | undefined;
+    let stopping = false, writing: Promise<unknown> = Promise.resolve();
+    /** `open`: the last part was cut short. `dropped`: a part was running and nothing of it reached the disk. */
+    const finish = async (problem = "", open = false, dropped = false) => {
+      this.finishing = true;
+      clearInterval(this.timer);
+      const cursor = this.pointer?.stop();
+      this.pointer = undefined;
+      const none = { files: [], lost: [] as Track[], cut: false };
+      const { files, lost, cut } = !durations.length ? none : await finishTake(directory, [...roles], durations, fps, open)
+        .catch(error => { if (problem) return none; throw error; });
+      if (files.length && cursor) await fs.writeFile(path.join(directory, "cursor.json"), JSON.stringify(cursor.data), { flag: "wx" });
+      const names = { screen: "screen", camera: "camera", microphone: "microphone", system: "system sound" };
+      const missing = lost.length && `The ${lost.map(role => names[role]).join(" and ")} could not be saved.`;
+      const outcome = files.length ? problem && (cut || dropped ? "Only the part before the last pause is saved." : "Everything before that is saved.")
+        : roles.has("screen") && roles.has("camera")
+        ? "Nothing could be saved. Try recording only the screen or only the camera." : "Nothing could be saved. Close other apps and try again.";
+      if (problem || missing) this.send({ event: "error", message: [problem, missing, (!missing || cut || dropped) && outcome].filter(Boolean).join(" ") });
+      this.send({ event: "stopped", files, screenFPS: fps, cursorBaked: true,
+        ...(files.length && cursor ? { cursor: "cursor.json", cursorError: cursor.lost } : {}) });
+    };
+    /** The recorder window is stuck or gone: close it and build the take from what reached the disk. */
+    const rescue = async (problem: string) => {
+      this.finishing = true;
+      clearInterval(this.timer);
+      if (!w.isDestroyed()) w.destroy();
+      this.send({ event: "warning", code: "recorderStalled", active: true, message: "Recording stopped. Saving…" });
+      await writing;
+      const duration = part ? Math.round((Math.min(part.written, part.end) - part.start) * 1000) : 0;
+      if (duration > 0) {
+        await fs.writeFile(path.join(directory, "interval-" + durations.length + ".json"),
+          JSON.stringify({ duration, fps, roles: [...roles] }), { flag: "wx" });
+        durations.push(duration);
+      }
+      await finish(problem, duration > 0, !!part && duration <= 0);
+    };
+    const broken = (problem: string) => {
+      if (this.finishing || this.exitCode !== null) return;
+      if (part || durations.length) void rescue(problem).catch(error => this.fail(error));
+      else this.fail(problem);
+    };
+    this.ending = action => {
+      if (action === "stop") stopping = true;
+      if (part) part.end = Math.min(part.end, performance.now());
+      if (part || stopping) watch.ending();
+    };
+    if (!preview) this.timer = setInterval(() => { if (watch.tick()) broken("This PC couldn't keep up, so recording stopped."); }, 1000);
+    wc.once("render-process-gone", () => broken("The recorder closed unexpectedly."));
     wc.ipc.handle("recorder:write", async (e, role: Track, index: number, bytes: ArrayBuffer) => {
       if (preview || e.senderFrame !== wc.mainFrame || !roles.has(role) || index !== durations.length ||
           !(bytes instanceof ArrayBuffer) || bytes.byteLength > 64 * 1024 ** 2) throw Error("Invalid recording data");
-      await fs.appendFile(path.join(directory, segmentName(role, index)), Buffer.from(bytes));
+      const write = fs.appendFile(path.join(directory, segmentName(role, index)), Buffer.from(bytes));
+      writing = Promise.allSettled([writing, write]);
+      await write;
+      watch.wrote(role);
+      if (part) part.written = performance.now();
     });
     wc.ipc.handle("recorder:segment", async (e, index: number, duration: number) => {
       if (preview || e.senderFrame !== wc.mainFrame || index !== durations.length ||
           !Number.isSafeInteger(duration) || duration <= 0) throw Error("Invalid recording interval");
       durations.push(duration);
+      part = undefined;
+      if (stopping) watch.ending(); else watch.idle();
       this.pointer?.advance(duration);
       await fs.writeFile(path.join(directory, "interval-" + index + ".json"),
         JSON.stringify({ duration, fps, roles: [...roles] }), { flag: "wx" });
@@ -206,25 +268,13 @@ export class WindowsRecorder extends EventEmitter {
     wc.ipc.on("recorder:event", (e, event) => {
       if (e.senderFrame !== wc.mainFrame || this.finishing || this.exitCode !== null) return;
       if (["preview-ready", "recording", "finalize"].includes(event.event)) clearTimeout(startup);
-      if (event.event === "fatal") return this.fail(event.message);
+      if (event.event === "fatal") return broken(event.message);
       if (event.event === "finalize") {
-        this.finishing = true;
-        const cursor = this.pointer?.stop();
-        this.pointer = undefined;
-        void (async () => {
-          if (preview) {
-            this.send({ event: "preview-stopped" });
-            this.kill();
-            return;
-          }
-          const files = [];
-          if (durations.length) {
-            if (cursor) await fs.writeFile(path.join(directory, "cursor.json"), JSON.stringify(cursor.data), { flag: "wx" });
-            for (const role of roles) files.push(await finishTrack(directory, role, durations, fps));
-          }
-          this.send({ event: "stopped", files, screenFPS: fps, cursorBaked: true,
-            ...(cursor ? { cursor: "cursor.json", cursorError: cursor.lost } : {}) });
-        })().catch(error => this.fail(error));
+        if (preview) {
+          this.finishing = true;
+          this.send({ event: "preview-stopped" });
+          this.kill();
+        } else void finish().catch(error => this.fail(error));
         return;
       }
       if (!["recording", "paused", "frame", "level", "preview-ready", "error", "countdown"].includes(event.event)) return;
@@ -232,12 +282,18 @@ export class WindowsRecorder extends EventEmitter {
         this.pointer ??= pointer(targetWindow ? request.sourceId : 0, area);
         this.pointer.start();
       }
+      if (event.event === "recording" && !preview) {
+        const now = performance.now();
+        part = { start: now, written: now, end: Infinity };
+        if (stopping) this.ending?.("stop"); else watch.recording(roles);
+      }
       if (event.event === "paused") this.pointer?.pause();
       this.send(event);
     });
     await w.loadFile(path.join(__dirname, "windows-media.html"));
     if (w.isDestroyed()) return;
-    const options = { kind: request.kind, preview: !!preview, fps, region, systemAudio: loopback,
+    const options = { kind: request.kind, preview: !!preview, fps, region,
+      h264: !preview && needsH264(roles, os.cpus().length, area ? area.width * area.height : 0), systemAudio: loopback,
       cameraId: request.cameraId, cameraBox: !!request.cameraBox, cameraMirrored: !!request.cameraMirrored,
       microphone: !!request.microphone, microphoneId: request.microphoneId,
       countdownSeconds: Math.min(10, Math.max(0, Math.floor(Number(request.countdownSeconds) || 0))) };

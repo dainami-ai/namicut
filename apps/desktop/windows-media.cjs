@@ -15,6 +15,19 @@ function enqueue(fn) {
   });
 }
 
+/** Picture size that gets recorded. H.264 needs whole 16-pixel blocks across and at most 4096 a side and 36,864 blocks.
+    Above 30 fps a video chip falls behind on 4K and loses the end, so fewer blocks. */
+function pictureSize(width, height, limit, h264, fps) {
+  if (!h264) {
+    const ratio = Math.min(1, limit / width);
+    return [width, height].map(n => Math.max(2, 2 * Math.floor(n * ratio / 2)));
+  }
+  let across = Math.max(1, Math.floor(Math.min(limit, width) / 16));
+  const down = () => Math.max(2, 2 * Math.round(across * 8 * height / width));
+  while (across > 1 && (down() > 4096 || across * Math.ceil(down() / 16) > (fps > 30 ? 16000 : 36864))) across--;
+  return [across * 16, down()];
+}
+
 async function videoInput(role, stream, mirror) {
   const video = document.createElement("video");
   video.muted = true;
@@ -24,9 +37,7 @@ async function videoInput(role, stream, mirror) {
   const crop = region || { x: 0, y: 0, width: 1, height: 1 };
   const canvas = document.createElement("canvas");
   const size = options.preview ? 720 : 3840;
-  const ratio = Math.min(1, size / (crop.width * video.videoWidth));
-  canvas.width = Math.max(2, 2 * Math.floor(crop.width * video.videoWidth * ratio / 2));
-  canvas.height = Math.max(2, 2 * Math.floor(crop.height * video.videoHeight * ratio / 2));
+  [canvas.width, canvas.height] = pictureSize(crop.width * video.videoWidth, crop.height * video.videoHeight, size, options.h264, options.fps);
   const ctx = canvas.getContext("2d", { alpha: false });
   if (mirror) { ctx.translate(canvas.width, 0); ctx.scale(-1, 1); }
   function draw() {
@@ -117,7 +128,7 @@ function begin() {
     const audio = !stream.getVideoTracks().length;
     const writer = new MediaRecorder(stream, audio
       ? { mimeType: "audio/webm;codecs=opus", audioBitsPerSecond: 192000 }
-      : { mimeType: "video/webm;codecs=vp8", videoBitsPerSecond: 12000000 });
+      : { mimeType: "video/webm;codecs=" + (options.h264 ? "h264" : "vp8"), videoBitsPerSecond: 12000000 });
     const index = segment;
     let writes = Promise.resolve(), failure, queued = 0;
     writer.ondataavailable = ({ data }) => {
