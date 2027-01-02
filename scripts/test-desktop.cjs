@@ -1126,7 +1126,7 @@ async function exercise(win) {
 if (!process.versions.electron) run();
 else {
   const { app } = require("electron");
-  if (testRecording && process.env.TEST_PHASE === "camera") app.commandLine.appendSwitch("use-fake-device-for-media-stream");
+  if (testRecording && ["window", "camera"].includes(process.env.TEST_PHASE)) app.commandLine.appendSwitch("use-fake-device-for-media-stream");
   app.setAppPath(path.resolve(__dirname, ".."));
   const fail = error => { console.error(error); app.exit(1); };
   process.on("unhandledRejection", fail);
