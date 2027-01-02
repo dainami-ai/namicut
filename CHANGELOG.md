@@ -7,19 +7,14 @@ paths, keys, customer or test project names, and no internal file or function na
 ## 0.19.3 — 2027-01-02 — Fewer interruptions while editing with an agent
 
 1. Run local cutouts without repeated prompts once the model is installed.
-2. Ask your agent to show a video, script, post draft or style without another confirmation.
+2. Disconnect any posting account and delete its saved key from your computer.
 3. Use your own video from a shared folder as a style preview and keep editing the style after saving.
+4. Ask your agent to show a video, script, post draft or style without another confirmation.
+5. See which account each connection is for when you have more than one.
+6. A saved key is only sent to the address you saved it for, and a new address asks for its key again.
+7. NamiCut now ignores startup options that other programs could use to look inside it.
 
 [Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.19.3)
-
-## 0.19.2 — 2027-01-02 — Disconnect any posting account
-
-1. Disconnect any posting connection, and its saved key is deleted from your computer.
-2. See which account each connection is for when you have more than one.
-3. A saved key is only sent to the address you saved it for, and a new address asks for its key again.
-4. NamiCut now ignores startup options that other programs could use to look inside it.
-
-[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.19.2)
 
 ## 0.19.1 — 2027-01-02 — Safer recording on Windows
 
