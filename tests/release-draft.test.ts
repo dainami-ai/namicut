@@ -18,14 +18,26 @@ function fixture(t: { after(run: () => void): void }) {
     name: plan.title, body: plan.body, assets: [] as Array<typeof assets[number] & {state:string}>,
     draft: true, prerelease: false };
   const calls = { creates: 0, writes: [] as string[], publishes: 0, guards: 0, attempts: 0 };
-  const fault = { before: "", after: "", lostPatch: false, changed: false, http500: 0, lostUpload: false };
+  const fault = { replaceOnUpload: false, before: "", after: "", lostPatch: false, changed: false, http500: 0, lostUpload: false };
   // Exercise the CLI adapter without running the CLI, accessing a repository or reading a token.
   const remote = github((args: string[], options?: {input:string}) => {
     const ok = (data: unknown) => ({ status: 0, stdout: JSON.stringify(data) });
-    if (args[0] === "release") {
-      assert.equal(args[1], "upload");
-      assert(!args.includes("--clobber"));
-      const name = args[3];
+    if (args[0] === "release" || args[1].startsWith("https://uploads.github.com/")) {
+      // The original draft disappears after the last read. A public replacement
+      // has the same tag. A tag lookup here would write to that replacement.
+      if (fault.replaceOnUpload) {
+        row.id = 99;
+        row.draft = false;
+        if (args[0] === "release" || args[1].includes("/releases/99/")) calls.writes.push("replacement");
+        else assert.match(args[1], /\/releases\/42\/assets[?]name=/);
+        return { status: 1, stderr: "HTTP 404" };
+      }
+      assert.equal(args[0], "api");
+      assert(args.includes("--input"));
+      const name = args[args.indexOf("--input") + 1];
+      assert.equal(args[1], "https://uploads.github.com/repos/o/r/releases/42/assets?name=" + encodeURIComponent(name));
+      assert.equal(args[args.indexOf("-X") + 1], "POST");
+      assert(args.includes("Content-Type: application/octet-stream"));
       calls.attempts++;
       if (fault.http500 > 0) { fault.http500--; return { status: 1, stderr: "HTTP 500" }; }
       if (fault.before === name) throw Error("interrupted");
@@ -60,6 +72,15 @@ function fixture(t: { after(run: () => void): void }) {
   } });
   return { plan, files, row, remote, calls, fault, run };
 }
+
+test("replacing a verified draft under the same tag cannot redirect an upload", t => {
+  const { run, calls, fault } = fixture(t);
+  run(false);
+  fault.replaceOnUpload = true;
+  assert.throws(() => run(), /identity/);
+  assert.deepEqual(calls.writes, []);
+  assert.equal(calls.publishes, 0);
+});
 
 test("release preview and restart at every transfer preserve exactly one draft and upload per asset", t => {
   for (const point of ["before", "after"] as const) for (let i = 0; i < 6; i++) {

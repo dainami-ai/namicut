@@ -65,7 +65,7 @@ function deliver({ plan, files, receipt, publish, remote, recheck }) {
   for (const [i, file] of assets.entries()) {
     if (state.seen.has(file.name)) continue;
     for (let attempt = 0; attempt < 2; attempt++) {
-      const retryable = remote.upload(files[i]);
+      const retryable = remote.upload(id, files[i]);
       state = read();
       if (state.seen.has(file.name) || !retryable) break;
     }
@@ -105,9 +105,13 @@ function github(gh, repo, tag) {
       if (result.status !== 0) throw Error("Unconfirmed draft creation. Inspect GitHub before retrying.");
       return JSON.parse(result.stdout).id;
     },
-    upload(file) {
-      console.log("Uploading", path.basename(file));
-      const result = gh(["release", "upload", tag, file, "--repo", repo]);
+    upload(id, file) {
+      // A tag can be reassigned between verification and upload. Address only the
+      // verified release on GitHub's fixed upload host, including on retries.
+      const name = path.basename(file);
+      const url = `https://uploads.github.com/${releases}/${id}/assets?name=${encodeURIComponent(name)}`;
+      console.log("Uploading", name);
+      const result = gh(["api", url, "-X", "POST", "-H", "Content-Type: application/octet-stream", "--input", file]);
       return result.status !== 0 && /HTTP 5\d\d|timeout|ECONNRESET|unexpected EOF/i.test(result.stderr);
     },
     publish(id) {
