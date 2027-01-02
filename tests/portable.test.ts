@@ -1,3 +1,4 @@
+import "./codeql-scope.test";
 import "./release-text.test";
 import "./public-updates.test";
 import "./release-windows.test";
