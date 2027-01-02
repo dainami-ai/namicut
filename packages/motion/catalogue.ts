@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { audioFile, browseMatch, type BrowseFilters } from "./library-browse";
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -122,7 +123,7 @@ function item(c: LibraryCollection, kind: ItemKind, itemPath: string, m: any = {
 export async function discoverCollections(root: LibraryRoot, options?: { instructionsOnly: true; signal: AbortSignal }): Promise<LibraryCollection[]> {
   await available(root);
   const collections: LibraryCollection[] = [];
-  async function discover(directory: string) {
+  async function discover(directory: string, output = collections) {
     options?.signal.throwIfAborted();
     const c: LibraryCollection = { id: `${root.id}:${directory || "root"}`, rootId: root.id, path: directory, name: directory ? path.basename(directory) : root.name, description: "", tags: [], issues: [], items: [] };
     const indexPath = join(directory, "collection.json");
@@ -217,7 +218,7 @@ export async function discoverCollections(root: LibraryRoot, options?: { instruc
           for (const i of c.items) { i.home = c.community ? "downloaded" : "own"; if (editable && (i.kind === "style" || !styles)) i.editable = true; }
         }
       } catch (error) { c.issues.push(error instanceof Error ? error.message : String(error)); }
-      collections.push(c); return true;
+      output.push(c); return true;
     }
     for (const [file,kind] of [["graphic.json","graphic"],["template.json","graphic"],["STYLE.md","style"],["SKILL.md","instruction"]] as const) {
       if (options?.instructionsOnly && kind !== "instruction") continue;
@@ -233,13 +234,22 @@ export async function discoverCollections(root: LibraryRoot, options?: { instruc
         i.styles = c.items.filter(i=>i.kind==="style").map(i=>i.id); c.items.push(i);
       }
     }
-    if (c.items.length || c.issues.length) { collections.push(c); return true; }
+    if (c.items.length || c.issues.length) { output.push(c); return true; }
     return false;
   }
   const indexed = await exists(root,"collection.json");
   await discover("");
   if (!indexed) {
-    for (const e of await children(root,"")) if (e.isDirectory() && !e.name.startsWith(".")) await discover(e.name);
+    // Bound file pressure and preserve directory order for duplicate IDs.
+    const folders=(await children(root,"")).filter(e=>e.isDirectory() && !e.name.startsWith("."));
+    for (let start=0;start<folders.length;start+=8) {
+      const batch=await Promise.all(folders.slice(start,start+8).map(async e=>{
+        const found:LibraryCollection[]=[];
+        await discover(e.name,found);
+        return found;
+      }));
+      collections.push(...batch.flat());
+    }
     for (const base of [".claude/skills", "motion-styles"]) if (await exists(root,base)) {
       for (const e of await children(root,base)) if (e.isDirectory() && !e.name.startsWith(".")) await discover(join(base,e.name));
     }
@@ -274,17 +284,81 @@ export async function readableRoots(workspace: string, builtin?: LibraryRoot) {
 /** A save before 0.16 made one folder per version. */
 export const olderSeries = (key: string) => /^((?:style|pack)-[a-f0-9]{20})-v([1-9]\d{0,5})$/.exec(key);
 
+// Only UI browsing can share discovery. Writes, agent reads, pinning and media
+// validation still resolve the current approved roots and files independently.
+type Entry = { stamp?:number; pending:Promise<LibraryCollection[]>; until:number };
+const browsing = new AsyncLocalStorage<{entries:Map<string,Entry>; refresh:()=>void}>();
+let entries = new Map<string,Entry>();
+export function invalidateBrowser() { entries = new Map(); }
+export function browseLibrary<T>(refresh:()=>void, read:()=>Promise<T>) {
+  return browsing.run({entries,refresh},read);
+}
+
+async function browseRoot(root:LibraryRoot) {
+  const ctx = browsing.getStore();
+  if (!ctx) return discoverCollections(root);
+  // A pack can arrive from outside the app between two opens.
+  const stamp=root.id==="private" ? (await fs.stat(root.path)).mtimeMs : undefined;
+  const key = JSON.stringify(root);
+  const hit = ctx.entries.get(key);
+  if (hit && hit.stamp===stamp && hit.until > Date.now()) return hit.pending;
+  const entry:Entry = {stamp,pending:discoverCollections(root),until:Infinity};
+  ctx.entries.set(key,entry);
+  entry.pending.then(()=>{entry.until=Date.now()+30_000;},()=>{
+    if (ctx.entries.get(key)===entry) ctx.entries.delete(key);
+  });
+  return entry.pending;
+}
+
+// A sleeping network drive must not hold local cards hostage. Notify the
+// browser once the same scan finishes rather than starting a second scan.
+async function readRoot(root:LibraryRoot) {
+  if (!root.hidden) return browseRoot(root);
+  await available(root);
+  return [];
+}
+async function scanRoot(root:LibraryRoot) {
+  const ctx=browsing.getStore();
+  const work=readRoot(root);
+  if (!ctx || root.id==="private" || root.id==="builtin" || root.hidden) return work;
+  let timer:ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([work,new Promise<never>((_,reject)=>{
+      timer=setTimeout(()=>{
+        reject(Error("Still loading this folder."));
+        work.then(()=>{if(entries===ctx.entries)ctx.refresh();},()=>{});
+      },150);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
 async function catalogue(workspace: string, builtin?: LibraryRoot) {
   const roots: LibraryListing["roots"] = [], collections: LibraryCollection[] = [];
-  for (const root of await readableRoots(workspace, builtin)) {
-    try { await available(root); if (!root.hidden) collections.push(...await discoverCollections(root)); if (root !== builtin && root.id !== "private") roots.push({...root,available:true}); }
-    catch (error) { if (root === builtin) throw error; roots.push({...root,available:false,issue:`Folder unavailable. Locate it or download its files from cloud storage, then retry. ${error instanceof Error ? error.message : ""}`}); }
-  }
+  const sources = await readableRoots(workspace,builtin);
+  const scans = await Promise.allSettled(sources.map(scanRoot));
+  scans.forEach((result,i)=>{
+    const root = sources[i];
+    if (result.status==="fulfilled") {
+      collections.push(...result.value);
+      if (root!==builtin && root.id!=="private") roots.push({...root,available:true});
+    } else {
+      if (root===builtin) throw result.reason;
+      const error=result.reason;
+      roots.push({...root,available:false,issue:`Folder unavailable. Locate it or download its files from cloud storage, then retry. ${error instanceof Error ? error.message : ""}`});
+    }
+  });
   // Earlier apps saved every version as its own folder. Only the newest is shown.
   const newest = new Map<string, number>(), series = (c: LibraryCollection) => c.rootId === "private" ? olderSeries(c.id.slice("private:".length)) : null;
   for (const c of collections) { const s = series(c); if (s) newest.set(s[1], Math.max(newest.get(s[1]) ?? 0, Number(s[2]))); }
   const all = collections.filter(c => { const s = series(c); return !s || Number(s[2]) === newest.get(s[1]); }).flatMap(c=>c.items).sort((a,b)=>kinds.indexOf(a.kind)-kinds.indexOf(b.kind)||a.name.localeCompare(b.name,undefined,{numeric:true}));
   return { roots, collections, all };
+}
+
+export async function matchingStyles(workspace:string, ref:{itemId:string;collectionId:string}) {
+  const {collections,roots}=await catalogue(workspace);
+  const items=collections.flatMap(c=>c.items.filter(i=>i.kind==="style" && i.itemId===ref.itemId &&
+    i.collectionId.slice(i.rootId.length+1)===ref.collectionId));
+  return {items,unavailable:roots.some(r=>!r.available)||collections.some(c=>c.issues.length)};
 }
 
 /** Parts may use a short name. A pinned style stores collection/item IDs without a local root. */
@@ -357,7 +431,7 @@ function describeStyles(all: LibraryItem[]) {
 export async function listLibrary(workspace: string, query: BrowseFilters & { query?: string; kind?: string; itemIds?: string[]; audio?: boolean; styleId?: string; aspect?: string; collectionId?: string; cursor?: number; limit?: number } = {}, builtin?: LibraryRoot): Promise<LibraryListing> {
   const { roots, collections, all } = await catalogue(workspace, builtin);
   const search = String(query.query || "").trim().toLocaleLowerCase();
-  const styleText = !query.kind || query.kind === "style" ? describeStyles(all) : new Map<LibraryItem, string>();
+  const styleText = search && (!query.kind || query.kind === "style") ? describeStyles(all) : new Map<LibraryItem, string>();
   const included = Array.isArray(query.itemIds) ? new Set(query.itemIds) : undefined;
   const scoped = all.filter(i => browseMatch(i,query) && (!included || included.has(i.id)) &&
     (query.audio === undefined || (i.kind === "material" && audioFile(i) === query.audio)) && (!query.kind || i.kind === query.kind) &&
@@ -441,7 +515,7 @@ export async function libraryResolver(workspace: string, id: string, builtin?: L
   if (typeof id !== "string") throw new Error("Choose a library item");
   const root=(await readableRoots(workspace, builtin)).find(r=>id.startsWith(`${r.id}:`) && !r.hidden);
   if (!root) throw new Error("Reconnect this folder to use its items");
-  const collections = await discoverCollections(root);
+  const collections = await browseRoot(root);
   return async (id: string) => {
     const collection = collections.find(c => c.items.some(i => i.id === id));
     const item = collection?.items.find(i => i.id === id);

@@ -89,7 +89,11 @@ test("offline shows the last list, and a first visit says what to do", async t =
   const f = await online(t); f.set("down");
   await assert.rejects(f.open().list(), /Check your internet/);
   f.set(""); const first = f.open(); await first.list(); await first.file(named(song, "mp3"));
-  f.set("down"); const later = f.open(), shown = await later.list();
+  f.set("down"); const later = f.open(), requests = f.asked.length;
+  assert.equal((await later.cached())?.items.length, 1);
+  assert.equal(f.asked.length, requests, "reopening uses the checked disk copy without a network request");
+  const shown = await later.list();
+  assert.equal(f.asked.length, requests+1, "the cached result still refreshes");
   assert.equal(shown.offline, true); assert.equal(shown.items.length, 1);
   assert.deepEqual(await fs.readFile(await later.file(named(song, "mp3"))), song, "a song heard before still plays");
   await assert.rejects(later.pack("lamp", new AbortController().signal, () => {}), /Check your internet/);

@@ -9,7 +9,7 @@ export function canReveal(prepared: unknown, tab: string, confirmedAgent?: strin
 
 export function samplePrompt(library: boolean) {
   return [
-    "Use only NamiCut MCP. Create a new 15-second landscape ad called Hush One for fictional headphones. Use editor_show once to show me the new timeline in Edit. If I decline or the view cannot open, keep editing in the background.",
+    "Use only NamiCut MCP. Create a new 15-second landscape ad called Hush One for fictional headphones. Use editor_show once to show me the new timeline in Edit. If the view cannot open, keep editing in the background.",
     "Use editor_import with the current revision and files " + JSON.stringify(sampleFiles) + ". These are built-in samples.",
     ...(library ? ["Use Big Cursor and its music and sound effects from my Library if available."] : []),
     "Animate a large cursor selecting the title, then choosing Oat from the three colours. Keep the Oat photo visible as the cursor switches on noise cancellation and the sound waves settle. End with “Choose your colour”.",

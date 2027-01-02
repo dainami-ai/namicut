@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { WORK_STAGES } from "../../../packages/project-core/home-types";
 import type { Project } from "../../../packages/project-core";
-import type { LibraryItem, LibraryListing } from "../../../packages/motion/catalogue";
+import type { LibraryItem } from "../../../packages/motion/catalogue";
 import { AgentLogo } from "./agents-ui";
 import { onApp } from "./app-events";
 import { useDialogFocus } from "./dialog-focus";
@@ -132,20 +132,15 @@ function StyleTip({name,done}:{name:string;done:()=>void}) {
 }
 
 /** The style on this video, beside its name. */
-export function StyleChip({project,busy,send,onOpen,onChange}:{project:Project;busy:boolean;send:Send;onOpen:(id:string|null)=>void;onChange:()=>void}) {
+export function StyleChip({project,busy,send,onOpen,onChange}:{project:Project;busy:boolean;send:Send;onOpen:()=>void;onChange:()=>void}) {
   const pin=project.library!.style!,[item,setItem]=useState<LibraryItem|null>(null),[menu,setMenu]=useState<HTMLElement|null>(null),[fresh,setFresh]=useState(0);
-  useEffect(()=>onApp(e=>{if(e.type==="libraryChanged")setFresh(v=>v+1);}),[]);
+  useEffect(()=>onApp(e=>{if(e.type==="libraryChanged"||e.type==="libraryReady")setFresh(v=>v+1);}),[]);
   useEffect(()=>{
     let live=true;
-    void (async()=>{
-      for(let cursor:number|undefined=0;live&&cursor!==undefined;){
-        const v:LibraryListing=await window.nami.call("libraryList",{kind:"style",limit:200,cursor}),found=v.items.find(i=>i.itemId===pin.ref.itemId&&i.collectionId.slice(i.rootId.length+1)===pin.ref.collectionId);
-        cursor=found?undefined:v.nextCursor;
-        if(live&&cursor===undefined)setItem(found??null);
-      }
-    })().catch(()=>{});
+    setItem(null);
+    window.nami.call("libraryPage",{projectId:project.id,cover:true}).then(v=>{if(live)setItem(v);}).catch(()=>{});
     return ()=>{live=false;};
-  },[pin.ref.collectionId,pin.ref.itemId,fresh]);
+  },[project.id,pin.ref.digest,fresh]);
   async function takeOff(){
     const state=await send("selectGuidance",{projectId:project.id,revision:project.revision,style:null});
     if(state?.project)toast(pin.name+" taken off",()=>void undoStyle(send,state.project));
@@ -153,7 +148,7 @@ export function StyleChip({project,busy,send,onOpen,onChange}:{project:Project;b
   return <>
     <button className={"style-chip"+(menu?" on":"")} title={pin.name} aria-label={"Style: "+pin.name} aria-haspopup="menu" aria-expanded={!!menu} onClick={e=>setMenu(menu?null:e.currentTarget)}>
       {item?.posterPath?<Cover item={{...item,kind:"material",native:false,previewPath:undefined}}/>:<Line name="film" size={18}/>}<span>{pin.name}</span></button>
-    {menu&&<RowMenu anchor={menu} onClose={()=>setMenu(null)} rows={[["eye","See style",()=>onOpen(item?.id??null)],["swap","Change style",onChange],...(busy?[]:[["close","Take off",()=>void takeOff()] as ["close",string,()=>void]])]}/>}
+    {menu&&<RowMenu anchor={menu} onClose={()=>setMenu(null)} rows={[["eye","See style",onOpen],["swap","Change style",onChange],...(busy?[]:[["close","Take off",()=>void takeOff()] as ["close",string,()=>void]])]}/>}
   </>;
 }
 /** Put back what the last style change did, while it is still the newest change. */

@@ -204,7 +204,7 @@ async function checkPermissions(call, project, evaluate) {
   };
   const run = async (client, name, args = {}, refused = false) => {
     const result = await client.callTool({ name, arguments: args });
-    assert.equal(!!result.isError, refused, name);
+    assert.equal(!!result.isError, refused, name + (result.isError && !refused ? " " + result.content[0].text : ""));
     assert.ok(!JSON.stringify(result).includes("mcp-connection.json"));
     if (!refused) return JSON.parse(result.content[0].text);
   };
@@ -365,7 +365,7 @@ async function checkPermissions(call, project, evaluate) {
     const permit = async (slot, projects, extra = {}) =>
       change("approve", { id: (await read()).approvals.find(r => r.slot === slot).id, role: "full", projects, ...extra });
     await permit(manualSlot, "workspace", { folder: sourceDir, library: true, posting: true });
-    assert.equal((await tools(manual)).length, 69);
+    assert.equal((await tools(manual)).length, 71);
     await permit("cli", "workspace", { library: true, posting: true });
     assert.deepEqual(JSON.parse((await cli("discover")).stdout).tools.sort(), (await tools(manual)).sort());
     for (const name of await tools(manual)) {
@@ -375,11 +375,33 @@ async function checkPermissions(call, project, evaluate) {
       assert.deepEqual(sdk.example, command.example, name);
     }
     // A browser take survives reconnect, with the same approved inputs in MCP and CLI.
-    const creation = { name: "Browser demo", requestId: "create-demo" };
+    const home = await run(manual,"editor_folders");
+    const batch = {version:home.version,requestId:"folders-1",actions:[
+      {type:"create",name:"Tutorials",ref:"parent",parentId:null},
+      {type:"create",name:"Shorts",parentId:"parent",ref:"child"},
+      {type:"moveProjects",ids:[project.id],parentId:"child"},
+    ]};
+    await run(manual,"editor_organize",{...batch,preview:true});
+    assert.equal((await run(manual,"editor_folders")).version,home.version);
+    const filed=await run(manual,"editor_organize",batch);
+    assert.equal((await run(manual,"editor_organize",batch)).replayed,true);
+    const [parent,folderId]=filed.created;
+    assert.ok((await run(manual,"editor_projects",{folderId:parent,descendants:true})).some(p=>p.id===project.id && p.folderPath==="Tutorials / Shorts"));
+    const creation = { name: "Browser demo", requestId: "create-demo",folderId };
     const createdDemo = await run(manual, "editor_create", creation);
+    assert.equal(createdDemo.project.folderId,folderId);
+    const moved=await run(manual,"editor_organize",{version:(await run(manual,"editor_folders")).version,requestId:"back",
+      actions:[{type:"moveProjects",ids:[createdDemo.project.id,project.id],parentId:null}]});
+    assert.ok(moved.changed);
     const createRetry = await connect("New session", setup);
     try {
-      assert.equal((await run(createRetry, "editor_create", creation)).project.id, createdDemo.project.id);
+      const again = await run(createRetry, "editor_create", creation);
+      assert.equal(again.project.id, createdDemo.project.id);
+      assert.equal(again.project.folderId,null);
+      await run(createRetry,"editor_create",{...creation,folderId:parent},true);
+      await run(createRetry,"editor_organize",{version:(await run(createRetry,"editor_folders")).version,requestId:"lift",
+        actions:[{type:"remove",id:folderId},{type:"remove",id:parent}]});
+      console.log("Home preview, nested batch, filters, retries and manual moves verified");
     } finally { await createRetry.close(); }
     assert.ok(createdDemo.skills?.available.some(skill => skill.name === "First Cut"));
     const demo = createdDemo.project;
@@ -474,6 +496,26 @@ async function checkPermissions(call, project, evaluate) {
     await permit(manualSlot,"workspace",{folder:sourceDir,library:true,posting:true});
     await permit("cli","workspace",{library:true,posting:true});
     console.log("Browser import, actions, scoped focus, stale refusal, role changes and cross-client retry verified");
+
+    // A sample and an inline scene use different sources. Saving must return
+    // the Library digest so the next edit can use it immediately.
+    const styleProject = (await run(manual, "editor_create", { name: "Style preview" })).project;
+    const title = await run(manual, "editor_add_motion", {
+      revision: styleProject.revision, start: 0, duration: 1000000,
+      source: '<!doctype html><html><body><main data-composition-id="main" data-duration="1" data-width="320" data-height="180">Title</main><script>window.__timelines={main:{seek(){}}}</script></body></html>',
+    });
+    const style = { action: "draft", revision: title.project.revision, spec: {
+      name: "Sample style", look: "Bold type", workflow: "Start with a title",
+      components: [{ clipId: title.project.clips[0].id, name: "Title", when: "At the start", kind: "graphic" }],
+      sample: { path: "source/sample.mp4" },
+    } };
+    await run(manual, "editor_pack", { ...style, spec: { ...style.spec, sample: { path: process.env.TEST_CLIP } } }, true);
+    const draftStyle = await run(manual, "editor_pack", style);
+    assert.ok(draftStyle.files.some(f => f.path.endsWith("preview.mp4")));
+    const savedStyle = await run(manual, "editor_pack", { ...style, action: "save", digest: draftStyle.review });
+    await run(manual, "editor_library_edit", { action: "draft", id: savedStyle.id, digest: savedStyle.digest,
+      changes: { sample: style.spec.sample } });
+    console.log("Shared style video and follow-up edit verified");
 
     // Posting through an agent: every field of a row, one set by its key and read back. With nothing connected a
     // NamiCut send gets the plain connect answer and NamiCut opens Connect accounts.
@@ -670,10 +712,10 @@ async function checkPermissions(call, project, evaluate) {
     assert.equal(await currentStage(), "cancelled");
     await run(manual, "editor_export_status", { jobId: pending.id }, true);
     const inspection = await tools(manual);
-    assert.equal(inspection.length, 10);
+    assert.equal(inspection.length, 11);
     assert.ok(inspection.includes("editor_request_access") && !inspection.includes("editor_handoff_update"));
     await run(manual, "editor_export_status", { jobId: output.jobId }, true);
-    console.log("Editor with all options has 69 matching MCP and CLI schemas, lead + four helpers, split, captions, Page, title, video + audio export, isolated jobs and downgrade cancellation verified");
+    console.log("Editor with all options has 71 matching MCP and CLI schemas, lead + four helpers, split, captions, Page, title, video + audio export, isolated jobs and downgrade cancellation verified");
 
     const folder = path.join(profile, "agent-permissions");
     const records = fs.readdirSync(folder);

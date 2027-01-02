@@ -49,8 +49,8 @@ From Home, choose **Connect agent**, then **Try an edit** on a Ready or Connecte
 agent with **Editor** and **Make new projects**. From Home, the example opens
 after you first grant that access. Watch the sample, then choose **Copy prompt**
 and paste it into a new chat in that agent. If the agent cannot see NamiCut, restart
-the agent app and open a new chat. Choose **Allow once** to watch the timeline.
-If you decline or another dialog is open, the agent can keep editing in the
+the agent app and open a new chat. The timeline opens in NamiCut.
+If another dialog is open, the agent can keep editing in the
 background. Open **Hush One** from Home when you're ready.
 
 The agent creates a separate project when you send the prompt. The three
@@ -88,6 +88,37 @@ Use the current `rowRef` when several rows share a platform. Ask the owner
 which row to use if unclear. Re-read after a conflicting save. Local edits
 preserve destinations and privacy. New rows start disabled. Scheduling,
 sending, account settings and marking Posted remain separate.
+
+## Organize Home
+
+Use `editor_folders` to get the visible paths, folder IDs and Home version.
+Filter `editor_projects` by name, stage or `folderId`. Set `descendants` to
+include nested folders. A destination of `null` means Home.
+
+An Editor with workspace access can preview this `editor_organize` request
+after substituting the current version and project ID.
+
+```json
+{
+  "version": "from-editor-folders",
+  "requestId": "file-clips-1",
+  "preview": true,
+  "actions": [
+    {"type": "create", "name": "Shorts", "parentId": null, "ref": "shorts"},
+    {"type": "moveProjects", "ids": ["project-id"], "parentId": "shorts"}
+  ]
+}
+```
+
+Remove `preview` to apply. Retry with identical input. If Home changed, read
+the folders again and review the destinations. Removing a folder lifts its
+contents one level. Files stay in place. A project-scoped Editor can move
+editable projects between visible folders. Viewer and Timeline only can read
+the paths of shared projects. Creating a video with `editor_create` and an
+optional `folderId` still requires permission to make new projects.
+
+Rename a video with a revision-checked `editor_edit` rename command.
+Set its Board stage with `editor_publish_write`. This never sends a post.
 
 ## Continue in a different agent
 
@@ -132,14 +163,14 @@ Ask your agent to show your script, video or post draft to open Page, Edit or Po
 
 ## Choose access once
 
-- **Viewer** has 10 tools to inspect a project, its words, frames and sound.
-- **Timeline only** has 17 tools including timeline edits, captions, teams, Page
+- **Viewer** has 11 tools to inspect a project, its words, frames and sound.
+- **Timeline only** has 18 tools including timeline edits, captions, teams, Page
   reads, Part proposals and undo of its own or its current team's work.
-- **Editor** has 53 tools on selected projects. It adds imports, source
+- **Editor** has 55 tools on selected projects. It adds imports, source
   search, graphics, Page writes, review, local drafts and exports. **Allow new projects**
   adds project creation. Sharing connected styles
   and instructions adds ten tools. Allowing publishing requests adds five.
-  With all three options the catalogue contains 69 tools.
+  With all three options the catalogue contains 71 tools.
 
 Existing Full approvals display as Editor. They retain local transcription, dialogue processing,
 reference analysis, visual checks and quality review within the approved
@@ -164,8 +195,12 @@ setup owns its export jobs. Changing a single project leaves other projects runn
 the overall approval can stop unfinished exports. Removing access ends the approval. Stopping a
 session keeps it. Switching off agent access pauses the workspace.
 
-Showing the video, taking over another session, changing shared preferences and
-running cut-out can require a separate decision. Publishing requests always wait
+An Editor can show Page, Edit or Post and run local cut-out without a second prompt.
+A missing or damaged Person cutout model requires approval to download 176 MB.
+With Library access, agents can show styles and attach a sample from the open
+project or a shared source folder when creating or updating a private style.
+Taking over another session, changing shared preferences and removing a Library
+item still require confirmation. Publishing requests always wait
 for a human to review the destinations and content. Local production needs no
 provider key. Paid generation is outside these roles. The host may send project
 content to its model provider and may have separate file or network access.

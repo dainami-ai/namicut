@@ -66,3 +66,27 @@
 #root .app .home-crumb button.drop { color: var(--accent); }
 .stage-submenu { max-width: min(420px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: hidden auto; }
 .stage-submenu button > span { overflow: hidden; text-overflow: ellipsis; }
+
+.home-library-toolbar { flex-wrap: wrap; }
+#root .app .home-library-toolbar h2:has(.home-crumb) { flex: 1 1 min(100%, 248px); }
+#root .app .home-library-toolbar h2 .count-pill { flex: none; }
+.home-library-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+#root .app .home-crumb { flex: 0 1 auto; position: relative; white-space: nowrap; }
+#root .app .home-crumb > :is(button, i) { flex: none; }
+#root .app .home-crumb-folder { min-width: 0; color: var(--color-text); }
+#root .app .home-crumb .crumb-more {
+  background: var(--white-a7); border-radius: 5px; width: 30px; height: 23px;
+  font-size: 11px; letter-spacing: 1px; color: var(--gray-24);
+}
+#root .app .home-crumb .crumb-ruler {
+  position: absolute; visibility: hidden; width: 0; height: 0; overflow: hidden;
+  pointer-events: none; display: flex; font: inherit;
+}
+#root .app .crumb-ruler > span {
+  flex: none; display: inline-flex; gap: 6px; padding-right: 6px; font: inherit;
+}
+#root .app .crumb-ruler > span:nth-child(3) { max-width: 260px; overflow: hidden; }
+.crumb-ruler b { width: 30px; }
+#root .app .home-crumb i { color: var(--gray-21); }
+.project-menu[aria-label="Parent folders"] { max-height: 60vh; overflow-y: auto; }
+.project-menu[aria-label="Parent folders"] .drop { color: var(--accent); }

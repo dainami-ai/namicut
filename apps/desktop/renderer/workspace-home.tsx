@@ -7,7 +7,7 @@ import { ActionIcon, ProjectMenu, type MenuAnchor } from "./project-menu";
 import { HomePicture, type ProjectKind } from "./home-picture";
 import { HomePick, ViewSwitch, useHomeView } from "./home-toolbar";
 import { HomeBoard } from "./home-board";
-import { MoveToItem } from "./folder-menu";
+import { FolderPath, MoveToItem } from "./folder-menu";
 import { dragProps, useFolderDrop } from "./folder-drag";
 import { FolderPiles, SearchPage, StartCards, type FolderActions } from "./home-folders";
 import { openedTimes } from "./home-memory";
@@ -164,22 +164,23 @@ export function WorkspaceHome({
         : (b.updatedAt || "").localeCompare(a.updatedAt || ""),
     );
   const [opened] = useState(() => openedTimes(workspace));
-  const { over, zone } = useFolderDrop(folders, busy);
+  const drop = useFolderDrop(folders, busy), {over,zone} = drop;
   const actions: FolderActions = { busy, newVideoIn, remove: removeFolder };
   const main = useRef<HTMLElement>(null);
   useEffect(() => { main.current?.scrollTo(0, 0); }, [page, folder?.id, archived]);
+  const previous = useRef(tree);
+  useEffect(() => {
+    if (!folders.ready) return;
+    if (place.page === "folder" && !folder && previous.current.get(place.id)) {
+      const parent = previous.current.trail(place.id).reverse().find(f=>tree.get(f.id));
+      nav.go(parent ? {page:"folder",id:parent.id} : {page:"home"},stage);
+    }
+    previous.current = tree;
+  },[tree,place,folders.ready]);
   const title = archived ? "Archived" : front ? "Projects" : (
-    <span className="home-crumb">
-      <button className={over === null ? "drop" : ""} onClick={() => nav.go({ page: "home" })} {...zone(null)}>Home</button>
-      {folder && tree.trail(folder.id).map((f) => (
-        <React.Fragment key={f.id}>
-          <i aria-hidden="true">›</i>
-          <button className={over === f.id ? "drop" : ""} title={f.name} onClick={() => nav.go({ page: "folder", id: f.id })} {...zone(f.id)}>{f.name}</button>
-        </React.Fragment>
-      ))}
-      <i aria-hidden="true">›</i>
-      <span className="home-crumb-folder" title={folder?.name}>{folder ? folder.name : page === "loose" ? "Projects" : "All projects"}</span>
-    </span>
+    <FolderPath key={folder?.id || page} trail={folder ? tree.trail(folder.id) : []}
+      name={folder?.name ?? (page === "loose" ? "Projects" : "All projects")}
+      go={id=>nav.go(id ? {page:"folder",id} : {page:"home"})} drop={drop}/>
   );
   const bin = <WorkspaceBin key={workspace} workspace={workspace} projects={projects} busy={busy} send={send}/>;
   const newFolder = (parentId: string | null) => (
@@ -299,6 +300,7 @@ export function WorkspaceHome({
       {grid && <>
         <div className="home-library-toolbar">
           <h2>{title}<span className="count-pill">{folder && split ? tree.all(folder.id).length : rows.length}</span></h2>
+          <div className="home-library-actions">
           {bin}
           {folder && !archived && newFolder(folder.id)}
           {!board && <HomePick
@@ -319,6 +321,7 @@ export function WorkspaceHome({
             options={[{ value: "recent", label: "Recently edited" }, { value: "name", label: "Name" }]}
           />
           <ViewSwitch value={shownView} onPick={(v) => { setView(v); if (v === "board" && stage !== "All stages") setStage("All stages"); }} />
+          </div>
         </div>
         {notice}
         {folder && !archived && (inside.length > 0 || naming) && <>

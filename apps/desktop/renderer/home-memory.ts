@@ -13,7 +13,8 @@ function write(key: string, value: unknown) {
 
 /** The last workspace's folders, so Home opens with its piles instead of flashing every video. */
 export function rememberFolders(workspace: string, catalog: Catalog) {
-  write(FOLDERS, { workspace, catalog });
+  const { requests, ...display } = catalog;
+  write(FOLDERS, { workspace, catalog:display });
 }
 export function previousFolders(workspace: string): Catalog | null {
   const saved = read(FOLDERS), c = saved?.catalog;

@@ -18,7 +18,8 @@ Use a separately authorized browser. NamiCut imports a recording and never opens
 ## 1. Pick a project
 - editor_projects lists every video. It shows which one the user is looking at and which agents are editing each.
 - editor_open {id} pins this session to that video. Every later project tool targets it, even while the user looks at another video. It never changes the user's screen.
-- editor_create {name} makes a new video and pins you to it, also without changing the screen.
+- editor_folders lists visible Home folders and version. Use editor_organize for a batch of folder changes or project moves. Rename a video with editor_edit rename. Use editor_publish_write stage for the Board.
+- editor_create {name,folderId?} makes a new video and pins you to it, also without changing the screen.
 - Pass projectId on a tool to be explicit. A projectId that differs from your pin is refused; call editor_open to switch.
 - If you never open a project, your first project call pins you to the video on screen at that moment.
 - Only when asked to see work, use editor_show with tab "page" for scripts, "edit" for video (default), or "post" for the project draft. Showing never publishes. Keep creation and editing in the background.

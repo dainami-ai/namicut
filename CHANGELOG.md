@@ -4,14 +4,21 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
-## 0.19.2 — 2027-01-02 — Disconnect any posting account
+## 0.19.4 — 2027-01-02 — Organize projects with your agent and open styles faster
 
-1. Disconnect any posting connection, and its saved key is deleted from your computer.
-2. See which account each connection is for when you have more than one.
-3. A saved key is only sent to the address you saved it for, and a new address asks for its key again.
-4. NamiCut now ignores startup options that other programs could use to look inside it.
+1. Ask your agent to create nested folders, organize videos in batches or start a video in a folder.
+2. Open the style on your video without having to reopen it to see the preview.
+3. Browse styles faster when returning to your Library or searching a large collection.
+4. Keep the current folder visible on long paths and open earlier folders from the menu.
+5. Run local cutouts without repeated prompts once the model is installed.
+6. Use your own video from a shared folder as a style preview and keep editing the style after saving.
+7. Ask your agent to show a video, script, post draft or style without another confirmation.
+8. Disconnect any posting account and delete its saved key from your computer.
+9. See which account each connection is for when you have more than one.
+10. A saved key is only sent to the address you saved it for, and a new address asks for its key again.
+11. NamiCut now ignores startup options that other programs could use to look inside it.
 
-[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.19.2)
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.19.4)
 
 ## 0.19.1 — 2027-01-02 — Safer recording on Windows
 

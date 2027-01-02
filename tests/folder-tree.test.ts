@@ -3,6 +3,8 @@ import test from "node:test";
 import { folderTree, recentFirst } from "../apps/desktop/renderer/folder-tree";
 import { noteOpened, openedTimes, previousFolders, rememberFolders } from "../apps/desktop/renderer/home-memory";
 import { updateCatalog } from "../packages/project-core/catalog";
+import { homeIndex, planHome } from "../apps/desktop/agent-folders";
+import type { ToolAccess } from "../packages/mcp/roles";
 
 const ids = (rows: { id: string }[]) => rows.map((r) => r.id);
 const videos = ["a", "b", "c", "d", "loose"].map((id) => ({ id }));
@@ -139,4 +141,57 @@ test("Home remembers folders and opened times per workspace and survives bad sto
     if (prior) Object.defineProperty(globalThis, "localStorage", prior);
     else Reflect.deleteProperty(globalThis, "localStorage");
   }
+});
+
+
+const rows = [...videos,{id:"archived"}].map(({id})=>({id,name:id,updatedAt:"today",stage:id==="archived"?"Archived":"Editing"}));
+const full:ToolAccess = {role:"full",projects:"workspace"};
+const version = homeIndex(catalog,rows,full).listing.version;
+
+test("Home previews, atomically files projects, rejects stale edits and replays one receipt",()=>{
+  const request:Parameters<typeof planHome>[4]={version,requestId:"file",actions:[
+    {type:"create",name:"Shorts",parentId:"yt",ref:"new"},
+    {type:"moveProjects",ids:["a","b"],parentId:"new"},
+    {type:"rename",id:"new",name:"Clips"},
+  ]};
+  const plan=planHome(catalog,rows,full,"agent",{...request,preview:true});
+  assert.equal(plan.catalog,catalog);
+  assert.equal(plan.result.created.length,1);
+  const applied=planHome(catalog,rows,full,"agent",request), after=applied.catalog;
+  const folder=applied.result.created[0];
+  assert.equal(after.projects.a,folder);
+  assert.equal(after.projects.b,folder);
+  const index=homeIndex(after,rows,full);
+  assert.equal(index.projects({folderId:folder,name:"A"})[0].folderPath,"YouTube / Clips");
+  assert.deepEqual(ids(index.projects({folderId:null})),["loose"]);
+  assert.equal(index.projects({folderId:"yt",descendants:true,stage:"Editing"}).length,3);
+  assert.deepEqual(ids(index.projects({stage:"Archived"})),["archived"]);
+  assert.equal(planHome(after,rows,full,"agent",request).catalog,after);
+  assert.throws(()=>planHome(after,rows,full,"agent",{...request,actions:[]}),/requestId/);
+  assert.throws(()=>planHome(after,rows,full,"other",request),/Home changed/);
+  const lifted=planHome(after,rows,full,"agent",{version:index.listing.version,requestId:"lift",actions:[{type:"remove",id:folder}]}).catalog;
+  assert.equal(lifted.projects.a,"yt");
+  assert.equal(lifted.projects.b,"yt");
+  assert.equal(catalog.projects.b,"tut");
+});
+
+test("Home rejects cycles, forged destinations, indirect access to private and archived projects",()=>{
+  const limited:ToolAccess={role:"full",projects:["b","loose"]};
+  const view=homeIndex(catalog,rows,limited);
+  assert.deepEqual(ids(view.listing.folders),["yt","tut"]);
+  assert.deepEqual(view.listing.actions,["moveProjects"]);
+  const run=(access:ToolAccess, ...actions:Parameters<typeof planHome>[4]["actions"])=>planHome(catalog,rows,access,"x",{
+    requestId:"move", version:homeIndex(catalog,rows,access).listing.version,actions});
+  assert.equal(run(limited,{type:"moveProjects",ids:["loose"],parentId:"tut"}).catalog.projects.loose,"tut");
+  assert.throws(()=>run(limited,{type:"moveProjects",ids:["b"],parentId:"work"}));
+  assert.throws(()=>run(limited,{type:"moveProjects",ids:["loose","d"],parentId:"tut"}));
+  assert.throws(()=>run(limited,{type:"create",name:"Secret",parentId:null}));
+  assert.throws(()=>run(full,{type:"move",id:"yt",parentId:"deep"}));
+  for(const role of ["none","viewer","editor"] as const){
+    const access={...full,rules:[{id:"archived",role}]};
+    assert.throws(()=>run(access,{type:"remove",id:"yt"}));
+    assert.throws(()=>run(access,{type:"move",id:"yt",parentId:"work"}));
+    assert.throws(()=>run(access,{type:"rename",id:"yt",name:"Other"}));
+  }
+  assert.equal(catalog.projects.loose,null);
 });

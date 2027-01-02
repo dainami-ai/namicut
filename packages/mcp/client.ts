@@ -19,7 +19,7 @@ export async function callEditor(
 ): Promise<any> {
   // A broken response does not mean the server did nothing. Only repeat
   // explicitly safe reads. A 401 is different: the call never reached dispatch.
-  const readOnly = ["editor_discover", "editor_guide", "editor_state", "editor_projects", "editor_transcript_range",
+  const readOnly = ["editor_discover", "editor_guide", "editor_state", "editor_projects", "editor_folders", "editor_transcript_range",
     "editor_export_list", "editor_export_status", "agent_loaded", "agent_release"].includes(name);
   const unknown = () => new ToolFailure("unknown_result", "Connection interrupted. Check the result before trying again.");
   for (let attempt = 0; ; attempt++) {

@@ -102,7 +102,7 @@ export function writesStylePrefs(a: Args) {
 
 const rules: Record<string, Rule> = {
   requestAccess: catalogue, handoffUpdate: (_,full) => full ? edit : denied(),
-  discover: catalogue, guide: catalogue, projects: catalogue, open: view,
+  discover: catalogue, guide: catalogue, projects: catalogue, folders: catalogue, organizeHome: (_,full) => full ? catalogue : denied(), open: view,
   agentTranscription: (_, full) => full ? edit : denied(),
   processAudio: (_, full) => full ? edit : denied(),
   reference: (_, full) => full ? view : denied(),

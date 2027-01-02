@@ -10,8 +10,13 @@ export function useShelf(workspace:string,generation:number) {
   const [getting,setGetting]=useState<Record<string,{request:string;done:number}>>({}),[failed,setFailed]=useState<{id:string;text:string}|null>(null);
   const [attempt,setAttempt]=useState(0),jobs=useRef(new Map<string,{request:string;result:Promise<Got|undefined>}>());
   useEffect(()=>{
-    let live=true;setError("");
-    window.nami.call("communityShelf",{fresh:attempt>0}).then((v:{items:ShelfRow[];offline:boolean})=>{if(live){setItems(v.items);setOffline(v.offline);}})
+    let live=true,refreshed=false;setError("");
+    if (!attempt && !generation) {
+      window.nami.call("communityShelf",{cached:true}).then(v=>{
+        if (live && !refreshed && v) setItems(v.items);
+      }).catch(()=>{}); // A cold or invalid cache still has the normal request.
+    }
+    window.nami.call("communityShelf",{fresh:attempt>0}).then((v:{items:ShelfRow[];offline:boolean})=>{if(live){refreshed=true;setItems(v.items);setOffline(v.offline);}})
       .catch(e=>{if(live)setError(errorText(e));});
     return ()=>{live=false;};
   },[workspace,generation,attempt]);

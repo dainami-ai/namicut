@@ -2274,7 +2274,7 @@ function App() {
           )}
           {!home && p?.library?.style && projectTab !== "publish" && (
             <StyleChip key={"style-" + p.id} project={p} busy={busy} send={send}
-              onOpen={(id) => { setPlaying(false); setShowLibrary(id ? { ids: [id] } : { pinned: true }); }}
+              onOpen={() => { setPlaying(false); setShowLibrary({ pinned: true, projectId:p.id }); }}
               onChange={() => { setPlaying(false); setShowLibrary({ side: "community" }); }} />
           )}
         </div>

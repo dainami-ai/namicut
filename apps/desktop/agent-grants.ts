@@ -78,7 +78,7 @@ export class AgentGrants {
     const resolve = (access?: ToolAccess) => {
       const scoped = access ? { ...base, role:access.role, projects:access.projects, rules:access.rules,
         policyVersion:access.policyVersion, createProjects:access.createProjects } : base;
-      return resolvedAccess(scoped, name === "editor_create" || name === "editor_export_list" ? undefined : project);
+      return resolvedAccess(scoped, name === "editor_create" || name === "editor_organize" || name === "editor_export_list" ? undefined : project);
     };
     const grant = resolve(policy);
     if (!permitsMethod(grant, TOOL_METHODS[name])) denied();

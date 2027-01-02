@@ -2,7 +2,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import type { Project } from "../project-core/index";
-import { libraryResolver, type LibraryItem, type LibraryRoot } from "./catalogue";
+import { matchingStyles, libraryResolver, type LibraryItem, type LibraryRoot } from "./catalogue";
 import { instructionBody, joinInstructions } from "./instructions-text";
 import { readLibraryInstruction } from "./instruction-source";
 import { readLibraryStyle, readPinnedStyle } from "./library-items";
@@ -56,4 +56,26 @@ export async function pinnedPage(project: Project, directory: string) {
   if (!pin) throw new Error("This video has no style.");
   const style = await readPinnedStyle(directory, pin), steps = pin.pack && await packInstruction(directory, pin, pin.pack.entry);
   return { name: pin.name, version: pin.ref.version, digest: pin.ref.digest, text: steps ? joinInstructions(style.text, steps.text, style.parts.sounds?.mix) : instructionBody(style.text) };
+}
+
+// Project pins do not carry the machine-specific root ID. A matching name or
+// collection alone cannot establish that this is the version the user chose.
+export async function selectedStylePage(workspace:string, project:Project, directory:string, builtin?:LibraryRoot) {
+  const pin=project.library?.style;
+  if (!pin) throw Error("This video has no style.");
+  let reason="missing";
+  try {
+    const {items,unavailable}=await matchingStyles(workspace,pin.ref);
+    reason=unavailable?"offline":items.length?"changed":"missing";
+    for (const item of items) {
+      if ((item.version||"0.0.0")!==pin.ref.version) continue;
+      try {
+        const page=await libraryPage(workspace,item.id,builtin);
+        if (page.digest===pin.ref.digest) return {page};
+      } catch { reason="error"; }
+    }
+  } catch { reason="error"; }
+  const copy=await pinnedPage(project,directory);
+  const scenes=pin.pack?.members.filter(m=>m.kind==="graphic").map(({name,id})=>({name,id}))??[];
+  return {copy:{...copy,scenes,reason}};
 }

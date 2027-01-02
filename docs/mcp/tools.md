@@ -1,7 +1,7 @@
 # Local MCP tools
 
 Generated with `npm run docs:mcp`. See [access and usage](README.md) before using these examples.
-The 69 entries show the minimum role for each tool. Arguments can require more permission.
+The 71 entries show the minimum role for each tool. Arguments can require more permission.
 Use `editor_discover` for the current schema and replace sample IDs, files and revisions with live values.
 
 ### `editor_guide`
@@ -74,7 +74,7 @@ Read existing timeline words overlapping [start,end) in microseconds. No transcr
 
 **Editor + connected styles and instructions** · library
 
-Save a private style with spec {name,look,workflow,components:[{clipId,name,when,kind}],sounds?:[{assetId,name,when}]}. Optional needs, category, sample and cover complete it. previousStyleId saves the next version of any own style. For a timed walkthrough omit components. Read the built-in Pack author skill. Draft new spec {name,look,workflow,rules} with triggers and required evidence. Two sequential graphics supply clip IDs automatically. For an update pass sceneId and changed spec fields. Show what transfers. Save with identical fields and digest from draft.review. Apply only after explicit approval with the same intent:apply walkthrough and its editor_preview review. Preview-only returns no review. Never publishes.
+Save a private style with spec {name,look,workflow,components:[{clipId,name,when,kind}],sounds?:[{assetId,name,when}]}. Include at least one reusable graphic, scene or transition. Optional needs, category, sample and cover complete it. The saved digest identifies the Library version. previousStyleId saves the next version of any own style. For a timed walkthrough omit components. Read the built-in Pack author skill. Draft new spec {name,look,workflow,rules} with triggers and required evidence. Two sequential graphics supply clip IDs automatically. For an update pass sceneId and changed spec fields. Show what transfers. Save with identical fields and digest from draft.review. Apply only after explicit approval with the same intent:apply walkthrough and its editor_preview review. Preview-only returns no review. Never publishes.
 
 ```json
 {
@@ -271,17 +271,55 @@ Read the current timeline and project.sound ranges (clipIds, volume multiplier, 
 
 **Viewer** · projects
 
-List only the projects approved for this connection.
+List approved projects with folderId, folderPath, updatedAt, stage and archived. Filter by name, stage or folderId (null for Home). Use descendants:true for nested projects.
 
 ```json
 {}
+```
+
+### `editor_folders`
+
+**Viewer** · projects
+
+Read available Home folders, paths, permitted actions and version. Use IDs for destinations and null for Home.
+
+```json
+{}
+```
+
+### `editor_organize`
+
+**Editor** · projects
+
+Organize Home without moving files. Read editor_folders first. Submit ordered actions with its version and a unique requestId. Set preview:true to inspect before applying. A create ref can be used as a later parentId. remove keeps children and projects one level up. Only workspace Editors can change folders. Reuse a requestId only for an identical retry.
+
+```json
+{
+  "version": "from-editor-folders",
+  "requestId": "organize-1",
+  "actions": [
+    {
+      "type": "create",
+      "name": "Shorts",
+      "parentId": null,
+      "ref": "shorts"
+    },
+    {
+      "type": "moveProjects",
+      "ids": [
+        "project-id"
+      ],
+      "parentId": "shorts"
+    }
+  ]
+}
 ```
 
 ### `editor_create`
 
 **Editor + Allow new projects** · projects
 
-Create and pin a video. Choose a unique requestId for each new video. Retry with the same name and requestId across sessions on this approval. Set width, height and fps afterwards with the canvas command. Does not change the user's screen.
+Create and pin a video, optionally in a folderId from editor_folders. Choose a unique requestId for each new video. Retry with the same name, folderId and requestId across sessions on this approval. Set width, height and fps afterwards with the canvas command. Does not change the user's screen.
 
 ```json
 {
@@ -726,7 +764,7 @@ Set Sound directly with {action:mix,revision,clipIds,denoise:60} for clips of on
 
 **Editor** · sources
 
-Make cut-out: runs a free person model (U²-Net, on this computer) over the whole video once and adds a see-through copy "<name> · cut-out.webm" to the project (not to the timeline). Returns the job {state:queued|running|ready|failed, progress 0..1}; when awaitingApproval is true, tell the user to choose Allow once in NamiCut. Poll with the same assetId until ready or failed. Stop on denial. Ready includes the cut-out asset. The same source returns the cached cut-out. Use the result as a mask file (editor_edit maskAdd, kind file) so trims never break it. First use downloads the model (176 MB).
+Make cut-out: runs a free person model (U²-Net, on this computer) over the whole video once and adds a see-through copy "<name> · cut-out.webm" to the project (not to the timeline). Returns the job {state:queued|running|ready|failed, progress 0..1}; Installed models and cached results run without a prompt. Only when awaitingApproval is true, tell the user to choose Download or Cancel in NamiCut. Poll with the same assetId until ready or failed. Stop on denial. Ready includes the cut-out asset. The same source returns the cached cut-out. Use the result as a mask file (editor_edit maskAdd, kind file) so trims never break it. A missing or damaged model needs a 176 MB download.
 
 ```json
 {

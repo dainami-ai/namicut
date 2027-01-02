@@ -79,7 +79,7 @@ export function scopedTools(access: ToolAccess) {
       return t;
     }
     switch (TOOL_METHODS[t.name]) {
-      case "create": return { ...t, description: "Create and pin a video. Choose a unique requestId for each new video. Retry with the same name and requestId across sessions on this approval. Set width, height and fps afterwards with the canvas command. Does not change the user's screen." };
+      case "create": return { ...t, description: "Create and pin a video, optionally in a folderId from editor_folders. Choose a unique requestId for each new video. Retry with the same name, folderId and requestId across sessions on this approval. Set width, height and fps afterwards with the canvas command. Does not change the user's screen." };
       case "state": return { ...t, description: "Read the current timeline and project.sound ranges (clipIds, volume multiplier, muted, denoise percent, agent and advanced processing)." + VIEW + " Use includeHandoff:true for the shared note and its version. For editable IDs and safe settings, send detail with the current revision and clipIds or zero-based captionOffset and gradeOffset. Each page has up to 50 entries. Caption detail includes enabled, wordsPerCaption and gaps. Use editor_edit captions with mode fill (optional range) or regroup (keep gaps). Send demo {action,revision,...} alone for browser preflight, actions, focus, pace and replace plans.",
         inputSchema: schema({ ...t.inputSchema.properties, includeHandoff:{type:"boolean"}, detail: schema({
           revision: number, clipIds: { type: "array", items: string, minItems: 1, maxItems: 8 },
@@ -127,6 +127,7 @@ export function accessHelp(access: ToolAccess) {
   return {
     ...(access.role !== "viewer" ? { commands: advertisedCommands(full) } : {}),
     ...(full ? { production: [
+      "Use editor_folders and editor_organize to arrange Home. Rename a project with editor_edit rename. Set Board stage with editor_publish_write stage (Auto restores automatic stages).",
       "Only when asked to see work, use editor_show with tab page for scripts, edit for video, or post for the project draft. Leave the window layout to the user.",
       "For browser demos use editor_import with browser, editor_state with demo and editor_edit with the returned command. See editor_guide topic browser-demos. Browser access is separate.",
       ...(access.folder ? ["source/ starts at the approved folder. Include subfolders. Check an exact recording via editor_state demo {action:'preflight',revision,file,eventsFile?} for the import alias and decoded size."] : []),
@@ -153,7 +154,7 @@ export function restrictedDescription(name: string) {
   switch (name) {
     case "editor_discover": return "Read your current role, pinned project and permitted tools.";
     case "editor_guide": return "Get started with your approved projects.";
-    case "editor_projects": return "List only the projects approved for this connection.";
+    case "editor_projects": return "List approved projects with folderId, folderPath, updatedAt, stage and archived. Filter by name, stage or folderId (null for Home). Use descendants:true for nested projects.";
     case "editor_state": return "Read the approved project's revision, canvas, tracks and clip timing.";
     case "editor_preview": return "Inspect a range in microseconds. Request frames or sound only.";
     case "editor_history": return "Read status. Editors can undo their own or their current team's changes by changeIds.";

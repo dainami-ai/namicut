@@ -1,3 +1,4 @@
+import { onApp } from "./app-events";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Catalog } from "../../../packages/project-core/catalog";
 import { folderTree, type FolderTree, type MoveItem } from "./folder-tree";
@@ -43,12 +44,13 @@ export function useFolders(workspace: string, projects: ProjectRow[], active: bo
     const refresh = () => void load();
     refresh();
     window.addEventListener("focus", refresh);
-    return () => window.removeEventListener("focus", refresh);
+    const stop = onApp(e => { if (e.type === "catalogChanged") refresh(); });
+    return () => { stop(); window.removeEventListener("focus", refresh); };
   }, [workspace, active, ids]);
   const catalog = read?.workspace === workspace ? read.catalog : remembered;
   const tree = useMemo(() => folderTree(catalog ?? NONE, projects), [catalog, projects]);
   async function organize(command: any) {
-    const root = workspace, value = await send("organize", command);
+    const root = workspace, value = await send("organize", {...command, generation:catalog?.generation ?? 0});
     if (!value) return false;
     request.current++; // A list read before this change is out of date.
     keep(root, value);

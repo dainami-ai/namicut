@@ -14,6 +14,16 @@ export const schema = (
 });
 export const string = { type: "string" },
   number = { type: "integer" };
+const folderId = {type:"string", minLength:1, maxLength:120};
+const parentId = {anyOf:[folderId,{type:"null"}]};
+const folderName = {type:"string",minLength:1,maxLength:120};
+const homeAction = {oneOf:[
+  schema({type:{const:"create"}, name:folderName, parentId, ref:folderId},["type","name","parentId"]),
+  schema({type:{const:"rename"}, id:folderId, name:folderName},["type","id","name"]),
+  schema({type:{const:"move"}, id:folderId, parentId},["type","id","parentId"]),
+  schema({type:{const:"remove"}, id:folderId},["type","id"]),
+  schema({type:{const:"moveProjects"}, ids:{type:"array",items:folderId,minItems:1,maxItems:200,uniqueItems:true},parentId},["type","ids","parentId"]),
+]};
 const timeUs = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
 const demoSpans = { type: "array", maxItems: 200, items: schema({ start: timeUs, end: timeUs }, ["start", "end"]) };
 /** What the viewer sees at one moment or over a range. */
@@ -73,7 +83,7 @@ const walkthrough = schema({ sameFields: { type: "array", maxItems: 20, items: s
   ["sceneId", "digest", "heading", "result"]);
 const when = { type: "string", maxLength: 240, description: "When to use it" };
 const needs = { type: "array", maxItems: 12, items: { type: "string", maxLength: 60 }, description: "What the person must bring, such as Your talking clip" };
-const sample = { oneOf: [schema({ exportId: string }, ["exportId"]), schema({ path: string }, ["path"])], description: "A finished export of the open video, or a video file in an approved folder. Big ones are made smaller, up to 7 minutes. Without cover, the cover comes from it too" };
+const sample = { oneOf: [schema({ exportId: string }, ["exportId"]), schema({ path: string }, ["path"])], description: "A finished export of the open video, or a video file such as media/clip.mp4 or source/example.mp4 in a shared folder. Larger videos are compressed to fit 24 MB. Use a clip under 7 minutes. Without cover, the cover comes from it too" };
 const cover = { oneOf: [schema({ sceneId: string }, ["sceneId"]), schema({ at: { type: "number", minimum: 0, description: "Seconds into the sample" } }, ["at"])] };
 const spec = schema({
   purpose: {type:"string", maxLength:220, description:"For a component style, what kind of video it suits, in the user’s own terms."},
@@ -107,7 +117,7 @@ const BASE_TOOLS = [
     description: "Read existing timeline words overlapping [start,end) in microseconds. No transcription or media transfer. Continue with nextOffset at the returned revision.",
     inputSchema: schema({ start: timeUs, end: timeUs, offset: timeUs, limit: { type: "integer", minimum: 1, maximum: 200 }, revision: timeUs }, ["start", "end"]),
   },
-    {name:"editor_pack",description:"Save a private style with spec {name,look,workflow,components:[{clipId,name,when,kind}],sounds?:[{assetId,name,when}]}. Optional needs, category, sample and cover complete it. previousStyleId saves the next version of any own style. For a timed walkthrough omit components. Read the built-in Pack author skill. Draft new spec {name,look,workflow,rules} with triggers and required evidence. Two sequential graphics supply clip IDs automatically. For an update pass sceneId and changed spec fields. Show what transfers. Save with identical fields and digest from draft.review. Apply only after explicit approval with the same intent:apply walkthrough and its editor_preview review. Preview-only returns no review. Never publishes.",inputSchema:schema({action:{enum:["draft","save","apply"]},revision:number,spec,sceneId:string,digest:string,walkthrough,review:string},["action","revision"])},
+    {name:"editor_pack",description:"Save a private style with spec {name,look,workflow,components:[{clipId,name,when,kind}],sounds?:[{assetId,name,when}]}. Include at least one reusable graphic, scene or transition. Optional needs, category, sample and cover complete it. The saved digest identifies the Library version. previousStyleId saves the next version of any own style. For a timed walkthrough omit components. Read the built-in Pack author skill. Draft new spec {name,look,workflow,rules} with triggers and required evidence. Two sequential graphics supply clip IDs automatically. For an update pass sceneId and changed spec fields. Show what transfers. Save with identical fields and digest from draft.review. Apply only after explicit approval with the same intent:apply walkthrough and its editor_preview review. Preview-only returns no review. Never publishes.",inputSchema:schema({action:{enum:["draft","save","apply"]},revision:number,spec,sceneId:string,digest:string,walkthrough,review:string},["action","revision"])},
     {name:"editor_graphic_matches",description:"Read matching graphic placements, current controls, exceptions and a proposed command for this revision. Set parameters to the desired presentation values. Pass excluded clip IDs in exclude. Review before editor_edit. No changes.",inputSchema:schema({clipId:string,parameters:{type:"object"},exclude:{type:"array",items:string}},["clipId","parameters"])},
     {name:"editor_graphic_add",description:"Place an editable library graphic at timeline start (µs). Use the exact id, digest and optional version from editor_library_get. Preview first using editor_preview.graphic. Returns clipId and motionId for later patches.",inputSchema:schema({...graphicFields,revision:number},[...graphicRequired,"revision"])},
     {name:"editor_library_edit",description:"Change one of the user's own styles, graphics or skills (editable:true in editor_library_list), or make a new skill with kind skill, name and text. First action draft with id, the digest from editor_library_get and only the changes. Show the user what changes, what is removed and mentions, places whose words still name a removed part. Then action save with the same fields and review from the draft. The id stays the same and each save is a new version. Text fields replace the whole text. Scene and sound ids come from editor_library_get. addScenes and sample use the open video. A result with video:old means the style's own video no longer matches. Follow its next. The same name replaces a scene or sound. Items from Community or folders need a copy first.",inputSchema:schema({action:{enum:["draft","save"]},id:string,digest:string,kind:{enum:["skill"]},changes:libraryChanges,review:string,projectId:string},["action","changes"])},
@@ -130,14 +140,24 @@ const BASE_TOOLS = [
     },
     {
       name: "editor_projects",
-      description: "List projects in the user-selected workspace.",
-      inputSchema: schema({}),
+      description: "List projects with Home folder, stage and last edit. Use null for Home.",
+      inputSchema: schema({folderId:parentId,descendants:{type:"boolean"},name:string,stage:string}),
+    },
+    {
+      name:"editor_folders",
+      description:"Read available Home folders, paths, permitted actions and version. Use IDs for destinations and null for Home.",
+      inputSchema:schema({}),
+    },
+    {
+      name:"editor_organize",
+      description:"Organize Home without moving files. Read editor_folders first. Submit ordered actions with its version and a unique requestId. Set preview:true to inspect before applying. A create ref can be used as a later parentId. remove keeps children and projects one level up. Only workspace Editors can change folders. Reuse a requestId only for an identical retry.",
+      inputSchema:schema({version:string,requestId:folderId,preview:{type:"boolean"},actions:{type:"array",items:homeAction,minItems:1,maxItems:100}},["version","requestId","actions"]),
     },
     {
       name: "editor_create",
       description:
         "Create and select a new video project in the selected workspace.",
-      inputSchema: schema({ name: string, requestId: { type: "string", maxLength: 120 } }, ["name"]),
+      inputSchema: schema({ name: string, folderId, requestId: { type: "string", maxLength: 120 } }, ["name"]),
     },
     {
       name: "editor_open",
@@ -309,7 +329,7 @@ const BASE_TOOLS = [
         targetLufs:{type:"number",minimum:-30,maximum:-10},reductionDb:{type:"number",minimum:1,maximum:30},
         humHz:{enum:[0,50,60,100,120]}, jobId:string },["action"]),
     },
-    {name:"editor_cutout",description:"Make cut-out: runs a free person model (U²-Net, on this computer) over the whole video once and adds a see-through copy \"<name> · cut-out.webm\" to the project (not to the timeline). Returns the job {state:queued|running|ready|failed, progress 0..1}; when awaitingApproval is true, tell the user to choose Allow once in NamiCut. Poll with the same assetId until ready or failed. Stop on denial. Ready includes the cut-out asset. The same source returns the cached cut-out. Use the result as a mask file (editor_edit maskAdd, kind file) so trims never break it. First use downloads the model (176 MB).",inputSchema:schema({assetId:string},["assetId"])},
+    {name:"editor_cutout",description:"Make cut-out: runs a free person model (U²-Net, on this computer) over the whole video once and adds a see-through copy \"<name> · cut-out.webm\" to the project (not to the timeline). Returns the job {state:queued|running|ready|failed, progress 0..1}; Installed models and cached results run without a prompt. Only when awaitingApproval is true, tell the user to choose Download or Cancel in NamiCut. Poll with the same assetId until ready or failed. Stop on denial. Ready includes the cut-out asset. The same source returns the cached cut-out. Use the result as a mask file (editor_edit maskAdd, kind file) so trims never break it. A missing or damaged model needs a 176 MB download.",inputSchema:schema({assetId:string},["assetId"])},
     {name:"editor_export_retry",description:"Retry a failed, cancelled or interrupted export using its frozen snapshot and settings. Returns a new job ID.",inputSchema:schema({jobId:string},["jobId"])},
 
 ];
@@ -337,6 +357,8 @@ export const TOOL_METHODS: Record<string, string> = {
   editor_style_prefs: "stylePrefs",
   editor_state: "state",
   editor_projects: "projects",
+  editor_folders: "folders",
+  editor_organize: "organizeHome",
   editor_request_access: "requestAccess",
   editor_handoff_update: "handoffUpdate",
   editor_create: "create",
@@ -417,7 +439,7 @@ const DESCRIPTIONS: Record<string, string> = {
   editor_state:
     "Read the workspace, the project this session is pinned to (or projectId), its revision, skills and capabilities before editing. Also reports the project the user is looking at; you never need to follow it. Send demo {action,revision,...} for browser actions or a focus, pace or replace plan.",
   editor_projects: "List projects in the user-selected workspace, with which one the user is looking at and which agents are editing each.",
-  editor_create: "Create a new video project with name only and pin this session to it. Set width, height and fps afterwards with the canvas command. Does not change the user's screen.",
+  editor_create: "Create a new video project with name and optional Home folderId and pin this session to it. Set width, height and fps afterwards with the canvas command. Does not change the user's screen.",
   editor_frame:
     "Return one composed frame (footage, layout, graphics, captions) as PNG, drawn in the background with the export engine. Works while NamiCut is covered, minimised or showing another video, and never moves the user's playhead. Send the revision you last read (time in microseconds): if others changed the video since, it draws the latest version and says which revision. The first frame of a project can take several seconds.",
   editor_review_frame:

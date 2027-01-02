@@ -9,7 +9,7 @@ import { useDialogFocus } from "./dialog-focus";
 import { ArchiveImport } from "./library-archive";
 import { GetMark, ItemCard, MoreButton, ShelfCard, useFavorites, type MenuRow } from "./library-cards";
 import { DoneMark, LibraryIcon, Line } from "./library-icons";
-import { ItemPage, NewSkill, PinnedStylePage } from "./library-item";
+import { ItemPage, NewSkill, PinnedStylePage, type SavedStyle } from "./library-item";
 import { useShelf } from "./library-shelf";
 import { ChooseFilm, ChooseVideo, CreateStyle } from "./library-use";
 import { Cover, LocalMedia, errorText, shelfUrl } from "./library-visuals";
@@ -41,13 +41,15 @@ export function LibraryBrowser({projects=[],embedded=false,suspended,start:openi
   const [query,setQuery]=useState(""),[category,setCategory]=useState(""),[asset,setAsset]=useState(""),[favorites,setFavorites]=useState(false),[cursor,setCursor]=useState(0);
   const [shortlist,setShortlist]=useState(opening?.ids&&opening.ids.length>1?opening.ids:undefined);
   const [open,setOpen]=useState<Open|null>(opening?.pinned&&project?{pinned:project.id}:online?{row:online}:wanted?{id:wanted}:null);
+  const [copyPage,setCopyPage]=useState<SavedStyle>();
+  const [retry,setRetry]=useState(0),retried=useRef(0);
   const [page,setPage]=useState<LibraryPage|null>(null),[editing,setEditing]=useState(false),[writing,setWriting]=useState(false);
   const [view,setView]=useState<"library"|"folders"|"files"|"archive"|"skill">("library"),[creating,setCreating]=useState(false),[filming,setFilming]=useState(false),[choosing,setChoosing]=useState<{item:LibraryItem;digest?:string}|null>(null);
   const [listing,setListing]=useState<LibraryListing>(empty),[loading,setLoading]=useState(true),[error,setError]=useState(""),[working,setWorking]=useState(false);
   const community=side==="community",browsing=view==="library"&&!open;
 
   // Any save, from here or from an agent, shows at once.
-  useEffect(()=>onApp(e=>{if(e.type==="libraryChanged")setGeneration(v=>v+1);}),[]);
+  useEffect(()=>onApp(e=>{if(e.type==="libraryChanged"||e.type==="libraryReady")setGeneration(v=>v+1);}),[]);
   // An empty library opens on the community.
   useEffect(()=>{
     if(side||loading)return;
@@ -61,7 +63,19 @@ export function LibraryBrowser({projects=[],embedded=false,suspended,start:openi
     report(true);
     return ()=>report(false);
   },[workspace,suspended,visibleStyle,busy]);
-  useEffect(()=>{setCursor(0);scroll.current=0;},[query,room,category,asset,side,favorites]);
+  const positionKey=side && !query && !category && !asset && !favorites && !shortlist && !cursor
+    ? sideKey+".scroll."+side+"."+room : undefined;
+  useLayoutEffect(()=>{setCursor(0);},[query,room,category,asset,side,favorites]);
+  useLayoutEffect(()=>{
+    scroll.current=positionKey ? Number(sessionStorage.getItem(positionKey))||0 : 0;
+    if (browsing && grid.current) grid.current.scrollTop=scroll.current;
+  },[positionKey,query,category,asset,favorites,cursor]);
+  useEffect(()=>{
+    if (!browsing || suspended) return;
+    // Refresh externally changed packs after the metadata cache expires.
+    const timer=window.setInterval(()=>{if(!document.hidden)setGeneration(v=>v+1);},31_000);
+    return ()=>clearInterval(timer);
+  },[browsing,suspended]);
   useEffect(()=>{
     let live=true;setLoading(true);setError("");
     const saved=favorites?book.saved:undefined,itemIds=shortlist?(saved?shortlist.filter(id=>saved.includes(id)):shortlist):saved;
@@ -71,11 +85,28 @@ export function LibraryBrowser({projects=[],embedded=false,suspended,start:openi
     },query?120:0);
     return ()=>{live=false;clearTimeout(timer);};
   },[query,room,category,asset,cursor,generation,favorites,favorites?book.saved:null,shortlist]);
+  useLayoutEffect(()=>{
+    if (browsing && grid.current && (community ? shelf.items : !loading)) grid.current.scrollTop=scroll.current;
+  },[browsing,community,loading,shelf.items]);
 
   /* ---- the open item ---- */
   const row=open&&(open.row?shelf.items?.find(i=>i.id===open.row):shelf.items?.find(i=>i.itemId===open.id));
   const localId=open?.id??(row?.installed?row.itemId:undefined);
+  const pinned = open?.pinned, digest = pinned ? project?.library?.style?.ref.digest : undefined;
   useEffect(()=>{
+    if (pinned) {
+      if (project?.id!==pinned || !digest) { setOpen(null); setPage(null); return; }
+      let live=true;
+      setCopyPage(undefined);setError("");
+      const refresh=retry!==retried.current;
+      retried.current=retry;
+      window.nami.call("libraryPage",{projectId:pinned,selected:true,retry:refresh}).then(v=>{
+        if (!live) return;
+        setPage(v.page??null);
+        setCopyPage(v.copy);
+      }).catch(e=>{if(live){setPage(null);setError(errorText(e));}});
+      return ()=>{live=false;};
+    }
     if(!localId)return setPage(null);
     let live=true;
     window.nami.call("libraryPage",{id:localId}).then(v=>{if(live){setPage(v);setError("");if(!open?.row)setRoom(roomOf(v.item.kind));}}).catch(e=>{
@@ -85,8 +116,8 @@ export function LibraryBrowser({projects=[],embedded=false,suspended,start:openi
       if(/no longer in your Library/.test(errorText(e))&&!open?.row)setOpen(null);else setError(errorText(e));
     });
     return ()=>{live=false;};
-  },[localId,generation]);
-  const here=page&&page.item.id===localId?page:undefined;
+  },[localId,generation,pinned,digest,retry,project?.id]);
+  const here=page&&(pinned ? page.digest===digest && project?.id===pinned : page.item.id===localId)?page:undefined;
   // The community page shows what is online now. The page in My Library shows the version on this computer.
   const shownRow=row&&(open?.row||row.installed===here?.item.version)?row:undefined;
   const films=useMemo(()=>new Map((shelf.items??[]).flatMap(i=>i.scenes??[]).filter(s=>s.film).map(s=>[s.cover,s.film!])),[shelf.items]);
@@ -210,7 +241,12 @@ export function LibraryBrowser({projects=[],embedded=false,suspended,start:openi
 
   /* ---- the item page's buttons ---- */
   function itemPage(){
-    if(open!.pinned)return <PinnedStylePage projectId={open!.pinned}/>;
+    if(pinned && !here) {
+      const again=()=>setRetry(n=>n+1);
+      if(copyPage && copyPage.digest===digest) return <PinnedStylePage key={digest} page={copyPage} retry={again}/>;
+      const style=project?.library?.style;
+      return <div role="status">{style?.name} · {style?.ref.version} {error?<>{error} <button onClick={again}>Retry</button></>:"Loading…"}</div>;
+    }
     const item=here?.item,style=project?.library?.style,skill=item?.kind==="instruction"&&project?.library?.instructions?.find(p=>samePin(p,item));
     const kind=shownRow?.kind??item?.kind,job=row?shelf.getting[row.id]:undefined,go=()=>void(shownRow&&open!.row?useRow(shownRow):use(item!,here?.digest));
     const isStyle=kind==="style",same=isStyle&&item&&style&&samePin(style,item),current=same&&style!.ref.digest===here!.digest&&!(open!.row&&row?.update);
@@ -223,7 +259,7 @@ export function LibraryBrowser({projects=[],embedded=false,suspended,start:openi
       })}:usable?{label,disabled:working||!!current||!item&&(!shownRow||!!shownRow.installed&&!shownRow.update),run:go}:undefined}
       onUpdate={row?.update?()=>void getRow(row):undefined}
       onCopy={(item?here!.copyable:!!row)?()=>void copy(item?{id:item.id,digest:here!.digest,name:item.name}:{row:row!,name:row!.name}):undefined}
-      editing={editing} setEditing={setEditing} onBusy={setWriting} save={item?.editable&&here?save:undefined} onFilm={isStyle&&item?.editable&&here?()=>setFilming(true):undefined}
+      editing={editing} setEditing={value=>{if(value&&pinned&&item)setOpen({id:item.id});setEditing(value);}} onBusy={setWriting} save={item?.editable&&here?save:undefined} onFilm={isStyle&&item?.editable&&here?()=>setFilming(true):undefined}
       onFile={item&&!item.home&&item.rootId!=="builtin"?()=>setView("files"):undefined}/>;
   }
 
@@ -245,7 +281,11 @@ export function LibraryBrowser({projects=[],embedded=false,suspended,start:openi
         :[["","All assets"],...assetTabs].map(([id,name])=><button key={id} aria-pressed={asset===id} onClick={()=>setAsset(id)}>{name}</button>)}
       {!community&&<button className="lib-favorites" aria-pressed={favorites} onClick={()=>setFavorites(!favorites)}><LibraryIcon name="favorite" filled={favorites}/>Favorites</button>}
     </div>}
-    {view==="archive"?<ArchiveImport back={<BackButton to="Connected folders" back={back}/>} onLibrary={()=>{setView("library");goSide("mine");setGeneration(v=>v+1);}}/>:<div className="library-body" ref={grid}>
+    {view==="archive"?<ArchiveImport back={<BackButton to="Connected folders" back={back}/>} onLibrary={()=>{setView("library");goSide("mine");setGeneration(v=>v+1);}}/>:<div className="library-body" ref={grid} onScroll={e=>{
+      if (!browsing || (community ? !shelf.items : loading)) return;
+      scroll.current=e.currentTarget.scrollTop;
+      if (positionKey) sessionStorage.setItem(positionKey,String(scroll.current));
+    }}>
       {view==="folders"?<Folders listing={listing} back={back} archive={()=>setView("archive")} changed={state=>{onState(state);setGeneration(v=>v+1);}}/>
         :view==="files"?<Files rootId={here!.item.rootId} name={here!.item.name} start={here!.item.contentPath||here!.item.path} back={back}/>
         :view==="skill"?<><BackButton to="Skills" back={back}/><NewSkill close={back} onBusy={setWriting} onSaved={id=>show({id})}/></>

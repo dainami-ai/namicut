@@ -3,6 +3,8 @@ import path from "node:path";
 import { atomic } from "./store";
 import { uid } from "./index";
 export type Catalog = {
+  generation?: number;
+  requests?: {key:string;signature:string;created:string[]}[];
   folders: { id: string; name: string; parentId: string | null }[];
   projects: Record<string, string | null>;
 };
@@ -61,6 +63,6 @@ export function updateCatalog(
   } else throw new Error("Unknown folder command");
   return c;
 }
-export async function saveCatalog(root: string, c: Catalog) {
-  await atomic(path.join(root, ".nami-editor", "catalog.json"), c);
+export async function saveCatalog(root: string, c: Catalog, check?: () => void) {
+  await atomic(path.join(root, ".nami-editor", "catalog.json"), c, check);
 }

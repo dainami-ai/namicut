@@ -26,6 +26,8 @@ const operations: Record<string, Operation> = {
   discover: op("start", ["read"], "versions, access, target, selection, capabilities and topics, or one tool contract"),
   guide: op("start", ["read"], "guide text", { topic: "start" }),
   projects: op("projects", ["read"], "project summaries with shown and pinned flags"),
+  folders: op("projects",["read"],"visible Home folders, actions and version"),
+  organizeHome: op("projects",["edit"],"Home change summary and version",{version:"from-editor-folders",requestId:"organize-1",actions:[{type:"create",name:"Shorts",parentId:null,ref:"shorts"},{type:"moveProjects",ids:[projectId],parentId:"shorts"}]},{preview:["read"]}),
   open: op("projects", ["session"], "project state and session pin", { id: projectId }),
   requestAccess: op("projects", ["session"], "access status or a private request receipt", {link:"namicut://project/v1/example",action:"resolve"}),
   handoffUpdate: op("projects", ["edit"], "shared note with a new version", {projectId,version:0,revision,requestId:"note-1",summary:"Travel video",done:"First cut",next:"Check the opening title"}),
