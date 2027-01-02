@@ -4,6 +4,16 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.19.1 — 2027-01-02 — Safer recording on Windows
+
+1. Record your screen and camera together on smaller Windows PCs and with 4K screens, and keep the whole video.
+2. If a Windows recording gets stuck, NamiCut now stops it and saves what it can.
+3. See what changed after each update on Windows too.
+
+Known limits — On Windows PCs with fewer than 16 processor threads, a 4K screen recorded together with the camera above 30 frames per second is saved at up to 2688 × 1512.
+
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.19.1)
+
 ## 0.19.0 — 2027-01-02 — A tidier Home for your videos
 
 1. Once you create a folder, Home groups your recent videos, folders and unfiled projects into separate sections.
