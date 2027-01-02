@@ -244,6 +244,51 @@ test("a saved key only goes to the service and web address it was saved for", as
   assert.equal(await store.key("s1"), "other-key");
 });
 
+test("a new address and key saved while a test starts: the old address never gets the new key", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nami-race-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const ok = () => ({ body: { posts: [{ app: "youtube", status: "sent" }] } });
+  const old = await mock(t, ok), next = await mock(t, ok);
+  const store = new SenderStore(dir, vault);
+  const at = (url: string) => ({ id: "s1", kind: "custom", name: "My poster", url, authKind: "bearer", apps: ["youtube"] });
+  await store.test(at(old.url), "old-key");
+  await store.save(at(old.url), "old-key");
+  await store.test(at(next.url), "new-key");
+  // The first read of the keys is slow, so the save lands in the middle of the test's reads.
+  const read = fs.readFile;
+  let slow = true;
+  t.mock.method(fs, "readFile", async (...a: any[]) => {
+    if (slow && String(a[0]).endsWith("publishing-secrets.bin")) { slow = false; await new Promise((r) => setTimeout(r, 100)); }
+    return (read as any).apply(fs, a);
+  });
+  const testing = store.test(at(old.url));
+  await new Promise((r) => setTimeout(r, 20));
+  await Promise.all([testing, store.save(at(next.url), "new-key")]);
+  assert.deepEqual(old.seen.map((r) => r.headers.authorization), ["Bearer old-key", "Bearer old-key"]);
+  assert.equal(await store.key("s1"), "new-key");
+});
+
+test("an account check running during Disconnect does not bring the connection back", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nami-gone-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const store = new SenderStore(dir, vault, undefined, async () => ({ ok: true, status: 200, ms: 1, accounts: [] }));
+  const s = { id: "b1", kind: "blotato", name: "Blotato", apps: ["x"], targets: { x: [{ account: "1", label: "Test" }] } };
+  await store.test(s, "key");
+  await store.save(s, "key");
+  // The check has read the list and is slow to go on, so Disconnect lands before it writes.
+  const read = fs.readFile;
+  let slow = true;
+  t.mock.method(fs, "readFile", async (...a: any[]) => {
+    const data = await (read as any).apply(fs, a);
+    if (slow && String(a[0]).endsWith("publishing.json")) { slow = false; await new Promise((r) => setTimeout(r, 100)); }
+    return data;
+  });
+  const checking = store.markAccounts("b1", []);
+  await new Promise((r) => setTimeout(r, 20));
+  await Promise.all([checking, store.remove("b1")]);
+  assert.deepEqual(await store.list(), []);
+});
+
 test("disconnecting one of two Blotato connections deletes its key and leaves the other", async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nami-two-"));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
