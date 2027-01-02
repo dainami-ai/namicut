@@ -49,15 +49,18 @@ function findArtifact(gh, repo, head) {
   if (passed.status !== "completed") throw Error("the Windows build for this commit is still running");
   if (passed.conclusion !== "success") throw Error("the Windows build for this commit failed");
   const run = String(passed.id);
-  // A workflow whose guarded jobs were all skipped can still report success.
+  // QA may run without a prior installer, but a skipped upgrade cannot authorize a release.
   const result = gh(["api", `repos/${repo}/actions/runs/${run}/attempts/1/jobs`]);
-  const jobs = result.status === 0 ? JSON.parse(result.stdout).jobs : [];
-  if (jobs.length !== 4 || !["package", "mac", "install", "return"].every(name =>
+  const { jobs = [], total_count: jobCount } = result.status === 0 ? JSON.parse(result.stdout) : {};
+  if (jobCount !== jobs.length || jobs.length !== 5 || !["package", "mac", "install", "return", "upgrade"].every(name =>
     jobs.some(job => job.name === name && job.conclusion === "success" && job.head_sha === head && job.run_id === passed.id)))
     throw Error("Missing or unsuccessful Windows signing, installation or project exchange job");
   const signing = jobs.find(job => job.name === "package").steps;
   if (!signing?.some(step => step.name === "Check every program is signed by us" && step.conclusion === "success"))
     throw Error("Missing Windows signer verification");
+  const upgrade = jobs.find(job => job.name === "upgrade").steps;
+  if (!upgrade?.some(step => step.name === "Test previous public release upgrading to this candidate" &&
+      step.conclusion === "success")) throw Error("Missing previous release upgrade verification");
   const response = gh(["api", `repos/${repo}/actions/runs/${run}/artifacts`]);
   if (response.status !== 0) throw Error("Cannot check the Windows artifact");
   const { artifacts, total_count } = JSON.parse(response.stdout);
@@ -91,20 +94,23 @@ function windowsFiles({ gh, repo, head, version, dir, publish = false, preview }
   const receipt = path.join(dir, `preview-${version}.json`);
   const fresh = fs.mkdtempSync(path.join(dir, "verified-"));
   try {
-    const approved = publish && fs.lstatSync(receipt, { throwIfNoEntry: false })?.isFile()
+    const approved = fs.lstatSync(receipt, { throwIfNoEntry: false })?.isFile()
       ? fs.readFileSync(receipt, "utf8") : null;
-    fs.rmSync(receipt, { force: true });
     if (publish && !approved) throw Error("Run the release preview first");
-    if (!publish) fs.rmSync(archive, { force: true });
     const artifact = findArtifact(gh, repo, head);
-    if (!publish) {
+    // An interrupted upload must not consume its verified input. Check GitHub again
+    // before using any local bytes, even on a repeated preview.
+    const cached = !publish && approved && fs.lstatSync(archive, { throwIfNoEntry: false })?.isFile() &&
+      digest(fs.readFileSync(archive)) === artifact.digest;
+    if (!publish && !cached) {
+      fs.rmSync(archive, { force: true });
       const fd = fs.openSync(archive, "wx", 0o600);
       try {
         const download = gh(["api", `repos/${repo}/actions/artifacts/${artifact.id}/zip`], { stdio: ["ignore", fd, "pipe"] });
         if (download.status !== 0) throw Error("Cannot download the signed Windows artifact");
       } finally { fs.closeSync(fd); }
     }
-    if (!fs.lstatSync(archive).isFile()) throw Error("Unsafe Windows archive");
+    if (!fs.lstatSync(archive, { throwIfNoEntry: false })?.isFile()) throw Error("Unsafe Windows archive");
     const bytes = fs.readFileSync(archive);
     if (digest(bytes) !== artifact.digest) throw Error("Windows archive differs from the GitHub digest");
     const entries = new AdmZip(bytes).getEntries();
@@ -122,14 +128,13 @@ function windowsFiles({ gh, repo, head, version, dir, publish = false, preview }
     const record = JSON.stringify({ repo, head, version, artifact, hashes, preview });
     if (publish) {
       if (record !== approved) throw Error("Release changed since preview. Preview again");
-      fs.unlinkSync(archive);
     } else {
+      fs.rmSync(receipt, { force: true });
       fs.writeFileSync(receipt, record, { flag: "wx", mode: 0o600 });
     }
-    return { run: artifact.run, files, dir: fresh, hashes, digest: artifact.digest };
+    return { artifact, run: artifact.run, files, dir: fresh, hashes, digest: artifact.digest };
   } catch (error) {
     fs.rmSync(fresh, { recursive: true, force: true });
-    fs.rmSync(archive, { force: true });
     throw error;
   }
 }
@@ -149,4 +154,4 @@ if (require.main === module) {
     process.exitCode = 1;
   }
 }
-module.exports = { windowsFiles, checkWindowsFiles, hasSignature, hashFiles };
+module.exports = { findArtifact, windowsFiles, checkWindowsFiles, hasSignature, hashFiles };

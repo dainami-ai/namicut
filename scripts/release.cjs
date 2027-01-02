@@ -12,7 +12,8 @@ const path = require("node:path");
 const os = require("node:os");
 const { changelogEntry } = require("./changelog.cjs");
 const { cleanRevision, verifyMacArchive, checkFeed, checkAsset } = require("./release-assets.cjs");
-const { windowsFiles, hashFiles } = require("./release-windows.cjs");
+const { deliver, github } = require("./release-draft.cjs");
+const { windowsFiles, hashFiles, findArtifact } = require("./release-windows.cjs");
 const yaml = require("node:module").createRequire(require.resolve("electron-updater"))("js-yaml");
 
 const root = path.join(__dirname, "..");
@@ -69,14 +70,12 @@ const target = api(`repos/${repo}`);
 if (target.id !== 1488683800 || target.full_name !== repo || !["private", "public"].includes(target.visibility))
   fail("unexpected GitHub repository or visibility.");
 if (api(`repos/${repo}/branches/main`).commit.sha !== head) fail("release requires the current main commit.");
-if (api(`repos/${repo}/git/matching-refs/tags/${tag}`).some(ref => ref.ref === `refs/tags/${tag}`))
-  fail(`${tag} already exists. Versions are never re-used.`);
-if (run("gh", ["release", "view", tag, "--repo", repo]).status === 0) fail(`${tag} already has a release or draft.`);
+const gh = (list, options) => run("gh", list, { maxBuffer: 16 * 1024 * 1024, ...options });
 const windowsDir = path.join(release, "windows-signed");
 let windows = null;
 if (!macOnly) try {
   windows = windowsFiles({
-    gh: (list, options) => run("gh", list, options), repo, head, version, dir: windowsDir, publish: yes,
+    gh, repo, head, version, dir: windowsDir, publish: yes,
     preview: { title, body, macHashes, visibility: target.visibility },
   });
   process.once("exit", () => fs.rmSync(windows.dir, { recursive: true, force: true }));
@@ -88,22 +87,16 @@ console.log(`Repository: ${repo} (${target.visibility})`);
 console.log(target.visibility === "private"
   ? "Anonymous updates are unavailable until the repository and this full release are public."
   : "Public updates use GitHub without a login.");
-console.log(`Release:    ${tag} (new, tag on ${head.slice(0, 7)})`);
+console.log(`Release:    ${tag} (tag on ${head.slice(0, 7)})`);
 console.log(`Title:      NamiCut ${version} — ${title}`);
 console.log(`Files:      ${files.map((f) => path.basename(f)).join(", ")}`);
 console.log(`Windows:    ${windows ? `signed build ${windows.run}, tested from this commit` : "not included (--mac-only)"}`);
 if (windows) console.log(`Windows archive: ${windows.digest}`);
 console.log(`Notes:\n${body}`);
-if (!yes) {
-  console.log("Dry run. Nothing uploaded. Add -- --yes to publish.");
-  process.exit(0);
-}
 // Attach the approved notes to scratch copies only. Keep the original feeds immutable.
 const feeds = fs.mkdtempSync(path.join(os.tmpdir(), "namicut-feeds-"));
 process.once("exit", () => fs.rmSync(feeds, { recursive: true, force: true }));
 try {
-  if (cleanRevision() !== head || api(`repos/${repo}/branches/main`).commit.sha !== head)
-    fail("main moved during release verification.");
   const expected = macHashes.concat(windows?.hashes ?? []);
   if (hashFiles(files).some((hash, i) => hash !== expected[i])) fail("release files changed during verification.");
   for (const [i, file] of files.entries()) {
@@ -116,7 +109,34 @@ try {
     fs.writeFileSync(files[i], content, { flag: "wx" });
   }
 } catch (error) { fail(error.message); }
-const notes = ["--notes", body];
-const result = run("gh", ["release", "create", tag, ...files, "--repo", repo, "--title", `NamiCut ${version} — ${title}`, "--target", head, ...notes], { stdio: "inherit" });
-if (result.status !== 0) fail("gh could not upload the release.");
-console.log(`Published ${tag} to ${repo} (${target.visibility}). Verify both included feeds before announcing availability.`);
+// Verify final feeds, including the release notes, before binding the preview.
+try {
+  const hashes = hashFiles(files);
+  const assets = files.map((file, i) => ({
+    name: path.basename(file), size: fs.statSync(file).size, digest: hashes[i],
+  }));
+  const plan = { repo, owner: 167511299, visibility: target.visibility, tag, head,
+    title: `NamiCut ${version} — ${title}`, body, windows: windows?.artifact, assets };
+  function recheck(final) {
+    const live = api(`repos/${repo}`);
+    if (cleanRevision() !== head || live.id !== target.id || live.full_name !== repo ||
+        live.visibility !== target.visibility || api("user").id !== plan.owner ||
+        api(`repos/${repo}/branches/main`).commit.sha !== head)
+      throw Error("Release target changed");
+    if (final && windows && JSON.stringify(findArtifact(gh, repo, head)) !== JSON.stringify(windows.artifact))
+      throw Error("Windows build changed");
+    if (final && hashFiles(files).some((hash, i) => hash !== hashes[i])) throw Error("Release files changed");
+    const checks = api(`repos/${repo}/commits/${head}/check-runs?per_page=100`);
+    const required = ["CodeQL scope", ...["actions", "c-cpp", "csharp", "javascript-typescript", "python", "swift"]
+      .map(lang => "Analyze (" + lang + ")")];
+    if (checks.total_count !== checks.check_runs.length || !required.every(name => {
+      const rows = checks.check_runs.filter(row => row.name === name);
+      return rows.length === 1 && rows[0].head_sha === head && rows[0].app?.id === 15368 &&
+        rows[0].status === "completed" && rows[0].conclusion === "success";
+    })) throw Error("Main security checks missing or unsuccessful");
+  }
+  const outcome = deliver({ plan, files, receipt: path.join(release, `preview-${tag}.json`),
+    publish: yes, remote: github(gh, repo, tag), recheck });
+  console.log(outcome === "preview" ? "Dry run. Nothing uploaded. Add -- --yes to publish." :
+    `Release ${tag} ${outcome} on ${repo}. Verify public downloads and update feeds.`);
+} catch (error) { fail(error.message); }
