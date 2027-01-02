@@ -827,7 +827,7 @@ Run `npm run test:windows-media` with `NAMI_FFMPEG` and `NAMI_FFPROBE` set to ch
 
 Build on Windows x64 with the Windows .NET Framework 4.x C# compiler and stage the media tools first. Electron captures the selected screen, region or window and optional camera, microphone and all-system sound in a separate sandbox. Windows uses the cursor in the captured pixels. Movement and left clicks are sampled for cursor-based zoom on screen takes. Pointer appearance cannot be restyled. App-specific sound, physical device reliability, multi-monitor scaling, protected windows and long recording drift need separate verification. No keys are logged.
 
-Recordings use VP8. Screen plus camera uses H.264 instead on a PC with fewer than 8 threads, or fewer than 16 when the recorded picture is larger than 2560x1600, because two VP8 encodes overload it. Electron picks the video chip or its built-in encoder. H.264 pictures are scaled to widths in multiples of 16 and to at most 36,864 blocks of 16 by 16 pixels.
+Recordings use VP8. Screen plus camera uses H.264 instead on a PC with fewer than 8 threads, or fewer than 16 when the recorded picture is larger than 2560x1600, because two VP8 encodes overload it. Electron picks the video chip or its built-in encoder. H.264 pictures are scaled to widths in multiples of 16 and to at most 36,864 blocks of 16 by 16 pixels, or 16,000 above 30 fps so the video chip keeps up.
 
 The main process watches the recorder window. If a video never starts (10 seconds), goes silent (30 seconds), or Pause or Stop hangs (30 seconds), or the window crashes, it closes the window and builds the take from the segments on disk. A track that cannot be saved is named and the others are kept.
 

@@ -234,11 +234,14 @@ test("the Windows recorder is rescued when stuck, never for a hiccup, silence or
 test("a Windows H.264 picture fits the encoder and other recordings keep their size", () => {
   const scope: any = { require: () => ({ ipcRenderer: { on() {}, send() {} }, contextBridge: { exposeInMainWorld() {} } }) };
   runInNewContext(readFileSync("apps/desktop/windows-media.cjs", "utf8"), scope);
-  const size = (w: number, h: number, h264: boolean) => [...scope.pictureSize(w, h, 3840, h264)];
+  const size = (w: number, h: number, h264: boolean, fps = 30) => [...scope.pictureSize(w, h, 3840, h264, fps)];
   assert.deepEqual(size(1366, 768, false), [1366, 768]);
   assert.deepEqual(size(5120, 2881, false), [3840, 2160]);
   assert.deepEqual(size(1920, 1080, true), [1920, 1080]);
   assert.deepEqual(size(3840, 2160, true), [3840, 2160]);
+  assert.deepEqual(size(3840, 2160, true, 60), [2688, 1512]);
+  assert.deepEqual(size(2560, 1440, true, 60), [2560, 1440]);
+  assert.deepEqual(size(3840, 2160, false, 60), [3840, 2160]);
   for (const [w, h] of [[1366, 768], [3840, 2560], [3000, 6000], [5120, 1440], [1283, 719], [50, 51], [2, 2]]) {
     const [width, height] = size(w, h, true);
     assert.equal(width % 16, 0);
