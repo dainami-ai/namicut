@@ -4,6 +4,15 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.19.2 — 2027-01-02 — Disconnect any posting account
+
+1. Disconnect any posting connection, and its saved key is deleted from your computer.
+2. See which account each connection is for when you have more than one.
+3. A saved key is only sent to the address you saved it for, and a new address asks for its key again.
+4. NamiCut now ignores startup options that other programs could use to look inside it.
+
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.19.2)
+
 ## 0.19.1 — 2027-01-02 — Safer recording on Windows
 
 1. Record your screen and camera together on smaller Windows PCs and with 4K screens, and keep the whole video.
