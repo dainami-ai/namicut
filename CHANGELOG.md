@@ -4,6 +4,14 @@ Newest first. One entry per release. Each entry: version, date (UTC), a short ti
 user-facing changes, one sentence each. GitHub release notes are copied from the entry. No private names,
 paths, keys, customer or test project names, and no internal file or function names.
 
+## 0.19.0 — 2027-01-02 — A tidier Home for your videos
+
+1. Once you create a folder, Home groups your recent videos, folders and unfiled projects into separate sections.
+2. Open a folder from its stack of previews and drag videos or folders into place.
+3. Search for folders and videos together, then press Escape to return to where you were.
+
+[Full release on GitHub](https://github.com/dainami-ai/namicut/releases/tag/v0.19.0)
+
 ## 0.18.0 — 2027-01-01 — Updates that show themselves
 
 1. New versions download in the background, and one click on Restart to update installs them.
