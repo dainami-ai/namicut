@@ -18,6 +18,7 @@ import { WallpaperOriginals, installWallpaper, projectOriginal } from "./wallpap
 import { operationScope } from "../../packages/project-core/operation-scope";
 import { DemoError } from "../../packages/project-core/browser-demo";
 import { applyDemo, inspectDemo, importDemo, demoPreflight, type DemoApply } from "./agent-demo";
+import { homeIndex, organizeHome, checkDestination, placeCreated } from "./agent-folders";
 import { inputRoots, sampleInputs, sourceFolder, jobReceipt, projectResult, editDetails, ownsExport } from "./agent-production";
 import { canCreate, projectRole, resolvedAccess, permitsMethod } from "../../packages/mcp/roles";
 import { graphicMatches } from "../../packages/project-core/graphic-matches";
@@ -59,9 +60,9 @@ import { prepareCompositionMedia } from "../../packages/motion/prepare-media";
 import { configureMediaRuntime, configureMotionRuntime } from "../../packages/motion/index";
 import { assetRoots, grantAssetRoot, approvedFile, type AssetRoot } from "../../packages/project-core/asset-roots";
 import { clearRemoved, copyItem, editItem, itemDigest, removeItem, restoreItem, undoEdit } from "../../packages/motion/own-items";
-import { libraryPage, pinnedPage } from "../../packages/motion/library-page";
+import { libraryPage, pinnedPage, selectedStylePage } from "../../packages/motion/library-page";
 import { communityId, communityItem, communityRows, COMMUNITY, filmNote, LIBRARY_METHODS, plainly } from "./library-agent";
-import { bundledSkills, resolveLibraryGraphicId, listLibrary, readLibraryFile, resolveLibraryItem, connectRoot, updateRoot } from "../../packages/motion/catalogue";
+import { matchingStyles, browseLibrary, invalidateBrowser, bundledSkills, resolveLibraryGraphicId, listLibrary, readLibraryFile, resolveLibraryItem, connectRoot, updateRoot } from "../../packages/motion/catalogue";
 import { loadSourcePackage, declaredDuration, packageAsset, validateVariables, pinVariableAssets, pinProjectImages } from "../../packages/motion/source-package";
 import { sceneLengthPlan, type SceneLength } from "../../packages/project-core/scene-length";
 import { matchesReviewBrief, reviewDone, type ReviewNote } from "../../packages/project-core/review";
@@ -680,6 +681,8 @@ async function backgroundFrame(
 store.keep = (s) => (capturing && s.id === captureProject) || agents.pinnedProjects().has(s.id) || audioProcessing.active(s.id);
 /** The store that follows the screen. Inside dispatch, `store` may instead be bound to one project. */
 const ui = store;
+const homeChanged = () => emit({type:"catalogChanged"});
+const workspaceAccess = {role:"full",projects:"workspace"} as const;
 declare const __NAMI_WALLPAPER_ORIGIN__: string;
 const originals = new WallpaperOriginals(path.join(__dirname, "wallpapers"),
   path.join(app.getPath("userData"), "wallpaper-originals"), __NAMI_WALLPAPER_ORIGIN__);
@@ -821,7 +824,12 @@ const agentCommand = () =>
   : app.isPackaged
     ? `'${path.join(process.resourcesPath, "bin", "namicut").replace(/'/g, "'\\''")}'`
     : `ELECTRON_RUN_AS_NODE=1 '${process.execPath}' '${path.join(app.getAppPath(), "dist", "cli.cjs")}'`;
+function browse<T>(read:()=>Promise<T>) {
+  const root=store.root;
+  return browseLibrary(()=>{ if (store.root===root) emit({type:"libraryReady"}); },read);
+}
 function emit(event: unknown) {
+  if ((event as {type?:string})?.type==="libraryChanged") invalidateBrowser();
   if (win && !win.isDestroyed()) win.webContents.send("nami:event", event);
 }
 /** Light preview copies of heavy videos for the shown project. Only its heavy-video set starts work, never an edit. */
@@ -3659,6 +3667,7 @@ async function dispatch(
       else await saveInlineTemplate(motion,parent,unchanged);
       await connectLibrary(workspace, parent);
       if (store.root === workspace) libraries = await readLibraries(workspace);
+      emit({type:"libraryChanged"});
       return state(store);
     }
     case "agentCopy":
@@ -3812,13 +3821,15 @@ async function dispatch(
     case "organize": {
       ensureIdle(store, agent);
       if (!store.root) throw new Error("Choose a workspace first");
-      return store.exclusive(async () => {
-        const catalog = updateCatalog(
-          await readCatalog(store.root),
-          a,
-          (await store.list()).map((p) => p.id),
-        );
-        await saveCatalog(store.root, catalog);
+      const root = store.root;
+      return store.changeProjectList(root, async () => {
+        const before = await readCatalog(root);
+        if (a.generation !== undefined && a.generation !== (before.generation ?? 0))
+          throw Error("Folders changed. Refresh Home and try again.");
+        const catalog = updateCatalog(before, a, (await store.list()).map(p => p.id));
+        catalog.generation = (before.generation ?? 0) + 1;
+        await saveCatalog(root, catalog);
+        homeChanged();
         return catalog;
       });
     }
@@ -3985,6 +3996,7 @@ async function dispatch(
       if (previousRoot && resolved !== previousRoot && !await win.webContents.executeJavaScript("window.namiFlushDocuments?.()"))
         throw Error("Wait for pending edits to save.");
       await store.setWorkspace(resolved, { deferListing: true });
+      invalidateBrowser();
       startupWorkspace="";
       libraries = await readLibraries(store.root);
       void clearRemoved(store.root).catch(e => console.warn("[library] removed items", e));
@@ -4159,12 +4171,16 @@ async function dispatch(
       // Match the resolved paths checked by the graphic importer, including macOS temporary folders.
       const directory=await fs.mkdtemp(path.join(await fs.realpath(cache),"library-"));
       try {
-        const result=await loadLibraryGraphic(workspace,a.id,directory);
+        const pin=a.pin ? store.project?.library?.style : undefined;
+        if (a.pin && (!pin || pin.ref.digest!==a.pin || !pin.pack?.members.some(m=>m.id===a.id && m.kind==="graphic")))
+          throw Error("Reopen this style.");
+        const result=pin ? await loadLibraryGraphic(workspace,a.id,directory,pin,store.directory)
+          : await browse(()=>loadLibraryGraphic(workspace,a.id,directory));
         if(store.root!==workspace)throw new Error("Workspace changed. Reopen the library.");
         const defaults = store.project?.library?.style?.graphicDefaults;
         result.motion = withGraphicDefaults(result.motion, defaults);
         templatePreviews.set(result.motion.id, { motion: result.motion, directory, workspace,
-          libraryItem: a.id, digest: result.digest, defaultsKey: JSON.stringify(defaults) });
+          libraryItem: pin ? undefined : a.id, digest: result.digest, defaultsKey: JSON.stringify(defaults) });
         // Cards load only when visible. Keep cache bounded without touching project pins.
         if(templatePreviews.size>100){const key=templatePreviews.keys().next().value!,old=templatePreviews.get(key)!;templatePreviews.delete(key);await fs.rm(old.directory,{recursive:true,force:true});}
         return result;
@@ -4263,8 +4279,19 @@ async function dispatch(
     }
     case "libraryPage": {
       if(agent)throw new Error("Read this with editor_library_get.");
-      if(a.id!==undefined)return libraryPage(store.root,a.id,defaultSkills).catch(e=>{throw e?.code==="ENOENT"?new Error("This is no longer in your Library."):e;});
+      if(a.id!==undefined)return browse(()=>libraryPage(store.root,a.id,defaultSkills)).catch(e=>{throw e?.code==="ENOENT"?new Error("This is no longer in your Library."):e;});
       if(!store.project||store.project.id!==a.projectId)throw new Error("Open the intended project first");
+      if (a.cover) {
+        const ref=store.project.library?.style?.ref;
+        if (!ref) return null;
+        const {items}=await browse(()=>matchingStyles(store.root,ref));
+        return items.length===1 && items[0].version===ref.version ? items[0] : null;
+      }
+      if (a.selected) {
+        const project=store.project, directory=store.directory;
+        if (a.retry) invalidateBrowser();
+        return browse(()=>selectedStylePage(store.root,project,directory,defaultSkills));
+      }
       return pinnedPage(store.project,store.directory);
     }
     case "libraryStyle": {
@@ -4377,7 +4404,11 @@ async function dispatch(
       return store.project.library?.style?readPinnedStyle(store.directory,store.project.library.style):null;
     }
     case "communityShelf": {
-      const {items,offline}=await shelf.list(a.fresh===true),installed=await installedVersions(store.root,items.map(i=>i.id));
+      const workspace = store.root;
+      const result = await (a.cached ? shelf.cached() : shelf.list(a.fresh===true));
+      if (!result) return null;
+      const {items,offline}=result,installed=await installedVersions(workspace,items.map(i=>i.id));
+      if (workspace!==store.root) throw Error("Workspace changed. Reopen the Library.");
       const rows:ShelfRow[]=items.map(i=>{const have=installed.get(i.id);return {...i,itemId:`private:${i.id}:${i.id}`,...(have?{installed:have,update:newer(i.version,have)}:{})};});
       return {items:rows,offline};
     }
@@ -4391,6 +4422,7 @@ async function dispatch(
         // What the person reviewed, named before anything else can take its place.
         const {digest}=await libraryPage(workspace,id,defaultSkills),{index}=await installedCommunity(workspace,"private",a.id);
         if(`${index?.community?.archiveHash}.namicutpack`!==a.pack)throw new Error("This was just updated. Look at the new version, then try again.");
+        emit({type:"libraryChanged",id});
         return {itemId:id,digest};
       }finally{communityJobs.delete(a.requestId);}
     }
@@ -4429,7 +4461,7 @@ async function dispatch(
       const workspace=store.root,controller=new AbortController();communityJobs.set(a.requestId,controller);
       try {const {bytes}=communitySource(a.id);
         if(store.root!==workspace)throw new Error("Workspace changed. Reopen the Library.");
-        const result=await installCommunity(workspace,a.rootId,bytes,a.expectedIndexDigest,controller.signal);store.onChange();return result;
+        const result=await installCommunity(workspace,a.rootId,bytes,a.expectedIndexDigest,controller.signal);emit({type:"libraryChanged"});store.onChange();return result;
       }finally{communityJobs.delete(a.requestId);}
     }
     case "libraryView":
@@ -4442,7 +4474,10 @@ async function dispatch(
         const { items } = await shelf.list();
         return communityRows(items, await installedVersions(store.root, items.map(i => i.id)), a);
       }
-      const listing = await listLibrary(store.root, a, defaultSkills);
+      const workspace=store.root;
+      const read = () => listLibrary(workspace,a,defaultSkills);
+      const listing = await (agent ? read() : browse(read));
+      if (workspace!==store.root) throw Error("Workspace changed. Reopen the Library.");
       const id = libraryView?.workspace === store.root && libraryView.styleId;
       return {...listing,workspaceId:store.root,
         ...(agent && id && listing.styles.some(s => s.id === id) ? {viewingStyleId:id} : {})};
@@ -4464,6 +4499,7 @@ async function dispatch(
         await updateRoot(workspace,a.id,a.action);
       } else if (a.action !== "retry") throw new Error("Unknown folder action");
       if (store.root === workspace) libraries = await readLibraries(workspace);
+      emit({type:"libraryChanged"});
       return state(store);
     }
     case "library": {
@@ -4481,6 +4517,7 @@ async function dispatch(
         if (store.root !== workspace) throw new Error("Workspace changed. Reopen its library.");
         await grantAssetRoot(store.root, result.filePaths[0]);
         await connectLibrary(store.root, result.filePaths[0]);
+        emit({type:"libraryChanged"});
         libraries = await readLibraries(store.root);
         store.onChange();
       }
@@ -5507,22 +5544,53 @@ async function agentCall(sessionId: string, client: string, name: string, args: 
     const project = ui.sessions.find(s => s.id === id)?.project;
     return discover(__NAMI_VERSION__, version, session.projectId, ui.displayedId, project, pointers.get(id));
   }
-  if (method === "projects")
-    return (await ui.list()).map((r) => ({
-      ...r,
+  const checkHome = () => {
+    if (!bridge || bridge !== mcp || workspace !== ui.root || session.stopped || session.closed || agents.get(sessionId) !== session)
+      throw new ToolFailure("denied", "Agent access changed.");
+  };
+  if (method === "organizeHome") return organizeHome(ui, workspaceAccess, "workspace", args, checkHome, homeChanged);
+  if (method === "folders" || method === "projects") {
+    const rows = await ui.list();
+    const index = homeIndex(await readCatalog(workspace), rows, workspaceAccess);
+    checkHome();
+    if (method === "folders") return index.listing;
+    const filtered = new Map(index.projects(args).map(p=>[p.id,p]));
+    return rows.filter(r=>filtered.has(r.id)).map(r => ({
+      ...filtered.get(r.id),revision:r.revision,clips:r.clips,materials:r.materials,scenes:r.scenes,
+      takes:r.takes,sources:r.sources,unavailable:!!r.unavailable,
       shown: r.id === ui.displayedId,
       pinned: r.id === session.projectId,
       editingAgent: agents.writer(r.id) ? agents.identity(agents.writer(r.id)!, r.id).label : null,
       editingAgents: agents.editors(r.id).map((s) => agents.identity(s, r.id).label),
     }));
+  }
   if (method === "open" || method === "create") {
-    const view =
-      method === "open"
-        ? await ui.load(String(args.id || ""), meta())
-        : await ui.createHidden(String(args.name || "Untitled video"), meta());
+    const create = async () => {
+      if (args.folderId) await checkDestination(ui, workspaceAccess, args.folderId);
+      checkHome();
+      return {id:(await ui.createHidden(String(args.name || "Untitled video"), meta())).project!.id};
+    };
+    const key = method==="create" && args.requestId && requestIdentity([sessionId,client,setup],workspace,name,args);
+    const created = method==="open" ? undefined : await (key ?
+      agentRequests.lookupRetry(key.key,key.signature) ?? agentRequests.remember(key.key,create(),key.signature) : create());
+    checkHome();
+    const view=await ui.load(created?.id ?? String(args.id || ""),meta());
+    checkHome();
     agents.pin(session, view.project!.id);
-    if (method === "create") emit({ type: "projectsChanged" });
-    return agentState(view, session, `Pinned to "${view.project!.name}". The user's screen did not change.`);
+    let placement;
+    if (created) {
+      if (args.folderId) {
+        try { placement={folderId:await placeCreated(ui,()=>workspaceAccess,created.id,args.folderId,checkHome,homeChanged)}; }
+        catch {
+          checkHome();
+          placement={placementError:"Created the video but could not file it. Retry this request or use editor_organize."};
+        }
+      }
+      emit({ type: "projectsChanged" });
+    }
+    const result=await agentState(view, session, `Pinned to "${view.project!.name}". The user's screen did not change.`);
+    checkHome();
+    return placement ? {...result,project:{...result.project,...placement}} : result;
   }
   if (method === "exportSubmit" || method === "export")
     return dispatch(method, { ...args, projectId: args.projectId || session.projectId || undefined }, true);
@@ -5813,8 +5881,11 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
       (grant.role !== "viewer" ? ` Before any zoom, transition, overlay or layout change read editor_guide {topic:"${PICTURE_TOPIC}"}. ` + teamGuide : "") +
       (grant.role === "full" ? " Use copy imports from media/ or, when shared, source/clip.mp4. Export to the project’s exports folder. Posting requires separate access and review." : "") +
       " " + [...(help().production ?? []), ...help().choices].join(" "), access };
-    if (name === "editor_projects") return (await ui.list()).filter(p => includesProject(grant, p.id))
-      .map(({id, name}) => ({ id, name, role: projectRole(row, id), pinned: id === session.projectId }));
+    if (name === "editor_projects" || name === "editor_folders") {
+      const index = homeIndex(await readCatalog(pairs.workspace), await ui.list(), row);
+      return name === "editor_folders" ? index.listing : index.projects(a).map(p => ({...p, pinned:p.id===session.projectId}));
+    }
+    if (name === "editor_organize") return organizeHome(ui,row,row.id,a,check,homeChanged);
     check();
     if (name === "editor_request_access") {
       return pairs.links.request(row, a, async id => (await ui.list()).some(p=>p.id===id && !p.unavailable), check);
@@ -5822,19 +5893,36 @@ async function pairedCall(pairs: Pairings, authorization: string, rawId: string,
     if (name === "editor_create") {
       const projectName = String(a.name || "Untitled video");
       const { id, name: title, revision } = await pairs.create(row.id, a.requestId, projectName,
-        (reserve) => operationScope.run({ check }, async () => (await ui.createHidden(projectName, undefined, reserve)).project!),
+        (reserve) => operationScope.run({ check }, async () => {
+          if (a.folderId) await checkDestination(ui,row,a.folderId);
+          check();
+          return (await ui.createHidden(projectName, undefined, reserve)).project!;
+        }),
         (id, pending) => operationScope.run({ check }, async () => {
           if (pending) await ui.resumeCreation(projectName, id, pending);
           return (await ui.load(id)).project!;
-        }), check);
+        }), check, a.folderId);
       check();
+      let placement;
+      if (a.folderId) {
+        const live = pairs.lookup(credential.id);
+        const guard = () => { check(); if (pairs.lookup(credential.id)!==live || projectRole(live,id)!=="full") reject(); };
+        try {
+          const folderId = await placeCreated(ui,()=>live,id,a.folderId,guard,homeChanged);
+          guard();
+          placement = { folderId };
+        } catch {
+          guard();
+          placement = { placementError:"Created the video but could not file it. Retry with the same requestId or use editor_organize." };
+        }
+      }
       emit({ type: "agentConnection" });
       agents.pin(session, id);
       emit({ type: "projectsChanged" });
       const skills = grant.library ? await agentSkills(pairs.workspace, defaultSkills) : undefined;
       check();
       if (projectRole(pairs.lookup(credential.id), id) !== "full") return reject();
-      return { project: { id, name: title, revision }, ...(skills && { skills }), access };
+      return { project: { id, name: title, revision, ...placement }, ...(skills && { skills }), access };
     }
     if (proof.target.scope === "jobs") return exportJobs.list(store.root)
       .filter(job => job.approvalId === row.id && projectRole(row, job.projectId) === "full").map(jobReceipt);

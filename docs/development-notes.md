@@ -3,6 +3,20 @@
 Detailed feature notes, limits and history for people working on the code. The short overview is in the
 [README](../README.md).
 
+## Home and Library
+
+Home uses one workspace lock for folder changes from the window and agents.
+Each catalog write advances the generation. The last 100 successful agent
+batches keep a request fingerprint and created IDs for retries. The renderer
+only needs the folder tree, project mapping and generation.
+
+Library browsing shares collection scans in memory. Saving, changing roots
+or switching workspaces clears the index. A changed private packs directory
+refreshes on the next read. Other external edits can take a refresh cycle.
+The project style page checks the saved version and digest before showing
+a Library preview. The saved project copy remains usable when disconnected.
+Agent reads, saves and applying items must still validate current files.
+
 ## Agent light on the timeline
 
 The displayed project's saved changes carry their author and touched objects with the state update.

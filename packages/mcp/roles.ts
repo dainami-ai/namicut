@@ -13,7 +13,7 @@ export type AccessOptions = {
 
 export const methodRoles = {
   requestAccess: "viewer", handoffUpdate: "full",
-  discover: "viewer", guide: "viewer", projects: "viewer", open: "viewer", state: "viewer",
+  discover: "viewer", guide: "viewer", projects: "viewer", folders: "viewer", organizeHome: "full", open: "viewer", state: "viewer",
   transcriptRange: "viewer", inspectFrame: "viewer", agentPreview: "viewer", history: "viewer",
   edit: "editor", team: "editor", focus: "editor", pageRead: "editor", partsRead: "editor",
   partsWrite: "editor", partPlace: "editor",

@@ -14,6 +14,16 @@ export const schema = (
 });
 export const string = { type: "string" },
   number = { type: "integer" };
+const folderId = {type:"string", minLength:1, maxLength:120};
+const parentId = {anyOf:[folderId,{type:"null"}]};
+const folderName = {type:"string",minLength:1,maxLength:120};
+const homeAction = {oneOf:[
+  schema({type:{const:"create"}, name:folderName, parentId, ref:folderId},["type","name","parentId"]),
+  schema({type:{const:"rename"}, id:folderId, name:folderName},["type","id","name"]),
+  schema({type:{const:"move"}, id:folderId, parentId},["type","id","parentId"]),
+  schema({type:{const:"remove"}, id:folderId},["type","id"]),
+  schema({type:{const:"moveProjects"}, ids:{type:"array",items:folderId,minItems:1,maxItems:200,uniqueItems:true},parentId},["type","ids","parentId"]),
+]};
 const timeUs = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
 const demoSpans = { type: "array", maxItems: 200, items: schema({ start: timeUs, end: timeUs }, ["start", "end"]) };
 /** What the viewer sees at one moment or over a range. */
@@ -130,14 +140,24 @@ const BASE_TOOLS = [
     },
     {
       name: "editor_projects",
-      description: "List projects in the user-selected workspace.",
-      inputSchema: schema({}),
+      description: "List projects with Home folder, stage and last edit. Use null for Home.",
+      inputSchema: schema({folderId:parentId,descendants:{type:"boolean"},name:string,stage:string}),
+    },
+    {
+      name:"editor_folders",
+      description:"Read available Home folders, paths, permitted actions and version. Use IDs for destinations and null for Home.",
+      inputSchema:schema({}),
+    },
+    {
+      name:"editor_organize",
+      description:"Organize Home without moving files. Read editor_folders first. Submit ordered actions with its version and a unique requestId. Set preview:true to inspect before applying. A create ref can be used as a later parentId. remove keeps children and projects one level up. Only workspace Editors can change folders. Reuse a requestId only for an identical retry.",
+      inputSchema:schema({version:string,requestId:folderId,preview:{type:"boolean"},actions:{type:"array",items:homeAction,minItems:1,maxItems:100}},["version","requestId","actions"]),
     },
     {
       name: "editor_create",
       description:
         "Create and select a new video project in the selected workspace.",
-      inputSchema: schema({ name: string, requestId: { type: "string", maxLength: 120 } }, ["name"]),
+      inputSchema: schema({ name: string, folderId, requestId: { type: "string", maxLength: 120 } }, ["name"]),
     },
     {
       name: "editor_open",
@@ -337,6 +357,8 @@ export const TOOL_METHODS: Record<string, string> = {
   editor_style_prefs: "stylePrefs",
   editor_state: "state",
   editor_projects: "projects",
+  editor_folders: "folders",
+  editor_organize: "organizeHome",
   editor_request_access: "requestAccess",
   editor_handoff_update: "handoffUpdate",
   editor_create: "create",
@@ -417,7 +439,7 @@ const DESCRIPTIONS: Record<string, string> = {
   editor_state:
     "Read the workspace, the project this session is pinned to (or projectId), its revision, skills and capabilities before editing. Also reports the project the user is looking at; you never need to follow it. Send demo {action,revision,...} for browser actions or a focus, pace or replace plan.",
   editor_projects: "List projects in the user-selected workspace, with which one the user is looking at and which agents are editing each.",
-  editor_create: "Create a new video project with name only and pin this session to it. Set width, height and fps afterwards with the canvas command. Does not change the user's screen.",
+  editor_create: "Create a new video project with name and optional Home folderId and pin this session to it. Set width, height and fps afterwards with the canvas command. Does not change the user's screen.",
   editor_frame:
     "Return one composed frame (footage, layout, graphics, captions) as PNG, drawn in the background with the export engine. Works while NamiCut is covered, minimised or showing another video, and never moves the user's playhead. Send the revision you last read (time in microseconds): if others changed the video since, it draws the latest version and says which revision. The first frame of a project can take several seconds.",
   editor_review_frame:

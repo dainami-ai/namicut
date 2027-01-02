@@ -19,6 +19,17 @@ export class CommunityShelf {
 
   private use(items: ShelfItem[]) { this.items = items; this.allowed = shelfFiles(items); return items; }
 
+  /** Show the last verified list immediately, without postponing a refresh. */
+  async cached() {
+    if (this.items.length || this.read) return { items:this.items, offline:false };
+    try {
+      const data = await fs.readFile(path.join(this.cache, "catalogue.json"), "utf8");
+      // A newer network response can arrive while the file is being read.
+      if (!this.read && !this.items.length) this.use(readShelf(JSON.parse(data), this.app));
+      return { items:this.items, offline:false };
+    } catch { return null; }
+  }
+
   list(fresh = false) {
     if (!fresh && this.read > Date.now() - 60_000) return Promise.resolve({ items: this.items, offline: false });
     return this.reading ??= this.readList().finally(() => { this.reading = undefined; });
@@ -32,9 +43,9 @@ export class CommunityShelf {
       await this.save(saved, bytes).catch(() => {});
       return { items, offline: false };
     } catch {
-      if (this.items.length) return { items: this.items, offline: true };
-      try { return { items: this.use(readShelf(JSON.parse(await fs.readFile(saved, "utf8")), this.app)), offline: true }; }
-      catch { throw offline(); }
+      const previous = await this.cached();
+      if (!previous) throw offline();
+      return { items:previous.items, offline:true };
     }
   }
 

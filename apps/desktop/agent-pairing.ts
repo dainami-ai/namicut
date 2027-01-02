@@ -187,7 +187,7 @@ export class Pairings {
   // file. A crash may leave an owner-only project, never a grant for an input ID.
   create<T extends { id: string }>(approvalId: string, requestId: string | undefined, name: string,
       make: (reserve?: (id: string, digest: string) => Promise<void>) => Promise<T>,
-      load: (id: string, pending?: string) => Promise<T>, check: () => void) {
+      load: (id: string, pending?: string) => Promise<T>, check: () => void, folderId?: string) {
     const operation = this.creations.then(async () => {
       const current = () => {
         check();
@@ -204,18 +204,18 @@ export class Pairings {
         try { prior = JSON.parse(await fs.readFile(receipt, "utf8")); }
         catch (e: any) { if (e.code !== "ENOENT") throw invalid(); }
       }
-      if (prior !== undefined && (!prior || prior.name !== name || !validSlot(prior.id) ||
+      if (prior !== undefined && (!prior || prior.name !== name || prior.folderId !== folderId || !validSlot(prior.id) ||
           !Number.isSafeInteger(prior.version) || (prior.pending !== undefined &&
             (typeof prior.pending !== "string" || !/^[a-f0-9]{64}$/.test(prior.pending))))) throw invalid();
       if (prior && projectRole(row,prior.id) !== "full" &&
           (prior.version !== version || row.rules?.some(rule => rule.id === prior.id))) throw invalid();
       current();
       const video = prior ? await load(prior.id, prior.pending) : await make(requestId ? async (id, pending) => {
-        await atomic(receipt, { name, id, version, pending }, () => { current(); });
+        await atomic(receipt, { name, id, version, pending, folderId }, () => { current(); });
       } : undefined);
       if (!video || (prior && video.id !== prior.id)) throw invalid();
       if (requestId && (!prior || prior.pending))
-        await atomic(receipt, { name, id: video.id, version }, () => { current(); });
+        await atomic(receipt, { name, id: video.id, version, folderId }, () => { current(); });
       const live = current();
       if (projectRole(live, video.id) !== "full") {
         if (live !== row || (prior && prior.version !== version) || live.rules?.some(r => r.id === video.id)) throw invalid();

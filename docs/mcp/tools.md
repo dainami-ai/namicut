@@ -1,7 +1,7 @@
 # Local MCP tools
 
 Generated with `npm run docs:mcp`. See [access and usage](README.md) before using these examples.
-The 69 entries show the minimum role for each tool. Arguments can require more permission.
+The 71 entries show the minimum role for each tool. Arguments can require more permission.
 Use `editor_discover` for the current schema and replace sample IDs, files and revisions with live values.
 
 ### `editor_guide`
@@ -271,17 +271,55 @@ Read the current timeline and project.sound ranges (clipIds, volume multiplier, 
 
 **Viewer** · projects
 
-List only the projects approved for this connection.
+List approved projects with folderId, folderPath, updatedAt, stage and archived. Filter by name, stage or folderId (null for Home). Use descendants:true for nested projects.
 
 ```json
 {}
+```
+
+### `editor_folders`
+
+**Viewer** · projects
+
+Read available Home folders, paths, permitted actions and version. Use IDs for destinations and null for Home.
+
+```json
+{}
+```
+
+### `editor_organize`
+
+**Editor** · projects
+
+Organize Home without moving files. Read editor_folders first. Submit ordered actions with its version and a unique requestId. Set preview:true to inspect before applying. A create ref can be used as a later parentId. remove keeps children and projects one level up. Only workspace Editors can change folders. Reuse a requestId only for an identical retry.
+
+```json
+{
+  "version": "from-editor-folders",
+  "requestId": "organize-1",
+  "actions": [
+    {
+      "type": "create",
+      "name": "Shorts",
+      "parentId": null,
+      "ref": "shorts"
+    },
+    {
+      "type": "moveProjects",
+      "ids": [
+        "project-id"
+      ],
+      "parentId": "shorts"
+    }
+  ]
+}
 ```
 
 ### `editor_create`
 
 **Editor + Allow new projects** · projects
 
-Create and pin a video. Choose a unique requestId for each new video. Retry with the same name and requestId across sessions on this approval. Set width, height and fps afterwards with the canvas command. Does not change the user's screen.
+Create and pin a video, optionally in a folderId from editor_folders. Choose a unique requestId for each new video. Retry with the same name, folderId and requestId across sessions on this approval. Set width, height and fps afterwards with the canvas command. Does not change the user's screen.
 
 ```json
 {

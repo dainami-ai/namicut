@@ -36,6 +36,10 @@ export function sessionTools(row: ToolAccess, pin?: string) {
   // Creating a new video depends on the setup, even while viewing a read-only video.
   if (canCreate(row) && !tools.some(t => t.name === "editor_create"))
     tools.push(scopedTools(row).find(t => t.name === "editor_create")!);
+  if (!tools.some(t => t.name === "editor_organize")) {
+    const organize = scopedTools(resolvedAccess(row)).find(t => t.name === "editor_organize");
+    if (organize) tools.push(organize);
+  }
   return tools;
 }
 
@@ -56,6 +60,7 @@ export function explainAccess(row: ToolAccess, pin: string | undefined, name: st
     if (method !== "open" && pin && pin !== target) throw new AccessProblem("switch");
     if (!projectRole(row, target)) throw new AccessProblem("scope");
   }
+  if (method === "organizeHome" && permitsMethod(resolvedAccess(row), method)) return;
   if (method === "create") {
     if (!canCreate(row)) throw new AccessProblem("create");
     return;
@@ -83,6 +88,6 @@ export function explainAccess(row: ToolAccess, pin: string | undefined, name: st
   }
   if (!access.library && ((method === "agentPreview" && (args?.graphic || args?.walkthrough)) ||
       (method === "projectContext" && args?.editing !== undefined))) throw new AccessProblem("library");
-  if (!target && !pin && !["discover","guide","open","projects","requestAccess","showStyles","libraryList","libraryItem","libraryManage","libraryEdit"].includes(method))
+  if (!target && !pin && !["discover","guide","open","projects","folders","requestAccess","showStyles","libraryList","libraryItem","libraryManage","libraryEdit"].includes(method))
     throw new AccessProblem("select");
 }

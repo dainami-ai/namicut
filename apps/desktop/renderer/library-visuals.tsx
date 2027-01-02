@@ -53,18 +53,18 @@ export function LocalFilm({item,file,onFail,...video}:{item:LibraryItem;file:str
 }
 
 /** An editable graphic, moving. It runs in its own closed frame, so its page can reach nothing. */
-export function LiveGraphic({id,styleId,playing,onFail}:{id?:string;/** Show this style's first scene. */styleId?:string;playing:boolean;onFail?:()=>void}) {
+export function LiveGraphic({id,styleId,playing,onFail,pin}:{id?:string;pin?:string;/** Show this style's first scene. */styleId?:string;playing:boolean;onFail?:()=>void}) {
   const [motion,setMotion]=useState<Motion|null>(null),[time,setTime]=useState(0),[ready,setReady]=useState(false);
   useEffect(()=>{
     let live=true;setMotion(null);setReady(false);
     (async()=>{
       const first=id??((await window.nami.call("libraryList",{kind:"graphic",styleId,limit:200})) as LibraryListing).items.find(i=>i.native)?.id;
       if(!first)throw new Error("No scene");
-      const result=await window.nami.call("libraryGraphicPreview",{id:first});
+      const result=await window.nami.call("libraryGraphicPreview",{id:first,pin});
       if(live)setMotion(result.motion);
     })().catch(()=>{if(live)onFail?.();});
     return ()=>{live=false;};
-  },[id,styleId]);
+  },[id,styleId,pin]);
   const seconds=motion?motion.duration/1e6:0;
   useEffect(()=>{
     if(!playing||!ready||!seconds)return setTime(Math.min(1,seconds/2));

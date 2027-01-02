@@ -35,7 +35,7 @@ test("every MCP method has a role, a valid example, and a current reference", as
   const editor = connection("editor", ["project-id"]);
   const full = connection("full", ["project-id"]);
   const trusted = connection("full", "workspace", { library: true, posting: true });
-  assert.deepEqual([viewer, editor, full, trusted].map(c => c.tools.length), [10, 17, 53, 69]);
+  assert.deepEqual([viewer, editor, full, trusted].map(c => c.tools.length), [11, 18, 55, 71]);
   assert.deepEqual(trusted.tools, TOOLS.map(tool => tool.name));
   for (const tab of ["page", "edit", "post"]) {
     assert.doesNotThrow(() => full.call("editor_show", { tab }));

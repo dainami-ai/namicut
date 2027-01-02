@@ -89,6 +89,37 @@ which row to use if unclear. Re-read after a conflicting save. Local edits
 preserve destinations and privacy. New rows start disabled. Scheduling,
 sending, account settings and marking Posted remain separate.
 
+## Organize Home
+
+Use `editor_folders` to get the visible paths, folder IDs and Home version.
+Filter `editor_projects` by name, stage or `folderId`. Set `descendants` to
+include nested folders. A destination of `null` means Home.
+
+An Editor with workspace access can preview this `editor_organize` request
+after substituting the current version and project ID.
+
+```json
+{
+  "version": "from-editor-folders",
+  "requestId": "file-clips-1",
+  "preview": true,
+  "actions": [
+    {"type": "create", "name": "Shorts", "parentId": null, "ref": "shorts"},
+    {"type": "moveProjects", "ids": ["project-id"], "parentId": "shorts"}
+  ]
+}
+```
+
+Remove `preview` to apply. Retry with identical input. If Home changed, read
+the folders again and review the destinations. Removing a folder lifts its
+contents one level. Files stay in place. A project-scoped Editor can move
+editable projects between visible folders. Viewer and Timeline only can read
+the paths of shared projects. Creating a video with `editor_create` and an
+optional `folderId` still requires permission to make new projects.
+
+Rename a video with a revision-checked `editor_edit` rename command.
+Set its Board stage with `editor_publish_write`. This never sends a post.
+
 ## Continue in a different agent
 
 1. If already shared, use `editor_projects`, then `editor_open` with the chosen
@@ -132,14 +163,14 @@ Ask your agent to show your script, video or post draft to open Page, Edit or Po
 
 ## Choose access once
 
-- **Viewer** has 10 tools to inspect a project, its words, frames and sound.
-- **Timeline only** has 17 tools including timeline edits, captions, teams, Page
+- **Viewer** has 11 tools to inspect a project, its words, frames and sound.
+- **Timeline only** has 18 tools including timeline edits, captions, teams, Page
   reads, Part proposals and undo of its own or its current team's work.
-- **Editor** has 53 tools on selected projects. It adds imports, source
+- **Editor** has 55 tools on selected projects. It adds imports, source
   search, graphics, Page writes, review, local drafts and exports. **Allow new projects**
   adds project creation. Sharing connected styles
   and instructions adds ten tools. Allowing publishing requests adds five.
-  With all three options the catalogue contains 69 tools.
+  With all three options the catalogue contains 71 tools.
 
 Existing Full approvals display as Editor. They retain local transcription, dialogue processing,
 reference analysis, visual checks and quality review within the approved

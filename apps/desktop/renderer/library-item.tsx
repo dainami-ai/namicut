@@ -39,6 +39,7 @@ type Props={
   menu:MenuRow[];onCopy?:()=>void;editing:boolean;setEditing:(on:boolean)=>void;onBusy:(on:boolean)=>void;save?:(changes:object)=>Promise<void>;/** Choose another film for this style. */onFilm?:()=>void;onFile?:()=>void;
 };
 export function ItemPage({row,page,films,error,use,job,failed,onStop,onUpdate,menu,onCopy,editing,setEditing,onBusy,save,onFilm,onFile}:Props) {
+  const [failedFilm,setFailedFilm]=useState(false);
   const [tab,setTab]=useState("Scenes"),[shown,setShown]=useState<number|null>(null);
   if(!row&&!page)return error?<p role="alert">{error}</p>:<p role="status">Loading…</p>;
   const v=viewOf(row,page,films),item=page?.item;
@@ -73,9 +74,9 @@ export function ItemPage({row,page,films,error,use,job,failed,onStop,onUpdate,me
   const change=editing&&onFilm&&<button className="lib-change-film" onClick={onFilm}>{item?.previewPath?"Change video":"Add a video"}</button>;
   const media=v.kind==="other"?<MaterialView item={item!}/>
     :v.kind==="graphic"?<div className="lib-show lib-clear">{item?<LiveGraphic key={item.id+page!.digest} id={item.id} playing/>:film&&<video key={film} src={film} autoPlay muted loop playsInline/>}</div>
-    :film?<div className="library-stage"><video key={film} src={film} poster={still} aria-label={v.name+" preview"} controls autoPlay playsInline onPlay={hush}/></div>
-    :item?.previewPath?<div className="library-stage"><LocalFilm item={item} file={item.previewPath} aria-label={v.name+" preview"} controls autoPlay={!save} onPlay={hush}/>{change}</div>
-    :<div className="library-stage">{item&&<Cover item={item}/>}{change}</div>;
+    :film&&!failedFilm?<div className="library-stage"><video onError={()=>setFailedFilm(true)} key={film} src={film} poster={still} aria-label={v.name+" preview"} controls autoPlay playsInline onPlay={hush}/></div>
+    :item?.previewPath&&!failedFilm?<div className="library-stage"><LocalFilm onFail={()=>setFailedFilm(true)} item={item} file={item.previewPath} aria-label={v.name+" preview"} controls autoPlay={!save} onPlay={hush}/>{change}</div>
+    :<div className="library-stage">{item?<Cover item={failedFilm?{...item,previewPath:undefined}:item}/>:still&&<img src={still} alt=""/>}{change}</div>;
   const tabs=[["Scenes",v.scenes.length],["Sounds",v.sounds.length],["Instructions",1]].filter(t=>t[1]).map(t=>t[0] as string),active=v.kind==="style"&&tabs.includes(tab)?tab:v.kind==="style"?tabs[0]:"Instructions";
   return <>
     <div className={"library-style-detail"+(tall?" lib-vertical":"")}><div className="library-preview-column">{media}</div><div className="lib-summary">{summary}</div></div>
@@ -158,10 +159,21 @@ export function NewSkill({close,onSaved,onBusy}:{close:()=>void;onSaved:(id:stri
   </form>;
 }
 
-/** The copy inside a video, for a style that has left the Library. */
-export function PinnedStylePage({projectId}:{projectId:string}) {
-  const [page,setPage]=useState<{name:string;version:string;text:string}|null>(null),[error,setError]=useState("");
-  useEffect(()=>{let live=true;window.nami.call("libraryPage",{projectId}).then(v=>{if(live)setPage(v);}).catch(e=>{if(live)setError(errorText(e));});return ()=>{live=false;};},[projectId]);
-  if(!page)return error?<p role="alert">{error}</p>:<p role="status">Loading…</p>;
-  return <><div className="lib-summary lib-skill-page"><h2>{page.name}</h2><p className="lib-version">Version {page.version.replace(/\.0$/,"")}</p><p className="lib-line">This style left your Library. The video keeps its own copy.</p></div><Instructions text={page.text} onEditing={()=>{}}/></>;
+export type SavedStyle = {name:string;version:string;digest:string;text:string;reason:string;scenes:{name:string;id:string}[]};
+
+/** A project can still preview its own verified scenes without a connected Library. */
+export function PinnedStylePage({page,retry}:{page:SavedStyle;retry:()=>void}) {
+  const [selected,setSelected]=useState(0),[failed,setFailed]=useState(false);
+  const scene=page.scenes[selected];
+  const message=page.reason==="changed"?"The Library version differs from this video."
+    :page.reason==="missing"?"This style isn’t in your Library.":page.reason==="offline"?"A Library folder is unavailable.":"Couldn’t load the Library preview.";
+  const info=<div className="lib-summary"><h2>{page.name}</h2><p className="lib-version">On this video · Version {page.version.replace(/\.0$/,"")}</p>
+    <p className="lib-line">{message}</p><button onClick={retry}>Retry</button></div>;
+  return <>
+    {scene?<div className="library-style-detail"><div className="library-preview-column">
+      <div className="library-stage">{failed?<p role="alert">Scene unavailable</p>:<LiveGraphic key={scene.id} id={scene.id} pin={page.digest} playing onFail={()=>setFailed(true)}/>}</div>
+      {page.scenes.length>1&&<div className="lib-tabs">{page.scenes.map((s,i)=><button key={s.id} aria-pressed={i===selected} onClick={()=>{setFailed(false);setSelected(i);}}>{s.name}</button>)}</div>}
+    </div>{info}</div>:info}
+    <Instructions text={page.text} onEditing={()=>{}}/>
+  </>;
 }

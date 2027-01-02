@@ -5,12 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { encodeCommunityArchive, installCommunity } from "../packages/motion/community";
-import { listLibrary } from "../packages/motion/catalogue";
+import { browseLibrary, invalidateBrowser, listLibrary } from "../packages/motion/catalogue";
 import { clearRemoved, copyItem, editItem, itemDigest, removeItem, restoreItem, undoEdit, type Changes } from "../packages/motion/own-items";
 import { pinLibraryStyle, readLibraryStyle, readPinnedStyle } from "../packages/motion/library-items";
 import { readLibraryInstruction } from "../packages/motion/instruction-source";
 import { joinInstructions, splitInstructions } from "../packages/motion/instructions-text";
-import { libraryPage } from "../packages/motion/library-page";
+import { libraryPage, selectedStylePage } from "../packages/motion/library-page";
 import { filmNote, plainly } from "../apps/desktop/library-agent";
 import { filmPicture, inTemp, readyChanges } from "../packages/motion/author-style";
 import { ProjectStore, binary } from "../packages/project-core/store";
@@ -171,6 +171,28 @@ test("old readers, unseen drafts and private words are refused", async t => {
   const both = await Promise.allSettled([save("A"), save("B")]);
   assert.deepEqual(both.map(r => r.status).sort(), ["fulfilled", "rejected"], "two writers cannot overwrite each other");
 });
+test("a selected style uses the verified version and keeps its scenes when changed or removed", async t => {
+  const { workspace, copy, change } = await library(t), video = path.join(workspace, "video");
+  await fs.mkdir(video);
+  const style = await pinLibraryStyle(workspace, copy, video, { expectedDigest: await itemDigest(workspace, copy) });
+  const project = { library:{style} } as import("../packages/project-core").Project;
+  const open = () => browseLibrary(()=>{},()=>selectedStylePage(workspace, project, video));
+  t.after(invalidateBrowser);
+  const [first, again] = await Promise.all([open(),open()]);
+  assert.equal(first.page?.item.id, copy);
+  assert.equal(again.page?.digest, style.ref.digest);
+  assert.equal(first.page?.scenes.length, 2);
+  await change(copy, {look:"New colours."});
+  invalidateBrowser();
+  assert.equal((await open()).copy?.reason, "changed");
+  await removeItem(workspace, copy);
+  invalidateBrowser();
+  const saved = (await open()).copy;
+  assert.equal(saved?.reason, "missing");
+  assert.equal(saved?.scenes.length, 2);
+  assert.match(saved!.text,/Quiet colours/);
+});
+
 test("removing is undone file for file, and a video keeps its own copy", async t => {
   const { workspace, packs, copy, files, change, row } = await library(t), folder = copy.split(":")[1], video = path.join(workspace, "video");
   await fs.mkdir(video);
