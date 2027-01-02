@@ -351,4 +351,6 @@ test("updates: news comes from the first three changes of the version's changelo
   assert.deepEqual(entry.items.slice(0, 3), ["One", "Two", "Three"]);
   assert.ok(entry.body.startsWith("1. One.") && entry.body.endsWith("Known limits — None."));
   assert.equal(changelogEntry(text, "9.9.9"), null);
+  // Windows checkouts end lines with \r\n. The card after an update never showed there.
+  assert.deepEqual(changelogEntry(text.replaceAll("\n", "\r\n"), "0.3.0"), entry);
 });

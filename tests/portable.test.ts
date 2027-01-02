@@ -203,6 +203,11 @@ test("Windows capture segments stay confined and use a shared pause-free timelin
     assert.match(filter, /concat=n=2/);
   }
 });
+test("the card after an update has changes to show on this system", () => {
+  const load = createRequire(path.resolve("package.json"));
+  const entry = load("./scripts/changelog.cjs").changelogEntry(readFileSync("CHANGELOG.md", "utf8"), load("./package.json").version);
+  assert.ok(entry.items.length > 0);
+});
 test("only screen plus camera beyond what a Windows PC can do in VP8 records H.264", () => {
   const hd = 1920 * 1080, uhd = 3840 * 2160, both = new Set(["screen", "camera"] as const);
   assert.equal(needsH264(new Set(["screen", "camera", "microphone"]), 4, hd), true);
