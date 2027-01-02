@@ -215,6 +215,92 @@ test("saved senders: Save needs a passing test of these exact settings; keys are
   assert.equal(await store.key("s1"), "");
 });
 
+test("a saved key only goes to the service and web address it was saved for", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nami-home-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const ok = () => ({ body: { posts: [{ app: "youtube", status: "sent" }] } });
+  const home = await mock(t, ok), other = await mock(t, ok);
+  const connect = async () => ({ ok: true, status: 200, ms: 1, accounts: [] });
+  const store = new SenderStore(dir, vault, undefined, connect);
+  const api = { id: "s1", kind: "custom", name: "My poster", url: home.url, authKind: "bearer", apps: ["youtube"] };
+  const blotato = { id: "b1", kind: "blotato", name: "Blotato", apps: ["youtube"], targets: { youtube: [{ account: "1", label: "Test" }] } };
+  await store.test(api, "api-key");
+  await store.save(api, "api-key");
+  await store.test(blotato, "blotato-key");
+  await store.save(blotato, "blotato-key");
+  for (const moved of [{ ...api, url: other.url }, { ...api, id: "b1", url: other.url }, { ...api, kind: "webhook" }, { ...blotato, id: "s1" }]) {
+    await assert.rejects(store.test(moved), /belongs to another address/);
+    await assert.rejects(store.save(moved), /belongs to another address/);
+  }
+  assert.equal(other.seen.length, 0, "nothing was sent to the other address");
+  assert.equal(home.seen.length, 1);
+  // Another page of the same address keeps the key; a new address works with its own key, or with none.
+  assert.equal((await store.test({ ...api, url: home.url + "/v2" })).ok, true);
+  assert.equal(home.seen[1].headers.authorization, "Bearer api-key");
+  assert.equal((await store.test({ ...api, url: other.url, authKind: "none" })).ok, true);
+  assert.equal(other.seen[0].headers.authorization, undefined);
+  assert.equal((await store.test({ ...api, url: other.url }, "other-key")).ok, true);
+  await store.save({ ...api, url: other.url }, "other-key");
+  assert.equal(await store.key("s1"), "other-key");
+});
+
+test("a new address and key saved while a test starts: the old address never gets the new key", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nami-race-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const ok = () => ({ body: { posts: [{ app: "youtube", status: "sent" }] } });
+  const old = await mock(t, ok), next = await mock(t, ok);
+  const store = new SenderStore(dir, vault);
+  const at = (url: string) => ({ id: "s1", kind: "custom", name: "My poster", url, authKind: "bearer", apps: ["youtube"] });
+  await store.test(at(old.url), "old-key");
+  await store.save(at(old.url), "old-key");
+  await store.test(at(next.url), "new-key");
+  // The first read of the keys is slow, so the save lands in the middle of the test's reads.
+  const read = fs.readFile;
+  let slow = true;
+  t.mock.method(fs, "readFile", async (...a: any[]) => {
+    if (slow && String(a[0]).endsWith("publishing-secrets.bin")) { slow = false; await new Promise((r) => setTimeout(r, 100)); }
+    return (read as any).apply(fs, a);
+  });
+  const testing = store.test(at(old.url));
+  await new Promise((r) => setTimeout(r, 20));
+  await Promise.all([testing, store.save(at(next.url), "new-key")]);
+  assert.deepEqual(old.seen.map((r) => r.headers.authorization), ["Bearer old-key", "Bearer old-key"]);
+  assert.equal(await store.key("s1"), "new-key");
+});
+
+test("an account check running during Disconnect does not bring the connection back", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nami-gone-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const store = new SenderStore(dir, vault, undefined, async () => ({ ok: true, status: 200, ms: 1, accounts: [] }));
+  const s = { id: "b1", kind: "blotato", name: "Blotato", apps: ["x"], targets: { x: [{ account: "1", label: "Test" }] } };
+  await store.test(s, "key");
+  await store.save(s, "key");
+  // The check has read the list and is slow to go on, so Disconnect lands before it writes.
+  const read = fs.readFile;
+  let slow = true;
+  t.mock.method(fs, "readFile", async (...a: any[]) => {
+    const data = await (read as any).apply(fs, a);
+    if (slow && String(a[0]).endsWith("publishing.json")) { slow = false; await new Promise((r) => setTimeout(r, 100)); }
+    return data;
+  });
+  const checking = store.markAccounts("b1", []);
+  await new Promise((r) => setTimeout(r, 20));
+  await Promise.all([checking, store.remove("b1")]);
+  assert.deepEqual(await store.list(), []);
+});
+
+test("disconnecting one of two Blotato connections deletes its key and leaves the other", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nami-two-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const store = new SenderStore(dir, vault, undefined, async () => ({ ok: true, status: 200, ms: 1, accounts: [] }));
+  const two = (id: string) => ({ id, kind: "blotato", name: "Blotato", apps: ["x"], targets: { x: [{ account: id, label: id }] } });
+  for (const id of ["a", "b"]) { await store.test(two(id), "key-" + id); await store.save(two(id), "key-" + id); }
+  await store.remove("a");
+  assert.deepEqual((await store.list()).map((s) => [s.id, s.hasKey]), [["b", true]]);
+  assert.deepEqual(Object.keys(JSON.parse(await fs.readFile(path.join(dir, "publishing-secrets.bin"), "utf8"))), ["b"]);
+  assert.equal(await store.key("b"), "key-b");
+});
+
 test("one multipart request must use the approved cover for every row", async t => {
   const f = await files(t);
   const m = await mock(t, () => ({ body: { posts: [{ app: "youtube", status: "sent" }] } }));

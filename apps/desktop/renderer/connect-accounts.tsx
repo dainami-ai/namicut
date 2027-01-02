@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { PAGE_APPS, APP_NAMES, type PageApp } from "../../../packages/project-core/page";
+import { accountName } from "../../../packages/project-core/posting";
 import { AppIcon, LogoState, ServicePic } from "./app-logos";
+import { useDialogFocus } from "./dialog-focus";
 import { Dialog, Opt, Pop, useMenu } from "./layer";
 import { SettingsIcon } from "./settings-icons";
 import "./post-tab.css";
@@ -22,6 +24,25 @@ export type Sender = {
   id: string; kind: Kind; name: string; url: string; authKind: "bearer" | "header" | "none"; headerName?: string; apps: PageApp[];
   targets?: Partial<Record<PageApp, Target[]>>; lastTest?: { ok: boolean; status: number; ms: number; at: string }; hasKey: boolean;
 };
+/**
+ * What each saved connection is called. The only one of its service: the service's name. Several: what tells them apart,
+ * Blotato's accounts ("@sample.studio +1") or the name given to a webhook or API, numbered when two are alike.
+ */
+export function connectionNames(senders: Sender[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const kind of KINDS) {
+    const same = senders.filter((s) => s.kind === kind), used = new Set<string>();
+    for (const s of same) {
+      const accounts = [...new Set(PAGE_APPS.flatMap((a) => s.targets?.[a] ?? []).map(accountName))];
+      const base = same.length === 1 ? KIND_TITLE[kind] : accounts.length ? accounts[0] + (accounts.length > 1 ? ` +${accounts.length - 1}` : "") : s.name;
+      let name = base;
+      for (let n = 2; used.has(name); n++) name = `${base} (${n})`;
+      used.add(name);
+      out[s.id] = name;
+    }
+  }
+  return out;
+}
 type Check = { ok: boolean; error?: string; found?: { accounts: FoundAccount[] } };
 type TestResult = { ok: boolean; status: number; ms: number; error?: string };
 
@@ -142,12 +163,52 @@ const Out = () => <SettingsIcon name="out" size={13} strokeWidth={2} />;
 const Chev = () => <svg className="post-chev" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg>;
 const ms = (n: number) => (n < 1000 ? `${n} ms` : `${(n / 1000).toFixed(1)} s`);
 const host = (url: string) => { try { return new URL(url).host; } catch { return url; } };
-type Pane = { onClose: () => void; onSaved: () => void };
+type Pane = { name?: string; onClose: () => void; onSaved: () => void };
+
+/** The one question before a connection and its key are removed. A failure stays in it. */
+export function DisconnectDialog({ sender, name, onClose, onDone }: { sender: Sender; name: string; onClose: () => void; onDone: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useDialogFocus(box, true);
+  const close = () => { if (!busy) onClose(); };
+  const confirm = async () => {
+    setBusy(true);
+    setError("");
+    try { await window.nami.call("publishingDelete", { id: sender.id }); } catch (e) { setError(plain(e)); setBusy(false); return; }
+    onDone();
+  };
+  return (
+    <Dialog label={`Disconnect ${name}`} className="modal trash-dialog" onClose={close}>
+      <div ref={box}>
+        <h2>Disconnect {name}?</h2>
+        <p>{sender.hasKey && "The key is deleted here. "}Scheduled posts still go out.</p>
+        {error && <p role="alert">{error}</p>}
+        <div className="trash-actions">
+          <button disabled={busy} onClick={close}>Cancel</button>
+          <button className="danger" disabled={busy} onClick={() => void confirm()}>Disconnect</button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+/** Disconnect at the left of a pane's footer, for a saved connection. */
+function Disconnect({ start, name, disabled, onDone }: { start?: Sender; name?: string; disabled: boolean; onDone: () => void }) {
+  const [asking, setAsking] = useState(false);
+  if (!start) return null;
+  return (
+    <>
+      <button className="post-button bc-danger" disabled={disabled} onClick={() => setAsking(true)}>Disconnect</button>
+      {asking && <DisconnectDialog sender={start} name={name ?? start.name} onClose={() => setAsking(false)} onDone={onDone} />}
+    </>
+  );
+}
 
 export function ConnectAccounts({ senders, kind: first, id, onClose, onSaved }: { senders: Sender[]; kind: Kind; id?: string } & Pane) {
   const [kind, setKind] = useState<Kind>(first);
   // A tab opens on the connection asked for, else on its service's first saved one, else new.
   const start = senders.find((x) => x.id === id && x.kind === kind) ?? senders.find((x) => x.kind === kind);
+  const name = start && connectionNames(senders)[start.id];
   return (
     <Dialog label="Connect accounts" className="bc-dialog" onClose={onClose}>
       <header>
@@ -162,13 +223,13 @@ export function ConnectAccounts({ senders, kind: first, id, onClose, onSaved }: 
           ))}
         </div>
       </div>
-      {kind === "blotato" ? <BlotatoPane key={start?.id ?? "new"} start={start} onClose={onClose} onSaved={onSaved} />
-        : <SenderPane key={start?.id ?? kind} kind={kind} start={start} onClose={onClose} onSaved={onSaved} />}
+      {kind === "blotato" ? <BlotatoPane key={start?.id ?? "new"} start={start} name={name} onClose={onClose} onSaved={onSaved} />
+        : <SenderPane key={start?.id ?? kind} kind={kind} start={start} name={name} onClose={onClose} onSaved={onSaved} />}
     </Dialog>
   );
 }
 
-function BlotatoPane({ start, onClose, onSaved }: { start?: Sender } & Pane) {
+function BlotatoPane({ start, name, onClose, onSaved }: { start?: Sender } & Pane) {
   const [key, setKey] = useState("");
   const [rows, setRows] = useState<Row[] | null>(null);
   const [busy, setBusy] = useState<"" | "check" | "save">("");
@@ -236,6 +297,7 @@ function BlotatoPane({ start, onClose, onSaved }: { start?: Sender } & Pane) {
       )}
       {error && <p className="bc-error" role="alert">{error}</p>}
       <footer>
+        <Disconnect start={start} name={name} disabled={busy === "save"} onDone={onSaved} />
         {rows && <button className="post-button" onClick={() => openLink(BLOTATO.accounts)}>Link more<Out /></button>}
         <span className="bc-sp" />
         <button className="post-button" disabled={busy === "save"} onClick={onClose}>Cancel</button>
@@ -345,11 +407,14 @@ const EXAMPLE = {
   posts: [{ app: "youtube", title: "…", text: "…", privacy: "Public" }, { app: "tiktok", text: "…" }],
 };
 
-function SenderPane({ kind, start, onClose, onSaved }: { kind: "webhook" | "custom"; start?: Sender } & Pane) {
+/** A saved key only works at the web address it was saved for: another one needs the key again (main checks it too). */
+export const keyMoved = (from: string, to: string) => { try { return new URL(from).origin !== new URL(to).origin; } catch { return false; } };
+
+function SenderPane({ kind, start, name, onClose, onSaved }: { kind: "webhook" | "custom"; start?: Sender } & Pane) {
   const [s, setS] = useState<Partial<Sender>>(start ?? { kind, authKind: kind === "custom" ? "bearer" : "none", apps: ["youtube", "tiktok", "instagram"], name: "", url: "" });
   const [key, setKey] = useState<string | undefined>(undefined);
   const [test, setTest] = useState<TestResult | null>(null);
-  const [busy, setBusy] = useState<"" | "test" | "save" | "delete">("");
+  const [busy, setBusy] = useState<"" | "test" | "save">("");
   const [error, setError] = useState("");
   const [preview, setPreview] = useState(false);
   const [payload, setPayload] = useState<unknown>(null);
@@ -360,16 +425,17 @@ function SenderPane({ kind, start, onClose, onSaved }: { kind: "webhook" | "cust
   useEffect(() => {
     if (preview && !payload) void window.nami.call("publishingPreview", { apps: s.apps }).then((p: unknown) => setPayload(p ?? "none")).catch(() => setPayload("none"));
   }, [preview]);
-  const run = async (what: "test" | "save" | "delete", fn: () => Promise<void>) => {
+  const run = async (what: "test" | "save", fn: () => Promise<void>) => {
     setBusy(what);
     setError("");
     try { await fn(); } catch (e) { setError(plain(e)); } finally { setBusy(""); }
   };
+  const keySet = !!s.hasKey && !(start && keyMoved(start.url, s.url ?? ""));
   const sent = { sender: s, ...(key !== undefined ? { key } : {}) };
   const keyField = (label: string, hint: string) => (
     <>
       <span className="post-acc-label">{label}</span>
-      <input className="post-field" type="password" autoComplete="off" aria-label={label} value={key ?? ""} placeholder={s.hasKey && key === undefined ? "Key set" : hint}
+      <input className="post-field" type="password" autoComplete="off" aria-label={label} value={key ?? ""} placeholder={keySet && key === undefined ? "Key set" : hint}
         onChange={(e) => { setKey(e.target.value); setTest(null); }} />
     </>
   );
@@ -402,7 +468,7 @@ function SenderPane({ kind, start, onClose, onSaved }: { kind: "webhook" | "cust
           </div>
           <span className="post-acc-label">Test</span>
           <div className="bc-test">
-            <button className="post-button" disabled={!!busy || !s.url || !s.name || !s.apps?.length || (keyed && !key && !s.hasKey)}
+            <button className="post-button" disabled={!!busy || !s.url || !s.name || !s.apps?.length || (keyed && !key && !keySet)}
               onClick={() => void run("test", async () => { const t: TestResult = await window.nami.call("publishingTest", sent); setTest(t); if (!t.ok) setError(t.error ?? "The test failed."); })}>
               {busy === "test" ? "Sending…" : "Send a test"}
             </button>
@@ -427,7 +493,7 @@ status: scheduled | live (+ url) | failed (+ error) | sent`}</pre>
       </div>
       {error && <p className="bc-error" role="alert">{error}</p>}
       <footer>
-        {start && <button className="post-button bc-danger" disabled={!!busy} onClick={() => void run("delete", async () => { await window.nami.call("publishingDelete", { id: start.id }); onSaved(); })}>Disconnect</button>}
+        <Disconnect start={start} name={name} disabled={!!busy} onDone={onSaved} />
         <span className="bc-sp" />
         <button className="post-button" disabled={busy === "save"} onClick={onClose}>Cancel</button>
         <button className="post-button home-primary" disabled={!!busy || !s.name || !s.apps?.length || !(test?.ok || sameLink)} title={test?.ok || sameLink ? "" : "Send a test first"}

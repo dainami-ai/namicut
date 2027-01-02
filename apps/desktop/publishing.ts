@@ -11,7 +11,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { PAGE_APPS, APP_NAMES, type PageApp } from "../../packages/project-core/page";
 import type { ReviewPayload, PostStatus } from "../../packages/project-core/posts";
-import type { ConnectionInfo } from "../../packages/project-core/posting";
+import { accountName, type ConnectionInfo } from "../../packages/project-core/posting";
 import { PROVIDERS, PROVIDER_APPS, PROVIDER_NAME, NEEDS_PAGE, connect, providerBase, targetId, type ProviderKind, type Target, type Found } from "./providers";
 
 export type SenderKind = "custom" | "webhook" | ProviderKind;
@@ -36,8 +36,6 @@ export type Sender = {
 /** A saved sender as Settings → Integrations's channels see it: each app's ticked accounts, by id and name. */
 export const connectionInfo = (s: Sender): ConnectionInfo => ({ id: s.id, kind: s.kind, name: s.name, apps: s.apps, ...(s.keyDead ? { keyDead: true } : {}),
   ...(s.targets ? { targets: Object.fromEntries(Object.entries(s.targets).map(([app, list]) => [app, (list ?? []).map((t) => ({ id: targetId(t), label: accountName(t), ...(t.unavailable || s.gone?.includes(t.account) ? { gone: true } : {}) }))])) } : {}) });
-/** "@sample.creator" from "Sample Creator (@sample.creator)"; a Facebook Page or board by its own name. */
-export const accountName = (t: Target) => t.pageLabel ?? /\(?(@[^\s()]+)\)?$/.exec(t.label)?.[1] ?? t.label;
 /** What the screen and agents may see: never the key. */
 export type SenderView = Sender & { hasKey: boolean };
 /** Can NamiCut post with it by itself? Blotato needs a key that works; Webhook and Your own API only their address. */
@@ -126,6 +124,8 @@ export function cleanSender(s: any): Sender {
     ...(s.lastTest ? { lastTest: s.lastTest } : {}),
   };
 }
+/** A saved key only goes where it was saved for: the same service at the same web address (any page of it). */
+const sameHome = (a: Sender, b: Pick<Sender, "kind" | "url">) => a.kind === b.kind && (isProvider(a.kind) || new URL(a.url).origin === new URL(b.url).origin);
 /** A fingerprint of everything a test proves: where it goes, how it signs in, and the key. */
 const fingerprint = (s: Sender, key: string) => createHash("sha256").update(JSON.stringify(isProvider(s.kind) ? [s.kind, providerBase(s.kind), key] : [s.kind, s.url, s.authKind, s.headerName ?? "", key])).digest("hex");
 
@@ -269,6 +269,13 @@ export class SenderStore {
   /** retired: told the names of saved connections to services NamiCut no longer posts through, once, as they are removed. */
   constructor(private dir: string, private vault: Vault, private send: typeof deliver = deliver, private connectProvider: typeof connect = connect,
     private retired: (names: string[]) => void = () => {}) {}
+  private last: Promise<unknown> = Promise.resolve();
+  /** One at a time: an address and its key are always read and written together, never half of a change. */
+  private alone<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.last.then(work);
+    this.last = run.catch(() => {});
+    return run;
+  }
   private file = () => path.join(this.dir, "publishing.json");
   private secretsFile = () => path.join(this.dir, "publishing-secrets.bin");
   private async readAll(): Promise<Sender[]> {
@@ -299,28 +306,40 @@ export class SenderStore {
     await fs.writeFile(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
     await moveFile(tmp, file);
   }
-  async list(): Promise<SenderView[]> {
-    const secrets = await this.readSecrets();
-    return (await this.readAll()).map((s) => ({ ...s, hasKey: !!secrets[s.id] }));
+  list(): Promise<SenderView[]> {
+    return this.alone(async () => {
+      const all = await this.readAll(), secrets = await this.readSecrets();
+      return all.map((s) => ({ ...s, hasKey: !!secrets[s.id] }));
+    });
   }
   async get(idOrName: string): Promise<Sender> {
-    const all = await this.readAll();
+    const all = await this.alone(() => this.readAll());
     const s = all.find((x) => x.id === idOrName) ?? all.find((x) => x.name.toLowerCase() === String(idOrName).toLowerCase());
     if (!s) throw new Error(`No sender called "${idOrName}". Add it in Settings → Integrations.`);
     return s;
   }
   /** The key, for sending only. Never returned to the screen or agents. */
   async key(id: string): Promise<string> {
-    const enc = (await this.readSecrets())[id];
-    return this.decryptKey(enc);
+    return this.decryptKey((await this.alone(() => this.readSecrets()))[id]);
   }
   private decryptKey(enc?: string): string {
     if (!enc) return "";
     if (!this.vault.available()) throw new Error(`The ${words.keys} isn't available, so the key can't be read.`);
     return this.vault.decrypt(Buffer.from(enc, "base64"));
   }
+  /** The saved key for these settings ("" when none is saved or readable). Refused when they point somewhere else. */
+  private heldKey(s: Pick<Sender, "id" | "kind" | "url">, all: Sender[], secrets: Record<string, string>): string {
+    const before = all.find((x) => x.id === s.id);
+    if (!before || !secrets[s.id]) return "";
+    if (!sameHome(before, s)) throw new Error("The saved key belongs to another address. Paste the key for this one.");
+    try { return this.decryptKey(secrets[s.id]); } catch { return ""; }
+  }
+  private savedKey(s: Pick<Sender, "id" | "kind" | "url">): Promise<string> {
+    return this.alone(async () => this.heldKey(s, await this.readAll(), await this.readSecrets()));
+  }
   /** Remembers that Blotato refused this connection's saved key (dead) or took it (not dead). */
-  async markKey(id: string, dead: boolean) {
+  markKey(id: string, dead: boolean) { return this.alone(() => this.noteKey(id, dead)); }
+  private async noteKey(id: string, dead: boolean) {
     const all = await this.readAll();
     const s = all.find((x) => x.id === id);
     if (!s || !isProvider(s.kind) || !!s.keyDead === dead) return false;
@@ -328,7 +347,8 @@ export class SenderStore {
     return true;
   }
   /** Notes which ticked accounts Blotato's live list (ids) no longer has, and clears the ones it has again. */
-  async markAccounts(id: string, live: string[]) {
+  markAccounts(id: string, live: string[]) { return this.alone(() => this.noteAccounts(id, live)); }
+  private async noteAccounts(id: string, live: string[]) {
     const all = await this.readAll();
     const s = all.find((x) => x.id === id);
     if (!s || !isProvider(s.kind)) return false;
@@ -339,7 +359,7 @@ export class SenderStore {
   }
   /** Bind a custom destination to the saved endpoint and credentials without putting either in the queue. */
   async destination(sender: Sender) {
-    const encrypted = sender.authKind === "none" ? "" : (await this.readSecrets())[sender.id] ?? "";
+    const encrypted = sender.authKind === "none" ? "" : (await this.alone(() => this.readSecrets()))[sender.id] ?? "";
     return { version: fingerprint(sender, encrypted), key: () => this.decryptKey(encrypted) };
   }
   /** Sends the dry run. A pass is remembered for 10 minutes for exactly this address, sign-in and key. */
@@ -348,7 +368,7 @@ export class SenderStore {
       // Blotato: check the key and load the accounts. Read only: nothing is posted.
       const r = raw as any;
       const saved = newKey === undefined && ID.test(String(r.id ?? ""));
-      const key = newKey ?? (saved ? await this.key(r.id).catch(() => "") : "");
+      const key = newKey ?? (saved ? await this.savedKey({ id: r.id, kind: r.kind, url: "" }) : "");
       if (!key) throw new Error("Paste the key first.");
       const c = await this.connectProvider(r.kind, key);
       if (saved && (c.ok || keyRefused(c.status))) await this.markKey(r.id, !c.ok);
@@ -357,7 +377,7 @@ export class SenderStore {
       return { ok: c.ok, status: c.status, ms: c.ms, posts: [], ...(c.error ? { error: c.error } : {}), sample: "", found: { accounts: c.accounts } };
     }
     const s = cleanSender(raw);
-    const key = newKey ?? (await this.key(s.id).catch(() => ""));
+    const key = newKey ?? (s.authKind === "none" ? "" : await this.savedKey(s));
     if (s.authKind !== "none" && !key) throw new Error("Add the key first.");
     const payload = testPayload(s);
     const r = await this.send(s, key, payload, {}, { timeoutMs: TEST_TIMEOUT_MS });
@@ -367,12 +387,13 @@ export class SenderStore {
     return { ...r, ok, sample: JSON.stringify(payload, null, 2) };
   }
   /** Save only after a passing test of the same address, sign-in and key. */
-  async save(raw: unknown, newKey?: string): Promise<SenderView> {
+  save(raw: unknown, newKey?: string): Promise<SenderView> { return this.alone(() => this.keep(raw, newKey)); }
+  private async keep(raw: unknown, newKey?: string): Promise<SenderView> {
     const s = cleanSender(raw);
     const all = await this.readAll();
     const secrets = await this.readSecrets();
     const before = all.find((x) => x.id === s.id);
-    const key = newKey ?? (secrets[s.id] && this.vault.available() ? this.vault.decrypt(Buffer.from(secrets[s.id], "base64")) : "");
+    const key = newKey ?? (s.authKind === "none" ? "" : this.heldKey(s, all, secrets));
     if (s.authKind !== "none" && !key) throw new Error("Add the key first.");
     const changed = !before || fingerprint(before, key) !== fingerprint(s, key) || newKey !== undefined;
     const pass = this.passed.get(fingerprint(s, key));
@@ -390,11 +411,13 @@ export class SenderStore {
     await this.write(this.file(), { schemaVersion: 1, senders: before ? all.map((x) => (x.id === s.id ? next : x)) : [...all, next] });
     return { ...next, hasKey: !!secrets[s.id] };
   }
-  async remove(id: string) {
-    const all = await this.readAll();
-    const secrets = await this.readSecrets();
-    delete secrets[id];
-    await this.write(this.secretsFile(), secrets);
-    await this.write(this.file(), { schemaVersion: 1, senders: all.filter((x) => x.id !== id) });
+  remove(id: string) {
+    return this.alone(async () => {
+      const all = await this.readAll();
+      const secrets = await this.readSecrets();
+      delete secrets[id];
+      await this.write(this.secretsFile(), secrets);
+      await this.write(this.file(), { schemaVersion: 1, senders: all.filter((x) => x.id !== id) });
+    });
   }
 }

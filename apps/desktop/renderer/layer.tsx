@@ -9,16 +9,22 @@ export function Layer({ children }: { children: React.ReactNode }) {
   return createPortal(children, document.body);
 }
 
-/** A dialog over the whole window: full-window scrim, closes on Escape or a click on the scrim. */
+/** A dialog over the whole window: full-window scrim, closes on Escape (the top one only) or a click on the scrim. */
 export function Dialog({ label, className = "", onClose, children }: { label: string; className?: string; onClose: () => void; children: React.ReactNode }) {
+  const scrim = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || [...document.querySelectorAll(".layer-scrim")].at(-1) !== scrim.current) return;
+      // Stops here: this dialog may be gone before the one under it hears the same key.
+      e.stopImmediatePropagation();
+      onClose();
+    };
     document.addEventListener("keydown", key, true);
     return () => document.removeEventListener("keydown", key, true);
   }, [onClose]);
   return (
     <Layer>
-      <div className="modal-backdrop layer-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={scrim} className="modal-backdrop layer-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
         <div className={className} role="dialog" aria-modal="true" aria-label={label}>{children}</div>
       </div>
     </Layer>

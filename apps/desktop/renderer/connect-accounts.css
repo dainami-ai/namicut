@@ -1,5 +1,5 @@
-/* Connect accounts pop-up. Over Settings (11000) too; its menus (.layer-pop, 11200) stay above it. */
-.modal-backdrop.layer-scrim:has(> .bc-dialog) { z-index: 11100; background: var(--black-a73); backdrop-filter: blur(8px); }
+/* Connect accounts pop-up and the Disconnect question. Over Settings (11000) too; its menus (.layer-pop, 11200) stay above it. */
+.modal-backdrop.layer-scrim:has(> .bc-dialog, > .trash-dialog) { z-index: 11100; background: var(--black-a73); backdrop-filter: blur(8px); }
 .bc-dialog { --logo-ring: var(--gray-5); width: min(600px, calc(100vw - 48px)); max-height: calc(100vh - 48px); display: flex; flex-direction: column; background: var(--gray-5); border: 1px solid var(--white-a12); border-radius: 14px; box-shadow: 0 24px 80px var(--black-a53); color: var(--gray-28); font-size: 12.5px; }
 .bc-dialog button { min-height: 0; }
 .bc-dialog > header { display: flex; align-items: center; gap: 12px; height: 60px; flex: none; padding: 0 16px 0 22px; }
