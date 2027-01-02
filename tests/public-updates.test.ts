@@ -116,8 +116,12 @@ test("only owner dispatches on canonical main can use signing permissions, indep
   const inputs = signing.on.workflow_dispatch.inputs;
   assert.deepEqual(Object.keys(inputs), ["previous_sha256"]);
   assert.equal(inputs.previous_sha256.required, false);
-  const trial = signing.jobs.install.steps.find((step: any) => step.run?.includes("previous installer"));
-  assert.equal(trial.if, "inputs.previous_sha256 != ''");
+  const trial = signing.jobs.upgrade.steps.find((step: any) => step.run?.includes("previous installer"));
+  assert.equal(signing.jobs.upgrade.needs, "package");
+  assert.deepEqual(signing.jobs.install.needs, ["package", "mac"]);
+  assert.equal(signing.jobs.upgrade.steps[2].with.name, "private-windows-x64");
+  assert.deepEqual(signing.jobs.upgrade.steps[2], signing.jobs.install.steps[2]);
+  assert.equal(signing.jobs.upgrade.if, "inputs.previous_sha256 != ''");
   assert.equal(trial.env.SETUP_HASH, "${{ needs.package.outputs.sha256 }}");
   assert.match(trial.run, /Baseline changed/);
   assert.match(signing.jobs.package.steps[0].with["sparse-checkout"], /windows-update-qa[.]cjs/);

@@ -46,7 +46,7 @@ test("a Windows release needs the right version, an unchanged signed installer a
 test("a Windows release checks the same signed GitHub archive at preview and publication", t => {
   const dir = path.join(temp(t), "windows-signed");
   let runs: object[] = [], downloads = 0;
-  let skipped = false, signed = true;
+  let skipped = false, signed = true, upgraded = true;
   const source = temp(t);
   build(source);
   const zip = new AdmZip();
@@ -60,11 +60,12 @@ test("a Windows release checks the same signed GitHub archive at preview and pub
   const gh = (args: string[], options?: { stdio: [string, number, string] }) => {
     assert.equal(args[0], "api");
     if (args[1].endsWith("/jobs")) {
-      const jobs = ["package", "mac", "install", "return"].map(name => ({
+      const jobs = ["package", "mac", "install", "return", "upgrade"].map(name => ({
         name, head_sha: "abc", run_id: 4, conclusion: skipped && name === "install" ? "skipped" : "success",
-        steps: [{ name: "Check every program is signed by us", conclusion: signed ? "success" : "failure" }],
+        steps: name === "upgrade" ? [{ name: "Test previous public release upgrading to this candidate",
+          conclusion: upgraded ? "success" : "skipped" }] : [{ name: "Check every program is signed by us", conclusion: signed ? "success" : "failure" }],
       }));
-      return { status: 0, stdout: JSON.stringify({ jobs }) };
+      return { status: 0, stdout: JSON.stringify({ jobs, total_count: jobs.length }) };
     }
     if (args[1].endsWith("/artifacts")) {
       return { status: 0, stdout: JSON.stringify({ total_count: 1, artifacts: [artifact] }) };
@@ -109,6 +110,9 @@ test("a Windows release checks the same signed GitHub archive at preview and pub
   assert.throws(find, /unsuccessful/);
   assert.equal(downloads, 0);
   skipped = false;
+  upgraded = false;
+  assert.throws(find, /upgrade verification/);
+  upgraded = true;
   signed = false;
   assert.throws(find, /signer verification/);
   signed = true;
@@ -123,7 +127,8 @@ test("a Windows release checks the same signed GitHub archive at preview and pub
   assert.equal(readFileSync(publication.files[1], "utf8"), "map");
   writeFileSync(publication.files[1], "replaced map");
   assert.notDeepEqual(hashFiles(publication.files), publication.hashes);
-  assert.throws(() => find(true), /preview first/);
+  assert.deepEqual(find(true).hashes, previous.hashes);
+  assert.equal(downloads, 1);
 
   find();
   assert.throws(() => find(true, "changed notes"), /changed since preview/);
@@ -146,16 +151,16 @@ test("a Windows release checks the same signed GitHub archive at preview and pub
   find();
   writeFileSync(path.join(dir, "preview-1.2.3.zip"), "changed");
   assert.throws(() => find(true), /GitHub digest/);
-  assert.throws(() => find(true), /preview first/);
-  find();
-  // Explicitly previewing again resets the staged copy.
+  assert.throws(() => find(true), /GitHub digest/);
   find();
   const beforePublish = downloads;
+  find();
   find(true);
   assert.equal(downloads, beforePublish);
 
   zip.updateFile(setup + ".blockmap", Buffer.from("changed zip"));
   archive = zip.toBuffer();
+  rmSync(path.join(dir, "preview-1.2.3.zip"));
   assert.throws(find, /GitHub digest/);
   zip.addFile("extra", Buffer.from("unexpected"));
   archive = zip.toBuffer();
