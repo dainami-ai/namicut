@@ -291,7 +291,7 @@ export class WindowsRecorder extends EventEmitter {
     await w.loadFile(path.join(__dirname, "windows-media.html"));
     if (w.isDestroyed()) return;
     const options = { kind: request.kind, preview: !!preview, fps, region,
-      h264: !preview && needsH264(roles, os.cpus().length), systemAudio: loopback,
+      h264: !preview && needsH264(roles, os.cpus().length, area ? area.width * area.height : 0), systemAudio: loopback,
       cameraId: request.cameraId, cameraBox: !!request.cameraBox, cameraMirrored: !!request.cameraMirrored,
       microphone: !!request.microphone, microphoneId: request.microphoneId,
       countdownSeconds: Math.min(10, Math.max(0, Math.floor(Number(request.countdownSeconds) || 0))) };

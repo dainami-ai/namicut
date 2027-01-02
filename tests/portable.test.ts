@@ -202,11 +202,15 @@ test("Windows capture segments stay confined and use a shared pause-free timelin
     assert.match(filter, /concat=n=2/);
   }
 });
-test("only screen plus camera on a small Windows PC records H.264", () => {
-  assert.equal(needsH264(new Set(["screen", "camera", "microphone"]), 4), true);
-  assert.equal(needsH264(new Set(["screen", "camera"]), 8), false);
-  assert.equal(needsH264(new Set(["screen", "microphone"]), 4), false);
-  assert.equal(needsH264(new Set(["camera"]), 2), false);
+test("only screen plus camera beyond what a Windows PC can do in VP8 records H.264", () => {
+  const hd = 1920 * 1080, uhd = 3840 * 2160, both = new Set(["screen", "camera"] as const);
+  assert.equal(needsH264(new Set(["screen", "camera", "microphone"]), 4, hd), true);
+  assert.equal(needsH264(both, 8, hd), false);
+  assert.equal(needsH264(both, 8, 2560 * 1440), false);
+  assert.equal(needsH264(both, 8, uhd), true);
+  assert.equal(needsH264(both, 16, uhd), false);
+  assert.equal(needsH264(new Set(["screen", "microphone"]), 4, uhd), false);
+  assert.equal(needsH264(new Set(["camera"]), 2, 0), false);
 });
 test("the Windows recorder is rescued when stuck, never for a hiccup, silence or a pause", () => {
   const ticks = (watch: RecordingWatch, limit = 100) => { for (let i = 1; i <= limit; i++) if (watch.tick()) return i; return 0; };

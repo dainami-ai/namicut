@@ -14,8 +14,9 @@ export function segmentName(role: Track, index: number) {
   return role + "-" + index + ".webm";
 }
 
-/** VP8 always runs on the processor, and two at once are too much for a small one. H.264 is far lighter. */
-export const needsH264 = (roles: Set<Track>, threads: number) => threads < 8 && roles.has("screen") && roles.has("camera");
+/** VP8 always runs on the processor. Two at once are too much for a small one, or for a middling one with a 4K screen. H.264 is far lighter. */
+export const needsH264 = (roles: Set<Track>, threads: number, screenPixels: number) =>
+  roles.has("screen") && roles.has("camera") && (threads < 8 || threads < 16 && screenPixels > 2560 * 1600);
 
 /** Notices a recorder window that stopped delivering. Counts one-second ticks, so a sleeping PC is never "stuck". */
 export class RecordingWatch {
