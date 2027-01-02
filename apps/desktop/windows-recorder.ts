@@ -200,20 +200,22 @@ export class WindowsRecorder extends EventEmitter {
     // The part being recorded, on this process's own clock. The recorder window may be too busy to answer.
     let part: { start: number; written: number; end: number } | undefined;
     let stopping = false, writing: Promise<unknown> = Promise.resolve();
-    const finish = async (problem = "") => {
+    /** `open`: the last part was cut short. `dropped`: a part was running and nothing of it reached the disk. */
+    const finish = async (problem = "", open = false, dropped = false) => {
       this.finishing = true;
       clearInterval(this.timer);
       const cursor = this.pointer?.stop();
       this.pointer = undefined;
-      const none = { files: [], lost: [] as Track[] };
-      const { files, lost } = !durations.length ? none : await finishTake(directory, [...roles], durations, fps, !!problem)
+      const none = { files: [], lost: [] as Track[], cut: false };
+      const { files, lost, cut } = !durations.length ? none : await finishTake(directory, [...roles], durations, fps, open)
         .catch(error => { if (problem) return none; throw error; });
       if (files.length && cursor) await fs.writeFile(path.join(directory, "cursor.json"), JSON.stringify(cursor.data), { flag: "wx" });
       const names = { screen: "screen", camera: "camera", microphone: "microphone", system: "system sound" };
       const missing = lost.length && `The ${lost.map(role => names[role]).join(" and ")} could not be saved.`;
-      const outcome = files.length ? problem && "Everything before that is saved." : roles.has("screen") && roles.has("camera")
+      const outcome = files.length ? problem && (cut || dropped ? "Only the part before the last pause is saved." : "Everything before that is saved.")
+        : roles.has("screen") && roles.has("camera")
         ? "Nothing could be saved. Try recording only the screen or only the camera." : "Nothing could be saved. Close other apps and try again.";
-      if (problem || missing) this.send({ event: "error", message: [problem, missing || outcome].filter(Boolean).join(" ") });
+      if (problem || missing) this.send({ event: "error", message: [problem, missing, (!missing || cut || dropped) && outcome].filter(Boolean).join(" ") });
       this.send({ event: "stopped", files, screenFPS: fps, cursorBaked: true,
         ...(files.length && cursor ? { cursor: "cursor.json", cursorError: cursor.lost } : {}) });
     };
@@ -230,7 +232,7 @@ export class WindowsRecorder extends EventEmitter {
           JSON.stringify({ duration, fps, roles: [...roles] }), { flag: "wx" });
         durations.push(duration);
       }
-      await finish(problem);
+      await finish(problem, duration > 0, !!part && duration <= 0);
     };
     const broken = (problem: string) => {
       if (this.finishing || this.exitCode !== null) return;

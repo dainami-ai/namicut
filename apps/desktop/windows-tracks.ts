@@ -22,22 +22,23 @@ export const needsH264 = (roles: Set<Track>, threads: number, screenPixels: numb
 export class RecordingWatch {
   private phase: "idle" | "recording" | "ending" = "idle";
   private silent = 0;
+  private waited = 0;
   private videos = new Map<Track, { silent: number; limit: number }>();
   recording(roles: Iterable<Track>) {
     this.phase = "recording";
     // Sound can rightly be silent. A video always delivers, and its first data comes within a second.
     this.videos = new Map([...roles].filter(role => !audioTrack(role)).map(role => [role, { silent: 0, limit: 10 }]));
   }
-  ending() { this.phase = "ending"; this.silent = 0; }
+  ending() { if (this.phase !== "ending") this.waited = 0; this.phase = "ending"; this.silent = 0; }
   idle() { this.phase = "idle"; }
   wrote(role: Track) {
     this.silent = 0;
     if (this.videos.has(role)) this.videos.set(role, { silent: 0, limit: 30 });
   }
-  /** One second passed. True when a video never started, went silent, or Pause or Stop hangs. */
+  /** One second passed. True when a video never started, went silent, or Pause or Stop hangs: no data for 30 seconds, or 2 minutes in all. */
   tick() {
     if (this.phase === "idle") return false;
-    if (this.phase === "ending") return ++this.silent >= 30;
+    if (this.phase === "ending") return ++this.silent >= 30 || ++this.waited >= 120;
     return [...this.videos.values()].some(video => ++video.silent >= video.limit);
   }
 }
@@ -111,8 +112,8 @@ export async function finishTrack(root: string, role: Track, durations: number[]
     ...(audioTrack(role) ? { audioRate: 48000, audioSamples: Math.round(Number(stream.duration) * 48000) } : {}) };
 }
 
-/** Finish every track that can be. `open`: the last part was cut short and may lack a track; leave it out rather than lose the earlier ones. */
-export async function finishTake(root: string, roles: Track[], durations: number[], fps: number, open = false) {
+/** Finish every track that can be. `open`: the last part was cut short and may lack a track; leave it out rather than lose the earlier ones, and say so in `cut`. */
+export async function finishTake(root: string, roles: Track[], durations: number[], fps: number, open = false): Promise<{ files: Awaited<ReturnType<typeof finishTrack>>[]; lost: Track[]; cut: boolean }> {
   const files: Awaited<ReturnType<typeof finishTrack>>[] = [], lost: Track[] = [];
   let failure: unknown;
   for (const role of roles) {
@@ -121,8 +122,8 @@ export async function finishTake(root: string, roles: Track[], durations: number
   }
   if (lost.length && open && durations.length > 1) {
     for (const { name } of files) await fs.rm(path.join(root, name), { force: true });
-    return finishTake(root, roles, durations.slice(0, -1), fps);
+    return { ...await finishTake(root, roles, durations.slice(0, -1), fps), cut: true };
   }
   if (roles.length && !files.length) throw failure;
-  return { files, lost };
+  return { files, lost, cut: false };
 }

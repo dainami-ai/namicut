@@ -54,7 +54,11 @@ test("a Windows recording cut off part-way keeps every track that can be kept", 
   // A later part without a camera is left out, so the earlier part keeps both.
   video("camera", 0, 2); video("screen", 1, 1);
   const two = await finishTake(dir, ["screen", "camera"], [2_000_000, 1_000_000], 30, true);
-  assert.deepEqual([two.files.map(f => f.frames), two.lost], [[60, 60], []]);
+  assert.deepEqual([two.files.map(f => f.frames), two.lost, two.cut], [[60, 60], [], true]);
   assert.ok((await readdir(dir)).includes("screen-1.webm"), "raw files stay");
+  for (const name of ["screen.mov", "camera.mov"]) await rm(path.join(dir, name));
+  // Both parts were closed by a pause: a broken camera never shortens the screen.
+  const closed = await finishTake(dir, ["screen", "camera"], [2_000_000, 1_000_000], 30);
+  assert.deepEqual([closed.files.map(f => [f.name, f.frames]), closed.lost, closed.cut], [[["screen.mov", 90]], ["camera"], false]);
   await assert.rejects(finishTake(dir, ["microphone"], [2_000_000], 30));
 });

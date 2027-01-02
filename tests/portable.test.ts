@@ -230,6 +230,11 @@ test("the Windows recorder is rescued when stuck, never for a hiccup, silence or
   assert.equal(ticks(watch, 29), 0);
   watch.wrote("microphone");
   assert.equal(ticks(watch), 30, "Stop hangs");
+  watch.recording(["screen", "microphone"]);
+  watch.ending();
+  let waited = 1;
+  while (!watch.tick() && waited < 500) { waited++; watch.wrote("microphone"); if (waited === 60) watch.ending(); }
+  assert.equal(waited, 120, "sound keeps coming while the video hangs");
 });
 test("a Windows H.264 picture fits the encoder and other recordings keep their size", () => {
   const scope: any = { require: () => ({ ipcRenderer: { on() {}, send() {} }, contextBridge: { exposeInMainWorld() {} } }) };
