@@ -2,6 +2,7 @@ import "./codeql-scope.test";
 import "./release-text.test";
 import "./public-updates.test";
 import "./release-windows.test";
+import "./release-draft.test";
 import "./windows-update-qa.test";
 import "./windows-files.test";
 import "./release-dependencies.test";
